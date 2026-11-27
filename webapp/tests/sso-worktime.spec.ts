@@ -27,13 +27,24 @@ test("domain entry uses a fixed server document route and preserves password log
   expect(new URL(page.url()).search).toBe("");
 });
 
-test("SSO policy failure retains ordinary login and offers no broken SSO entry", async ({ page }) => {
+test("session policy failure keeps password login available and retries SSO discovery", async ({ page }) => {
   await page.route("**/api/web/session/me", route => route.fulfill({ json: { status: "success", data: null } }));
-  await page.route("**/api/web/session/capabilities", route => route.fulfill({ status: 503, json: { status: "error" } }));
+  let attempts = 0;
+  await page.route("**/api/web/session/capabilities", route => {
+    attempts += 1;
+    if (attempts === 1) return route.fulfill({ status: 503, json: { status: "error" } });
+    return route.fulfill({ json: {
+      status: "success", data: { self_registration_enabled: false, sso_enabled: true },
+    } });
+  });
   await page.goto("/app/login");
-  await expect(page.getByRole("status")).toContainText("Самостоятельная регистрация недоступна");
-  await expect(page.getByRole("link", { name: "Войти через AD", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText("Не удалось проверить доступность регистрации.");
+  const ssoEntry = page.getByRole("link", { name: "Войти через AD", exact: true });
+  await expect(ssoEntry).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Войти", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Повторить проверку", exact: true }).click();
+  await expect(ssoEntry).toHaveAttribute("href", "/api/web/session/oidc/login");
+  expect(attempts).toBe(2);
 });
 
 for (const target of [portal, "https://endpoint-staging.sosnadmin.local/employee"]) {
