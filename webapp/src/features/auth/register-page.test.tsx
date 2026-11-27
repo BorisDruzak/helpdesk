@@ -122,12 +122,11 @@ describe("RegisterPage", () => {
 
 
 describe("server registration policy", () => {
-  it.each([false, "unavailable"])("fails closed when registration policy is %s", async (enabled) => {
+  it("shows the administrator message when registration is disabled", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === "/api/web/session/me") return jsonResponse({ status: "error" }, 401);
       if (String(input) === "/api/web/session/capabilities") {
-        if (enabled === "unavailable") throw new Error("Unavailable");
-        return jsonResponse({ status: "success", data: { self_registration_enabled: enabled } });
+        return jsonResponse({ status: "success", data: { self_registration_enabled: false } });
       }
       throw new Error("Unexpected request");
     });
@@ -140,5 +139,34 @@ describe("server registration policy", () => {
     expect(await screen.findByText(/Самостоятельная регистрация недоступна/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Пароль")).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/register-requester"))).toHaveLength(0);
+  });
+
+  it.each(["/app/register", "/app/login"])("retries a temporary policy failure on %s", async (entry) => {
+    let policyRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/web/session/me") return jsonResponse({ status: "error" }, 401);
+      if (path === "/api/web/session/capabilities") {
+        policyRequests += 1;
+        if (policyRequests === 1) return jsonResponse({ status: "error" }, 503);
+        return jsonResponse({ status: "success", data: { self_registration_enabled: true, sso_enabled: false } });
+      }
+      if (path === "/api/web/session/registration-options") {
+        return jsonResponse({ status: "success", data: { departments: [], profile_schema: { fields: [] } } });
+      }
+      throw new Error(`Unexpected fetch: ${path}`);
+    }));
+
+    renderRegisterPage(entry);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось проверить доступность регистрации");
+    expect(screen.queryByText(/Обратитесь к администратору/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Повторить проверку" }));
+
+    if (entry === "/app/login") {
+      expect(await screen.findByRole("link", { name: "Создать аккаунт" })).toBeVisible();
+    } else {
+      expect(await screen.findByLabelText("Фамилия", { exact: true })).toBeVisible();
+    }
+    expect(policyRequests).toBe(2);
   });
 });

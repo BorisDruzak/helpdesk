@@ -7,7 +7,8 @@ import { Input } from "../../components/ui/input";
 import { requestPasswordReset, WebSessionApiError } from "./api";
 import { useSession } from "./session-provider";
 import { resolveNextWorkspacePath } from "./workspace-access";
-import { useSessionCapabilities } from "./use-session-capabilities";
+import { useSessionCapabilitiesStatus } from "./use-session-capabilities";
+import { RegistrationPolicyStatus } from "./registration-policy-status";
 import { safeWorktimeContinuation } from "./worktime-navigation";
 
 function resolveNextPath(nextParam: string | null, session: ReturnType<typeof useSession>["session"]) {
@@ -49,8 +50,8 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { login, session, status } = useSession();
-  const capabilities = useSessionCapabilities();
-  const registrationEnabled = capabilities?.self_registration_enabled ?? null;
+  const { capabilities, status: policyStatus, retry } = useSessionCapabilitiesStatus();
+  const registrationEnabled = capabilities?.self_registration_enabled === true;
   const [loginValue, setLoginValue] = useState("");
   const [passwordValue, setPasswordValue] = useState("");
   const [passwordResetLogin, setPasswordResetLogin] = useState("");
@@ -275,9 +276,9 @@ export function LoginPage() {
                 <Link className="font-semibold text-brand-700 hover:text-brand-900" to={registerPath(searchParams.get("next"))}>
                   Создать аккаунт
                 </Link>
-              </div> : <p role="status" className="border-t border-border pt-3">{registrationEnabled === null
-                ? "Проверяем доступность регистрации…"
-                : "Самостоятельная регистрация недоступна. Обратитесь к администратору."}</p>}
+              </div> : <div className="border-t border-border pt-3">
+                <RegistrationPolicyStatus status={policyStatus} retry={retry} />
+              </div>}
             </div>
           </div>
         </div>

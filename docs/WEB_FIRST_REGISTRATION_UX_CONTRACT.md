@@ -19,6 +19,9 @@ and does not follow a pre-registration `next` directly to the ticket form.
 The public
 `GET /api/web/session/capabilities` projects the server registration flag; disabled
 registration leaves login available and shows a clear state on the register route.
+If capabilities cannot be loaded, login and registration show a temporary
+error with «Повторить проверку». The wizard and signup link require a positive
+server response, and the sign-in form remains available.
 Account registration is separate from device binding and Endpoint Agent enrollment.
 
 `GET /api/web/session/registration-options` returns only active departments and a

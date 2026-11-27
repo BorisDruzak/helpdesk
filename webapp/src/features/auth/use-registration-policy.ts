@@ -1,5 +1,6 @@
-import { useSessionCapabilities } from "./use-session-capabilities";
+import { useSessionCapabilitiesStatus } from "./use-session-capabilities";
 
 export function useRegistrationPolicy() {
-  return useSessionCapabilities()?.self_registration_enabled ?? null;
+  const policy = useSessionCapabilitiesStatus();
+  return { ...policy, enabled: policy.capabilities?.self_registration_enabled === true };
 }
