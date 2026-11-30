@@ -430,6 +430,9 @@ if TICKET_QUEUE_MODE not in {"partitioned", "unified"}:
 TICKET_TAKE_QUEUE_MODE = (os.getenv("TICKET_TAKE_QUEUE_MODE", "common") or "common").strip().lower()
 TICKET_TAKE_QUEUE_COMMON_CODE = (os.getenv("TICKET_TAKE_QUEUE_COMMON_CODE", "servicedesk_l1") or "servicedesk_l1").strip()
 TICKET_TAKE_QUEUE_TEST_CODE = (os.getenv("TICKET_TAKE_QUEUE_TEST_CODE", "servicedesk_test") or "servicedesk_test").strip()
+TICKET_MAX_ACTIVE_PER_OPERATOR = int(os.getenv("TICKET_MAX_ACTIVE_PER_OPERATOR", "3"))
+if TICKET_MAX_ACTIVE_PER_OPERATOR < 0:
+    raise ValueError("TICKET_MAX_ACTIVE_PER_OPERATOR must be non-negative")
 
 # Stage 10: UI users from DB
 AUTH_UI_DB_USERS_ENABLED = os.getenv("AUTH_UI_DB_USERS_ENABLED", "true").lower() == "true"

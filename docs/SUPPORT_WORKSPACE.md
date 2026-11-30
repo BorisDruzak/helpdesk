@@ -51,6 +51,9 @@ ownership/download checks remain authoritative. See
 ## Queue partitioning and layout
 
 Queue definitions, members and OLA settings live in `/app/settings`, tab
+**Нагрузка оператора**. `TICKET_MAX_ACTIVE_PER_OPERATOR` defaults to 3 active
+assignments. Set it to 0 on the test stand to allow unlimited active assignments.
+
 **Очереди**. `TICKET_QUEUE_MODE=partitioned` retains the original behavior (default).
 `TICKET_QUEUE_MODE=unified` exposes one logical queue to active support/admin
 operators. Queue rows expose additive `queue_mode`; settings show the current

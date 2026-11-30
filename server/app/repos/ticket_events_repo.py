@@ -1829,7 +1829,7 @@ class TicketEventsRepo:
         result = await self.session.execute(stmt)
         return result.rowcount > 0
 
-    async def select_assignee_for_update(self, max_active: int, queue_id: Optional[int] = None) -> Optional[str]:
+    async def select_assignee_for_update(self, max_active: int | None, queue_id: Optional[int] = None) -> Optional[str]:
         """Выбирает первого доступного кандидата с блокировкой FOR UPDATE SKIP LOCKED.
 
         Запрашивает упорядоченный список кандидатов, затем для каждого пытается
@@ -1839,11 +1839,13 @@ class TicketEventsRepo:
         """
         candidates = await self.list_assignable_users_with_load(queue_id=queue_id)
         for candidate in candidates:
-            if int(candidate.get("active_count") or 0) >= max_active:
+            if max_active is not None and int(candidate.get("active_count") or 0) >= max_active:
                 continue
             user_login = candidate["user_login"]
             if not await self.lock_assignee_for_update(user_login, skip_locked=True):
                 continue
+            if max_active is None:
+                return user_login
             actual_count = await self.count_active_tickets_for_assignee(user_login)
             if actual_count < max_active:
                 return user_login
