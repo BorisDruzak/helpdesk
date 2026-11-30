@@ -134,8 +134,10 @@ class VkTeamsApi:
         return _external_identifier(response.get("msgId"))
 
     async def edit_text(self, chat_id: str, message_id: str, text: str, *, keyboard: list | None = None) -> None:
-        await self._get("messages/editText", chatId=chat_id, msgId=message_id, text=text,
-                        inlineKeyboardMarkup=json.dumps(keyboard or [], ensure_ascii=False, separators=(",", ":")))
+        params = {"chatId": chat_id, "msgId": message_id, "text": text}
+        if keyboard:
+            params["inlineKeyboardMarkup"] = json.dumps(keyboard, ensure_ascii=False, separators=(",", ":"))
+        await self._get("messages/editText", **params)
 
     async def answer_callback(self, callback_id: str) -> None:
         await self._get("messages/answerCallbackQuery", queryId=callback_id, text="", showAlert="false")

@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -76,6 +77,23 @@ async def test_api_checks_identity_without_redirecting_a_token_request():
     with pytest.raises(VkTeamsApiError, match="^http_302$") as error:
         await api.verify_bot("700")
     assert "unit-test-token" not in str(error.value)
+
+
+async def test_edit_omits_empty_keyboard_to_clear_previous_buttons():
+    session = MagicMock()
+    response = MagicMock(status=200)
+    response.json = AsyncMock(return_value={"ok": True})
+    session.get.return_value.__aenter__.return_value = response
+    api = VkTeamsApi(session, "unit-test-token")
+    buttons = [[{"text": "Мои обращения", "callbackData": "tickets"}]]
+
+    await api.edit_text("dm-1", "screen-1", "Меню", keyboard=buttons)
+    assert json.loads(session.get.call_args.kwargs["params"]["inlineKeyboardMarkup"]) == buttons
+    await api.edit_text("dm-1", "screen-1", "Введите название обращения")
+    assert session.get.call_args.args == (API_BASE + "/messages/editText",)
+    assert session.get.call_args.kwargs["params"] == {
+        "token": "unit-test-token", "chatId": "dm-1", "msgId": "screen-1", "text": "Введите название обращения",
+    }
 
 
 async def test_file_download_only_uses_an_authorized_private_file_part(tmp_path):
