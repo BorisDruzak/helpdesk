@@ -102,15 +102,22 @@ async def test_bound_chat_stays_after_user_message_and_edits_on_click_after_relo
         await session.flush()
         await VkTeamsAccounts(session, settings.bot_id).link_account(actor, "vk-screen")
     api = AsyncMock()
-    api.send_text.side_effect = ["screen-1", "screen-2"]
+    api.send_text.side_effect = ["screen-1", "login-prompt", "screen-2"]
     await VkTeamsRunner(settings, test_engine, sessions)._handle(api, VkTeamsEvent(1, actor, text="/menu"))
+    menu = {button["text"]: button for row in api.send_text.await_args.kwargs["keyboard"] for button in row}
+    assert menu["Открыть веб-версию"] == {"text": "Открыть веб-версию", "url": ORIGIN + "/app"}
+    login_callback = menu["Войти через VK Teams"]["callbackData"]
     restarted = VkTeamsRunner(settings, test_engine, sessions)
-    await restarted._handle(api, VkTeamsEvent(2, actor, text="/new"))
-    assert api.send_text.await_count == 2
+    await restarted._handle(api, VkTeamsEvent(2, actor, callback_data=login_callback))
+    confirmation = api.send_text.await_args.kwargs["keyboard"][0][0]
+    assert confirmation["text"] == "Подтвердить в Helpdesk"
+    assert urlsplit(confirmation["url"]).path == "/app/auth/vk-teams"
+    await restarted._handle(api, VkTeamsEvent(3, actor, text="/new"))
+    assert api.send_text.await_count == 3
     api.delete_message.assert_awaited_once_with(actor.chat_id, "screen-1")
     keyboard = api.send_text.await_args.kwargs["keyboard"]
     callback = next(button["callbackData"] for row in keyboard for button in row if button["text"] == "Общий список")
-    await restarted._handle(api, VkTeamsEvent(3, actor, callback_data=callback))
+    await restarted._handle(api, VkTeamsEvent(4, actor, callback_data=callback))
     api.edit_text.assert_awaited_once()
     assert api.edit_text.await_args.args[:2] == (actor.chat_id, "screen-2")
     assert "Введите название нужной категории" in api.edit_text.await_args.args[2]

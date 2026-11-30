@@ -245,6 +245,7 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   browser sessions. The requester home shows the link alongside computer status and leads to
   profile settings. `login_chat.py` tracks one confirmation message per private
   chat and schedules the main menu when the browser confirms a link or login.
+  The bot menu offers a direct web link and a separate action for sign-in.
   Chat replies move the interactive screen after typed messages and replace
   the old screen. Studio buttons use the projected options for the current field.
   `presentation.py` supplies menu and draft cancellation controls for screens,
