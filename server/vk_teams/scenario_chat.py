@@ -11,7 +11,7 @@ from tickets.service_catalog_runtime import ServiceCatalogRuntimeResolver
 from tickets.service_catalog_search import search_public_catalog
 from vk_teams.api import VkTeamsFile
 from vk_teams.scenario_input import input_options, parse_answer
-from vk_teams.scenario_files import upload_scenario_file
+from vk_teams.scenario_files import scenario_materials, upload_scenario_file
 from web_api.dto.request_scenario import ScenarioAnswerRequest
 from web_api.dto.request_scenario_session import SessionBack, SessionSubmit
 from web_api.request_scenario_submit import submit_scenario
@@ -142,6 +142,8 @@ class ScenarioChat:
         block = view["block"]
         if block["kind"] == "form_page":
             return await self._form(view, command)
+        if block["kind"] == "instruction" and command == "/materials":
+            return await self._render(view, fetch_materials=True)
         if block["kind"] == "submit_ticket" and command == "/submit":
             payload = SessionSubmit(revision=view["revision"], confirm=True)
             async with self.repo.session.begin_nested():
@@ -180,7 +182,7 @@ class ScenarioChat:
             actions += (("Нужна помощь поддержки", "/result request_ticket"),)
         return actions
 
-    async def _render(self, view) -> Prompt:
+    async def _render(self, view, *, fetch_materials: bool = False) -> Prompt:
         identity = [view["revision"], view["block"]["id"]]
         if self.state.get("scenario_step") != identity:
             self.state.pop("form", None)
@@ -193,10 +195,11 @@ class ScenarioChat:
         if kind == "form_page":
             return await self._form(view, "/show")
         lines = [block["title"]]
+        attachments = []
         if kind == "instruction":
             content = block.get("content") or {}
             lines.extend([content.get("body", ""), _document_text(content.get("rich_document"))])
-            lines.extend(self._material_hint(content.get("attachments")))
+            attachments = content.get("attachments") or []
         if kind in {"review", "submit_ticket"}:
             lines.extend(f"{item['label']}: {item['display_value']}" for item in block.get("answers", []))
         if kind == "finish":
@@ -206,7 +209,7 @@ class ScenarioChat:
             actions = (("Отправить обращение", "/submit"),)
         if view["back_targets"]:
             actions += (("Назад", "/back"),)
-        return Prompt("\n".join(filter(None, lines)), actions)
+        return await self._with_materials(view, Prompt("\n".join(filter(None, lines)), actions), attachments, fetch_materials)
 
     async def _form(self, view, command: str) -> Prompt:
         block = view["block"]
@@ -263,7 +266,9 @@ class ScenarioChat:
         text = self._question(current, form["options_page"])
         if not current["required"] or current["key"] in form["answers"]:
             actions = (("Оставить без изменения" if current["key"] in form["answers"] else "Пропустить", "/skip"),) + actions
-        return Prompt(text, actions)
+        return await self._with_materials(
+            view, Prompt(text, actions), current.get("help_attachments", []), command == "/materials",
+        )
 
     def _question(self, field: dict, page: int) -> str:
         kind = field["type"]
@@ -280,9 +285,17 @@ class ScenarioChat:
             lines.append("Если не знаете ответ, отправьте /unknown.")
         if kind in {"text", "textarea"}:
             lines.append("При необходимости прикрепите файл к этому ответу.")
-        lines.extend(self._material_hint(field.get("help_attachments")))
         return "\n".join(filter(None, lines))
 
-    def _material_hint(self, attachments) -> list[str]:
-        url = self.state.get("scenario_url")
-        return ["Материалы к шагу доступны в Helpdesk.", url] if attachments and url else []
+    async def _with_materials(self, view, prompt: Prompt, attachments: list[dict], fetch: bool) -> Prompt:
+        if not attachments:
+            return prompt
+        actions = (("Получить материалы", "/materials"),) + prompt.actions
+        files = await scenario_materials(self.repo.session, view["version_id"], attachments) if fetch else ()
+        text = prompt.text
+        if fetch and len(files) < len({ref["asset_id"] for ref in attachments}):
+            url = self.state.get("scenario_url")
+            text += "\n\nНекоторые материалы недоступны в чате."
+            if url:
+                text += "\nОткрыть сценарий в Helpdesk: " + url
+        return Prompt(text, actions, files)
