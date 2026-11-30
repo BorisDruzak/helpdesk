@@ -40,8 +40,9 @@ from web_api.requester_handlers import (
 
 MAIN_MENU = Prompt(
     "Выберите действие.\n\n«Новое обращение» создаёт заявку. В «Моих обращениях» можно найти ответ поддержки.",
-    (("Новое обращение", "/new"), ("Мои обращения", "/tickets"), ("Продолжить сценарий", "/resume")),
+    (("Новое обращение", "/new"), ("Мои обращения", "/tickets")),
 )
+BUTTON_TEXT_LIMIT = 64
 HISTORY_PAGE_SIZE = 4
 HISTORY_PREVIEW_LENGTH = 850
 TICKET_PAGE_SIZE = 3
@@ -56,6 +57,20 @@ def _message_line(message, content: str) -> str:
     author = "Поддержка" if message["direction"] == "from_agent" else "Заявитель"
     separator = "\n" if "\n" in content else " "
     return f"{author}:{separator}{content}"
+
+
+def _shorten_label(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _draft_button_label(topic: str, step: str) -> str:
+    topic, step = " ".join(topic.split()), " ".join(step.split())
+    prefix, separator = "Черновик: ", " · "
+    if not step or topic == step:
+        return _shorten_label(prefix + topic, BUTTON_TEXT_LIMIT)
+    budget = BUTTON_TEXT_LIMIT - len(prefix) - len(separator)
+    topic = _shorten_label(topic, budget - min(len(step), 15))
+    return prefix + topic + separator + _shorten_label(step, budget - len(topic))
 
 
 class ConversationChat:
@@ -127,6 +142,8 @@ class ConversationChat:
         creating = self.state.get("mode") in CREATION_MODES
         hint = CREATION_HINT if creating else MENU_HINT
         is_home = prompt.actions == MAIN_MENU.actions
+        if is_home and (draft := await self.scenario.draft_details()) is not None:
+            prompt = replace(prompt, actions=prompt.actions + ((_draft_button_label(*draft), "/resume"),))
         if not turn_page and not turn_buttons:
             parts = list(chat_chunks(prompt.text, limit=3200))
             if len(parts) > 1:
@@ -142,7 +159,7 @@ class ConversationChat:
         callbacks = {f"{nonce}:{index}": command for index, (_, command) in enumerate(buttons)}
         self.state["callbacks"] = callbacks
         self.row.state = self.state
-        keyboard = [[{"text": label[:64], "callbackData": key}] for (label, _), key in zip(buttons, callbacks)]
+        keyboard = [[{"text": label[:BUTTON_TEXT_LIMIT], "callbackData": key}] for (label, _), key in zip(buttons, callbacks)]
         if is_home:
             keyboard.append([{"text": "Открыть веб-версию", "url": self.settings.origin + "/app"}])
             text = f"Вы вошли в бот под аккаунтом Helpdesk {self.actor_id}.\n\n{prompt.text}"
@@ -192,10 +209,7 @@ class ConversationChat:
         mode = self.state.get("mode")
         if command == "/cancel-create" and mode in CREATION_MODES:
             self.state["mode"] = "menu"
-            note = "Создание остановлено."
-            if self.row.scenario_session_id:
-                note += " Черновик доступен по кнопке «Продолжить сценарий»."
-            return Prompt(f"{note}\n\n{MAIN_MENU.text}", MAIN_MENU.actions)
+            return replace(MAIN_MENU, text=f"Создание остановлено.\n\n{MAIN_MENU.text}")
         if command in {"/start", "/menu", "/help", "/cancel", "/cancel-create"}:
             self.state["mode"] = "menu"
             return MAIN_MENU

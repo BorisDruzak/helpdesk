@@ -255,6 +255,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   The poller stores its cursor, private account links and conversation state in
   PostgreSQL. `scenario_chat.py` runs the same pinned Studio sessions and
   `web_api/request_scenario_submit.py` submission as the web cabinet.
+  The menu labels the active draft from its pinned topic and current step.
+  Catalog navigation creates a draft only after the user chooses an offering.
   `scenario_files.py` serves published materials from the current authorized
   step and stores uploads within the current Studio session scope. Existing
   tickets and replies use canonical requester scope. The ticket list opens on

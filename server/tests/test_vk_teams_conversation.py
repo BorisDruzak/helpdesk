@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import Ticket, TicketNotification, UiUser
+from app.db.request_scenario_models import RequestStudioSession
 from app.db.vk_teams_models import VkTeamsNotification
 from app.repos.ticket_events_repo import TicketEventsRepo
 from tests.test_request_scenario_submit_api import setup
@@ -28,6 +29,11 @@ SETTINGS = VkTeamsSettings("123", "https://helpdesk.example.test", "test-value")
 
 def button_for(reply, label):
     return next(button["callbackData"] for row in reply.keyboard for button in row if label in button["text"])
+
+
+def draft_labels(reply):
+    return [button["text"] for row in reply.keyboard for button in row
+            if button["text"].startswith(("Черновик", "Продолжить сценарий"))]
 
 
 async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_updates(test_engine, monkeypatch):
@@ -52,11 +58,21 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
             return await conversation_reply(event, session, SETTINGS, None, [])
 
     for actor in (alice, bob):
+        menu = await chat(actor, "/menu")
+        assert not draft_labels(menu)
         prompt = await chat(actor, "/new")
         assert "Введите название нужной категории" in prompt.text and "Printer" not in prompt.text
         assert button_for(prompt, "Нет моего обращения") and button_for(prompt, "Общий список")
         assert button_for(prompt, "Отменить создание")
         assert not any(button["text"] == "Главное меню" for row in prompt.keyboard for button in row)
+        category = await chat(actor, callback=button_for(prompt, "Session test"))
+        cancelled = await chat(actor, callback=button_for(category, "Отменить создание"))
+        assert not draft_labels(cancelled)
+        async with sessions() as session:
+            assert await session.scalar(select(RequestStudioSession.id).where(
+                RequestStudioSession.owner_actor_id == actor.vk_user_id,
+            )) is None
+        await chat(actor, "/new")
         missing = await chat(actor, "not-a-real-topic")
         assert "ничего не найдено" in missing.text.lower()
         assert button_for(missing, "Нет моего обращения") and button_for(missing, "Общий список")
@@ -67,8 +83,13 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
     bob_answer = await chat(bob, "Bob-only draft")
     cancelled = await chat(bob, callback=button_for(bob_answer, "Отменить создание"))
     assert "Создание остановлено" in cancelled.text
-    resumed = await chat(bob, callback=button_for(cancelled, "Продолжить сценарий"))
+    assert draft_labels(cancelled) == ["Черновик: Printer · Question"]
+    resumed = await chat(bob, callback=button_for(cancelled, "Черновик: Printer · Question"))
     assert "Bob-only draft" in resumed.text
+    await chat(bob, "/next")
+    review_menu = await chat(bob, "/menu")
+    assert draft_labels(review_menu) == ["Черновик: Printer · Review"]
+    assert "Bob-only draft" in (await chat(bob, callback=button_for(review_menu, "Черновик: Printer · Review"))).text
     alice_review = await chat(alice, "/next")
     assert "paper jam" in alice_review.text and "Bob-only" not in alice_review.text
     confirmation = await chat(alice, "/next")
@@ -76,9 +97,15 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
     assert "устарела" in (await chat(bob, callback=button)).text
     assert "отправлено" in (await chat(alice, callback=button)).text
     assert "устарела" in (await chat(alice, callback=button)).text
+    submitted_menu = await chat(alice, "/menu")
+    assert not draft_labels(submitted_menu)
     assert "Bob-only draft" in (await chat(bob, "/next")).text
 
     async with sessions.begin() as session:
+        draft = await session.scalar(select(RequestStudioSession).where(RequestStudioSession.owner_actor_id == "vk-b"))
+        assert draft.answers == {"summary": "Bob-only draft"}
+        draft.created_at = datetime.now(timezone.utc) - timedelta(days=2)
+        draft.expires_at = draft.created_at + timedelta(days=1)
         tickets = list(await session.scalars(select(Ticket).where(Ticket.requester_id.in_(("vk-a", "vk-b")))))
         assert len(tickets) == 1
         ticket = tickets[0]
@@ -91,6 +118,8 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
             ticket_id=ticket.ticket_id, device_id=ticket.device_id, agent_seq=None, event_type="chat_message",
             payload={"sender_role": "support", "visibility": "public", "text": "Длинный ответ. " * 200 + "Конец ответа."},
         )
+    expired_menu = await chat(bob, "/menu")
+    assert not draft_labels(expired_menu)
     assert "недоступно" in (await chat(bob, "/open " + ticket.ticket_id)).text
     opened = await chat(alice, "/open " + ticket.ticket_id)
     assert "reply-public" in opened.text and "reply-internal" not in opened.text

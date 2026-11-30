@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from app.repos.request_scenario_session_repo import RequestScenarioSessionRepo
+from app.repos.request_scenario_session_repo import RequestScenarioSessionRepo, SessionAccessError
 from tickets.service_catalog_runtime import ServiceCatalogRuntimeResolver
 from tickets.service_catalog_search import search_public_catalog
 from vk_teams.api import VkTeamsFile
@@ -116,6 +116,19 @@ class ScenarioChat:
         self.conversation = conversation
         self.state = state
         self.origin = origin
+
+    async def draft_details(self) -> tuple[str, str] | None:
+        identifier = self.conversation.scenario_session_id
+        if identifier is None:
+            return None
+        try:
+            row, runtime = await self.repo.load(identifier)
+        except SessionAccessError:
+            return None
+        if row.state != "active":
+            return None
+        entry = row.results.get("_entry_point") or {}
+        return (entry.get("title") or runtime.definition.title, runtime.blocks[row.current_block_id].title)
 
     async def start(self, offering: str, entry_point: str | None) -> Prompt:
         view = await self.repo.start(offering, entry_point)
