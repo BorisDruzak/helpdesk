@@ -1,0 +1,39 @@
+"""Private chat replies for starting and confirming a Helpdesk login."""
+
+from dataclasses import dataclass, field
+
+from vk_teams.api import VkTeamsEvent
+from vk_teams.config import VkTeamsSettings
+from vk_teams.identity import VkTeamsIdentityRepo
+from vk_teams.login_links import chat_login_request, private_confirmation_link
+
+
+@dataclass(frozen=True, slots=True)
+class VkReply:
+    chat_id: str
+    text: str
+    keyboard: list[list[dict[str, str]]] | None = field(default=None, repr=False)
+
+
+def login_button() -> list[list[dict[str, str]]]:
+    return [[{"text": "Войти в Helpdesk", "callbackData": "login", "style": "primary"}]]
+
+
+async def login_reply(event: VkTeamsEvent, repo: VkTeamsIdentityRepo, settings: VkTeamsSettings) -> VkReply | None:
+    actor = event.actor
+    if actor is None:
+        return None
+    request = chat_login_request(event)
+    if request is None:
+        if event.text and event.text.strip() == "/start":
+            return VkReply(actor.chat_id, "Здравствуйте! Бот технической поддержки на связи.", login_button())
+        return None
+
+    proof = await repo.issue_proof(actor, intent_id=request.intent_id)
+    if proof is None:
+        return VkReply(actor.chat_id, "Срок ссылки истёк или она уже использована. Начните вход снова.", login_button())
+    return VkReply(
+        actor.chat_id,
+        "Подтвердите вход в Helpdesk. Ссылка действует 5 минут.",
+        [[{"text": "Подтвердить в Helpdesk", "url": private_confirmation_link(settings.origin, proof), "style": "primary"}]],
+    )

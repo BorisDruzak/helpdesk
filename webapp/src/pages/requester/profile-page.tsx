@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
 
+import { VkTeamsProfile } from "../../features/auth/vk-teams-profile";
 import { updateRequesterProfile } from "../../features/requester/api";
 import {
   requesterInvalidations,
@@ -226,6 +227,7 @@ export function RequesterProfilePage() {
       </header>
 
       <ProfileCompletionAlert completion={completion} />
+      {!isEditing ? <VkTeamsProfile /> : null}
 
       {notice ? (
         <InlineAlert aria-live="polite" role="status" tone="success">

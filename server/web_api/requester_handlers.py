@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -8,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from aiohttp import web
 from loguru import logger
 from sqlalchemy import or_, update
+
+from auth.context import AuthContext
 
 from app.api.serializers import ticket_to_dict
 from app.db import get_session
@@ -158,13 +161,31 @@ def _profile_incomplete_error(completion: dict[str, Any]) -> web.Response:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class RequesterChannelContext:
+    auth_context: AuthContext
+    state: Any = None
+
+
+def _requester_actor_and_state(request: web.Request | RequesterChannelContext):
+    if isinstance(request, RequesterChannelContext):
+        return request.auth_context, request.state
+    return request["auth_context"], request.app.get("state")
+
+
 def _web_observer_actor_context(
-    request: web.Request,
+    request: web.Request | RequesterChannelContext,
     auth_context: Any,
     *,
     idempotency_key: str | None = None,
     operation_id: str | None = None,
 ) -> dict[str, Any]:
+    if isinstance(request, RequesterChannelContext):
+        return {
+            "actor_id": auth_context.actor_id, "actor_role": auth_context.actor_role,
+            "idempotency_key": _clean(idempotency_key, max_length=120),
+            "operation_id": _clean(operation_id, max_length=120),
+        }
     correlation_id = (
         _clean(request.headers.get("X-Request-ID"), max_length=120)
         or _clean(request.headers.get("X-Correlation-ID"), max_length=120)
@@ -185,7 +206,7 @@ def _web_observer_actor_context(
 async def _write_requester_web_observer_event(
     session,
     *,
-    request: web.Request,
+    request: web.Request | RequesterChannelContext,
     auth_context: Any,
     source: str,
     event_type: str,
@@ -206,7 +227,7 @@ async def _write_requester_web_observer_event(
                 source=source,
                 event_type=event_type,
                 severity=severity,
-                route=request.path,
+                route=auth_context.auth_type.value if isinstance(request, RequesterChannelContext) else request.path,
                 actor_context=_web_observer_actor_context(
                     request,
                     auth_context,
@@ -1265,7 +1286,6 @@ async def _get_locked_requester_ticket(session, resolver, *, actor_id: str, tick
 
 @require_auth("user", "admin")
 async def handle_web_requester_ticket_message(request: web.Request) -> web.Response:
-    auth_context = request["auth_context"]
     ticket_id = _clean(request.match_info.get("ticket_id"), max_length=80)
     try:
         data = await request.json()
@@ -1274,6 +1294,20 @@ async def handle_web_requester_ticket_message(request: web.Request) -> web.Respo
     if not isinstance(data, dict):
         return _error("JSON body must be an object", status=400)
 
+    pushes = []
+    async with get_session() as session:
+        response = await requester_ticket_message_in_session(request, session, ticket_id, data, pushes=pushes)
+        if response.status >= 400:
+            await session.rollback()
+        else:
+            await session.commit()
+    for event in pushes:
+        await _push_ticket_event(request, *event)
+    return response
+
+
+async def requester_ticket_message_in_session(request, session, ticket_id, data, *, pushes):
+    auth_context, state = _requester_actor_and_state(request)
     text = _clean(data.get("text"), max_length=5000)
     try:
         attachment_refs = _normalize_attachment_refs(data.get("attachment_refs"))
@@ -1288,126 +1322,123 @@ async def handle_web_requester_ticket_message(request: web.Request) -> web.Respo
         return _error(str(exc), status=400, error_code="INVALID_MESSAGE_ID")
     metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
 
-    async with get_session() as session:
-        resolver = RequesterIdentityResolver(session, state=request.app.get("state"))
-        ticket = await _get_locked_requester_ticket(session, resolver, actor_id=auth_context.actor_id, ticket_id=ticket_id)
-        if ticket is None:
-            return _error("ticket not found", status=404, error_code="NOT_FOUND")
-        actions = requester_ticket_actions(ticket)
-        if not actions["can_send_message"]:
-            return _error(
-                "requester message is not available for this ticket status",
-                status=409,
-                error_code="REQUESTER_TICKET_ACTION_NOT_AVAILABLE",
-            )
-
-        attachments: list[dict[str, Any]] = []
-        if attachment_refs:
-            try:
-                attachments = await _resolve_attachment_descriptors(
-                    ArtifactsRepo(session),
-                    ticket.ticket_id,
-                    ticket.device_id,
-                    attachment_refs,
-                )
-            except ValueError as exc:
-                return _validation_error({"attachment_refs": [str(exc)]})
-
-        payload: dict[str, Any] = {
-            "message_id": message_id,
-            "sender_role": "user",
-            "sender_actor_id": auth_context.actor_id,
-            "sender_display_name": auth_context.actor_id,
-            "from": "user",
-            "text": text,
-            "visibility": "public",
-            "requester_person_id": getattr(ticket, "requester_person_id", None),
-            "requester_binding_id": getattr(ticket, "requester_binding_id", None),
-            "requester_account_mode": getattr(ticket, "requester_account_mode", None),
-        }
-        if metadata:
-            payload["metadata"] = metadata
-        payload = enrich_chat_payload_with_requester_name(ticket, payload)
-        if attachment_refs:
-            payload["attachment_refs"] = attachment_refs
-            payload["attachments"] = attachments
-
-        repo = TicketEventsRepo(session)
-        result = await repo.add_event(
-            ticket_id=ticket.ticket_id,
-            device_id=ticket.device_id,
-            agent_seq=None,
-            event_type="chat_message",
-            payload=payload,
-            trace_id=str(uuid.uuid4()),
-            event_id=message_id,
+    resolver = RequesterIdentityResolver(session, state=state)
+    ticket = await _get_locked_requester_ticket(session, resolver, actor_id=auth_context.actor_id, ticket_id=ticket_id)
+    if ticket is None:
+        return _error("ticket not found", status=404, error_code="NOT_FOUND")
+    actions = requester_ticket_actions(ticket)
+    if not actions["can_send_message"]:
+        return _error(
+            "requester message is not available for this ticket status",
+            status=409,
+            error_code="REQUESTER_TICKET_ACTION_NOT_AVAILABLE",
         )
 
-        inserted_message = result is not None
-        event_id = int(result[0]) if result and result[0] is not None else None
-        attachments_count = len(attachments)
-        if not inserted_message:
-            existing_message = await repo.get_chat_message_by_message_id(ticket.ticket_id, message_id)
-            if existing_message is None:
-                return _error("message retry could not be resolved", status=409, error_code="MESSAGE_RETRY_NOT_FOUND")
-            event_id = int(existing_message.id)
-            existing_payload = existing_message.payload if isinstance(existing_message.payload, dict) else {}
-            if not chat_message_retry_payload_matches(existing_payload, payload):
-                return _error(
-                    "message retry payload does not match the original message",
-                    status=409,
-                    error_code="MESSAGE_RETRY_PAYLOAD_CONFLICT",
-                )
-            existing_attachments = existing_payload.get("attachments")
-            existing_attachment_refs = existing_payload.get("attachment_refs")
-            if isinstance(existing_attachments, list):
-                attachments_count = len(existing_attachments)
-            elif isinstance(existing_attachment_refs, list):
-                attachments_count = len(existing_attachment_refs)
-
-        status_result = None
-        status_payload: dict[str, Any] | None = None
-        if inserted_message and getattr(ticket, "status", None) == "waiting_on_user":
-            workflow = TicketWorkflowService(session, repo)
-            transition = await workflow.apply_triggered_transition(
-                ticket_id=ticket.ticket_id,
-                trigger="requester_replied",
-                actor_id="system",
-                actor_role="system",
-                reason="requester_reply",
-                source="requester_reply",
-                trigger_actor_id=auth_context.actor_id,
-                trigger_actor_role=auth_context.actor_role,
-                fallback_status="assigned",
+    attachments: list[dict[str, Any]] = []
+    if attachment_refs:
+        try:
+            attachments = await _resolve_attachment_descriptors(
+                ArtifactsRepo(session),
+                ticket.ticket_id,
+                ticket.device_id,
+                attachment_refs,
             )
-            status_result = transition.get("event_result")
-            status_payload = transition.get("event_payload") or {}
+        except ValueError as exc:
+            return _validation_error({"attachment_refs": [str(exc)]})
 
-        if inserted_message:
-            await _write_requester_web_observer_event(
-                session,
-                request=request,
-                auth_context=auth_context,
-                source="requester_chat",
-                event_type="chat_message_sent",
-                severity="info",
-                result="succeeded",
-                ticket_id=ticket.ticket_id,
-                device_id=ticket.device_id,
-                person_id=getattr(ticket, "requester_person_id", None),
-                idempotency_key=message_id,
-                payload=_requester_chat_message_observer_payload(
-                    message_payload=payload,
-                    attachments=attachments,
-                    status_result=status_result,
-                ),
+    payload: dict[str, Any] = {
+        "message_id": message_id,
+        "sender_role": "user",
+        "sender_actor_id": auth_context.actor_id,
+        "sender_display_name": auth_context.actor_id,
+        "from": "user",
+        "text": text,
+        "visibility": "public",
+        "requester_person_id": getattr(ticket, "requester_person_id", None),
+        "requester_binding_id": getattr(ticket, "requester_binding_id", None),
+        "requester_account_mode": getattr(ticket, "requester_account_mode", None),
+    }
+    if metadata:
+        payload["metadata"] = metadata
+    payload = enrich_chat_payload_with_requester_name(ticket, payload)
+    if attachment_refs:
+        payload["attachment_refs"] = attachment_refs
+        payload["attachments"] = attachments
+
+    repo = TicketEventsRepo(session)
+    result = await repo.add_event(
+        ticket_id=ticket.ticket_id,
+        device_id=ticket.device_id,
+        agent_seq=None,
+        event_type="chat_message",
+        payload=payload,
+        trace_id=str(uuid.uuid4()),
+        event_id=message_id,
+    )
+
+    inserted_message = result is not None
+    event_id = int(result[0]) if result and result[0] is not None else None
+    attachments_count = len(attachments)
+    if not inserted_message:
+        existing_message = await repo.get_chat_message_by_message_id(ticket.ticket_id, message_id)
+        if existing_message is None:
+            return _error("message retry could not be resolved", status=409, error_code="MESSAGE_RETRY_NOT_FOUND")
+        event_id = int(existing_message.id)
+        existing_payload = existing_message.payload if isinstance(existing_message.payload, dict) else {}
+        if not chat_message_retry_payload_matches(existing_payload, payload):
+            return _error(
+                "message retry payload does not match the original message",
+                status=409,
+                error_code="MESSAGE_RETRY_PAYLOAD_CONFLICT",
             )
-        await session.commit()
+        existing_attachments = existing_payload.get("attachments")
+        existing_attachment_refs = existing_payload.get("attachment_refs")
+        if isinstance(existing_attachments, list):
+            attachments_count = len(existing_attachments)
+        elif isinstance(existing_attachment_refs, list):
+            attachments_count = len(existing_attachment_refs)
+
+    status_result = None
+    status_payload: dict[str, Any] | None = None
+    if inserted_message and getattr(ticket, "status", None) == "waiting_on_user":
+        workflow = TicketWorkflowService(session, repo)
+        transition = await workflow.apply_triggered_transition(
+            ticket_id=ticket.ticket_id,
+            trigger="requester_replied",
+            actor_id="system",
+            actor_role="system",
+            reason="requester_reply",
+            source="requester_reply",
+            trigger_actor_id=auth_context.actor_id,
+            trigger_actor_role=auth_context.actor_role,
+            fallback_status="assigned",
+        )
+        status_result = transition.get("event_result")
+        status_payload = transition.get("event_payload") or {}
 
     if inserted_message:
-        await _push_ticket_event(request, ticket.ticket_id, result, "chat_message", payload)
+        await _write_requester_web_observer_event(
+            session,
+            request=request,
+            auth_context=auth_context,
+            source="requester_chat",
+            event_type="chat_message_sent",
+            severity="info",
+            result="succeeded",
+            ticket_id=ticket.ticket_id,
+            device_id=ticket.device_id,
+            person_id=getattr(ticket, "requester_person_id", None),
+            idempotency_key=message_id,
+            payload=_requester_chat_message_observer_payload(
+                message_payload=payload,
+                attachments=attachments,
+                status_result=status_result,
+            ),
+        )
+    if inserted_message:
+        pushes.append((ticket.ticket_id, result, "chat_message", payload))
     if inserted_message and status_result:
-        await _push_ticket_event(request, ticket.ticket_id, status_result, "status_changed", status_payload or {})
+        pushes.append((ticket.ticket_id, status_result, "status_changed", status_payload or {}))
     return _success({"message_id": message_id, "event_id": event_id, "attachments_count": attachments_count})
 
 
@@ -1646,7 +1677,7 @@ async def handle_web_requester_ticket_preview(request: web.Request) -> web.Respo
 
 async def preview_requester_ticket_in_session(request, data, session, *, scenario_snapshot=None):
     """Canonical requester gates in the caller-owned transaction."""
-    auth_context = request["auth_context"]
+    auth_context, state = _requester_actor_and_state(request)
     supplied_device_id = _clean(data.get("device_id"), max_length=80)
     pack_key = _clean(data.get("form_pack_key"), max_length=120) or DEFAULT_TICKET_FORM_PACK_KEY
     pack_version = _clean(data.get("form_pack_version"), max_length=120) or None
@@ -1654,7 +1685,7 @@ async def preview_requester_ticket_in_session(request, data, session, *, scenari
     request_template_key = _clean(data.get("request_template_key"), max_length=120)
     form_payload = data.get("form_payload") if isinstance(data.get("form_payload"), dict) else {}
 
-    resolver = RequesterIdentityResolver(session, state=request.app.get("state"))
+    resolver = RequesterIdentityResolver(session, state=state)
     profile_schema = await RequesterProfileSchemaService(session).get_schema()
     try:
         person, binding, device_id, account_mode, _request_context, primary_device_resolution = await _resolve_requester_self_device_context(
@@ -1662,7 +1693,7 @@ async def preview_requester_ticket_in_session(request, data, session, *, scenari
             actor_id=auth_context.actor_id,
             supplied_device_id=supplied_device_id,
             without_device=data.get("device_scope") == "none",
-            state=request.app.get("state"),
+            state=state,
         )
     except PermissionError as exc:
         return _error(str(exc), status=403, error_code="REQUESTER_DEVICE_FORBIDDEN")
@@ -1793,7 +1824,7 @@ async def preview_requester_ticket_in_session(request, data, session, *, scenari
         preview_payload["device_metadata"] = dict(requester_context["device"])
     ticket_context_preview = await _build_requester_ticket_context_preview(
         session,
-        state=request.app.get("state"),
+        state=state,
         person=person,
         actor_id=auth_context.actor_id,
         device_selection="none" if data.get("device_scope") == "none" else (None if on_behalf_context else supplied_device_id or None),
@@ -1921,7 +1952,7 @@ async def handle_web_requester_ticket_create(request: web.Request) -> web.Respon
 
 async def create_requester_ticket_in_session(request, data, session, *, request_key, scenario_snapshot=None):
     """Canonical requester gates in the caller-owned transaction."""
-    auth_context = request["auth_context"]
+    auth_context, state = _requester_actor_and_state(request)
     supplied_device_id = _clean(data.get("device_id"), max_length=80)
     description = _clean(data.get("description"), max_length=5000)
     if not description:
@@ -1936,7 +1967,7 @@ async def create_requester_ticket_in_session(request, data, session, *, request_
     pack_version = _clean(data.get("form_pack_version"), max_length=120) or None
     form_payload = data.get("form_payload") if isinstance(data.get("form_payload"), dict) else {}
     # Only trusted scenario composition can add this support snapshot.
-    resolver = RequesterIdentityResolver(session, state=request.app.get("state"))
+    resolver = RequesterIdentityResolver(session, state=state)
     ledger = RequesterCreateLedger(session)
     try:
         completed = await ledger.lookup(request_key)
@@ -1953,7 +1984,7 @@ async def create_requester_ticket_in_session(request, data, session, *, request_
             actor_id=auth_context.actor_id,
             supplied_device_id=supplied_device_id,
             without_device=data.get("device_scope") == "none",
-            state=request.app.get("state"),
+            state=state,
         )
     except PermissionError as exc:
         return _error(str(exc), status=403, error_code="REQUESTER_DEVICE_FORBIDDEN")
@@ -2194,10 +2225,12 @@ async def create_requester_ticket_in_session(request, data, session, *, request_
         if completed is not None:
             return _success(await replay_created_ticket(session, completed, resolver, actor_id=auth_context.actor_id))
     except CreateRequestConflict as exc:
-        await session.rollback()
+        if not isinstance(request, RequesterChannelContext):
+            await session.rollback()
         return _error(str(exc), status=409, error_code="CREATE_REQUEST_CONFLICT")
     except PermissionError:
-        await session.rollback()
+        if not isinstance(request, RequesterChannelContext):
+            await session.rollback()
         return _error("Обращение недоступно.", status=404, error_code="TICKET_NOT_FOUND")
     try:
         created = await create_ticket_with_side_effects(
@@ -2242,20 +2275,23 @@ async def create_requester_ticket_in_session(request, data, session, *, request_
                 else None
             ),
             ticket_context=on_behalf_context,
-            state=request.app.get("state"),
+            state=state,
             **({"require_active_queue": True} if scenario_snapshot is not None else {}),
         )
     except RequesterIdentityMismatch:
-        await session.rollback()
+        if not isinstance(request, RequesterChannelContext):
+            await session.rollback()
         return _error(
             "Заявитель не соответствует подтверждённой учётной записи.",
             status=403, error_code="REQUESTER_IDENTITY_FORBIDDEN",
         )
     except ScenarioQueueUnavailable:
-        await session.rollback()
+        if not isinstance(request, RequesterChannelContext):
+            await session.rollback()
         return _error("Маршрут обращения недоступен.", status=409, error_code="PROCESSING_UNAVAILABLE")
     except TicketInitializationError:
-        await session.rollback()
+        if not isinstance(request, RequesterChannelContext):
+            await session.rollback()
         return _error(
             "Не удалось подготовить обращение. Повторите попытку позже.",
             status=503, error_code="TICKET_INITIALIZATION_UNAVAILABLE",

@@ -281,6 +281,10 @@ from web_api.session_handlers import (
     handle_web_registration_options,
     handle_web_session_capabilities,
 )
+from web_api.vk_teams_handlers import (
+    handle_vk_teams_begin, handle_vk_teams_capability, handle_vk_teams_complete,
+    handle_vk_teams_dashboard, handle_vk_teams_inspect, handle_vk_teams_link,
+)
 from web_api.user_account_handlers import (
     handle_web_admin_user_accounts,
     handle_web_admin_user_account_save,
@@ -615,6 +619,13 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/session/registration-invitation', preview_inventory_invitation),
         web.post('/api/web/session/registration-inventory-search', search_registration_inventory),
         web.get('/api/web/session/capabilities', handle_web_session_capabilities),
+        web.get('/api/web/session/vk-teams/capability', handle_vk_teams_capability),
+        web.post('/api/web/session/vk-teams/start', handle_vk_teams_begin),
+        web.post('/api/web/session/vk-teams/inspect', handle_vk_teams_inspect),
+        web.post('/api/web/session/vk-teams/complete', handle_vk_teams_complete),
+        web.get('/api/web/session/vk-teams/link', handle_vk_teams_link),
+        web.delete('/api/web/session/vk-teams/link', handle_vk_teams_link),
+        web.get('/api/web/admin/vk-teams', handle_vk_teams_dashboard),
         web.post('/api/web/session/password-reset-requests', handle_web_session_password_reset_request),
         web.post('/api/web/session/logout', handle_web_session_logout),
         web.get('/api/web/session/me', handle_web_session_me),

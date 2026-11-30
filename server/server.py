@@ -200,6 +200,19 @@ async def on_startup(app: web.Application):
                 dispatcher = WebPushDispatcher(push_config)
                 dispatcher.start()
                 app["web_push_dispatcher"] = dispatcher
+            from app.db.engine import get_engine
+            from vk_teams.config import SETTINGS_KEY, load_settings
+            from vk_teams.runner import RUNNER_KEY, VkTeamsRunner
+            try:
+                vk_settings = load_settings(SERVER_PUBLIC_BASE_URL, secure_browser_session=WEB_SESSION_COOKIE_SECURE)
+            except ValueError:
+                logger.error("VK Teams configuration is invalid; integration disabled")
+            else:
+                if vk_settings is not None:
+                    app[SETTINGS_KEY] = vk_settings
+                    vk_runner = VkTeamsRunner(vk_settings, get_engine(), get_session_maker(), request_state=app["state"])
+                    app[RUNNER_KEY] = vk_runner
+                    vk_runner.start()
             
             # PR#7: Start operation watchdog (Этап 5: set_app для advance_after_terminal при timeout)
             logger.info("⏰ Starting operation watchdog...")
@@ -338,6 +351,10 @@ async def on_cleanup(app: web.Application):
             pass
     if "web_push_dispatcher" in app:
         await app["web_push_dispatcher"].stop()
+    from vk_teams.runner import RUNNER_KEY
+    vk_runner = app.get(RUNNER_KEY)
+    if vk_runner is not None:
+        await vk_runner.stop()
     if 'runtime_snapshot_writer' in app:
         logger.info("⏹️ Stopping server runtime snapshot writer...")
         await app['runtime_snapshot_writer'].stop()

@@ -42,6 +42,10 @@ AUTH_WHITELIST = {
     "/api/web/session/worktime/authorize",  # Authorizes only its own actual browser cookie.
     "/api/web/session/oidc/login",
     "/api/web/session/oidc/callback",
+    "/api/web/session/vk-teams/capability",
+    "/api/web/session/vk-teams/start",
+    "/api/web/session/vk-teams/inspect",
+    "/api/web/session/vk-teams/complete",
     "/api/ui_login",  # UI login endpoint
     "/api/web/session/login",
     "/api/web/session/register",
@@ -305,7 +309,8 @@ async def extract_auth_context(request: web.Request) -> Optional[AuthContext]:
     # Try UI token
     token_info = await auth_service.verify_ui_token(token)
     if token_info:
-        request["ui_login_method"] = "oidc" if token_info.get("login_method") == "oidc" else "password"
+        method = token_info.get("login_method")
+        request["ui_login_method"] = method if method in {"oidc", "vk_teams"} else "password"
         return AuthContext(
             actor_id=token_info["user_login"],
             actor_role=token_info["actor_role"],

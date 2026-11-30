@@ -461,6 +461,17 @@ export const appNavigation: AppNavItem[] = [
     permission: "settings.view",
     order: 30,
   },
+  {
+    label: "Бот VK Teams",
+    description: "Входы, привязки аккаунтов и журнал бота",
+    icon: Bot,
+    section: "admin",
+    workspace: "admin",
+    domainId: "system",
+    to: "/app/admin/vk-teams",
+    permission: "workspace.admin.view",
+    order: 40,
+  },
 ];
 
 export function canUseNavigationItemInContext(_item: AppNavItem, _path: string): boolean {

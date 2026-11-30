@@ -2,7 +2,7 @@ export type WebSession = {
   user_login: string;
   actor_role: string;
   auth_type: string;
-  login_method?: "password" | "oidc";
+  login_method?: "password" | "oidc" | "vk_teams";
   worktime_portal_url?: string | null;
   worktime_handoff_enabled?: boolean;
   default_workspace: string | null;

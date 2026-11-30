@@ -8,6 +8,7 @@ import { AppShell } from "./layouts/app-shell";
 import {
   AdminCenterPage,
   AdminAiIntegrationPage,
+  AdminVkTeamsPage,
   AdminChangesPage,
   AdminCapabilitiesPage,
   AdminDevicePage,
@@ -42,6 +43,7 @@ import {
   TicketPassportPrintPage,
 } from "./routes/lazy-pages";
 import { LoginPage } from "../features/auth/login-page";
+import { VkTeamsConfirmPage } from "../features/auth/vk-teams-login";
 import { WorktimeConnectPage } from "../features/auth/worktime-connect-page";
 import { RegisterPage } from "../features/auth/register-page";
 import { useSession } from "../features/auth/session-provider";
@@ -212,6 +214,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: "login",
         element: <LoginPage />
+      },
+      {
+        path: "auth/vk-teams",
+        element: <VkTeamsConfirmPage />
       },
       {
         path: "register",
@@ -588,6 +594,10 @@ export const appRoutes: RouteObject[] = [
                 <AdminAiIntegrationPage />
               </WorkspaceAccessGate>
             )
+          },
+          {
+            path: "admin/vk-teams",
+            element: <WorkspaceAccessGate workspace="admin"><AdminVkTeamsPage /></WorkspaceAccessGate>
           },
           {
             path: "admin/settings",

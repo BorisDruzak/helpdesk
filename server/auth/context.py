@@ -17,6 +17,7 @@ class AuthType(str, Enum):
     OPERATOR_TOKEN = "operator_token"
     PUBLIC_TICKET_TOKEN = "public_ticket_token"
     SESSION = "session"  # For Phase 2
+    VK_TEAMS = "vk_teams"
     SYSTEM = "system"  # Internal system actions
 
 

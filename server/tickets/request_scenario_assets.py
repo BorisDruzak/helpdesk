@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import re
 import uuid
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -10,10 +11,34 @@ from app.db.request_scenario_models import RequestStudioAsset, RequestStudioDraf
 from tickets.request_scenario_conditions import evaluate_condition
 
 
+RASTER_MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+
+
 def safe_asset_name(value):
     name = str(value or "file").replace("\\", "/").rsplit("/", 1)[-1]
     name = re.sub(r"[\x00-\x1f\x7f]", "", name).strip(" .")[:255]
     return name or "file"
+
+
+def asset_mime_type(name: str) -> str:
+    suffix = Path(name).suffix.lower()
+    return RASTER_MIMES.get(suffix, {".pdf": "application/pdf", ".txt": "text/plain"}.get(suffix, "application/octet-stream"))
+
+
+async def answer_asset_scope(repo, row, runtime, answers, field_key):
+    from app.repos.request_scenario_repo import ScenarioAdminError
+    from tickets.request_scenario_runtime import ScenarioInputError
+
+    state = runtime.preview_answers(repo._state(row), answers)
+    field = next((item for item in getattr(runtime.blocks[state.current_block_id], "fields", ())
+                  if item.key == field_key and item.type in {"text", "textarea"}
+                  and evaluate_condition(item.visible_when, state.answers)), None)
+    if field is None:
+        raise ScenarioInputError({"field_key": "Choose a visible text field in the current page"})
+    assets = await session_assets(repo.session, row.id)
+    if sum(item.block_id == state.current_block_id and item.field_key == field.key for item in assets) >= 10:
+        raise ScenarioAdminError("ATTACHMENT_LIMIT", 409)
+    return {"session_id": row.id, "block_id": state.current_block_id, "field_key": field.key}
 
 
 def asset_metadata(row):

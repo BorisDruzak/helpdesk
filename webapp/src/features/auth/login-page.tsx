@@ -8,6 +8,7 @@ import { requestPasswordReset, WebSessionApiError } from "./api";
 import { useSession } from "./session-provider";
 import { resolveNextWorkspacePath } from "./workspace-access";
 import { useSessionCapabilities } from "./use-session-capabilities";
+import { VkTeamsLoginButton } from "./vk-teams-login";
 import { safeWorktimeContinuation } from "./worktime-navigation";
 
 function resolveNextPath(nextParam: string | null, session: ReturnType<typeof useSession>["session"]) {
@@ -191,6 +192,8 @@ export function LoginPage() {
               <p className="text-center text-sm text-slate-600">Используйте свою доменную учётную запись.</p>
               <p className="text-center text-sm text-slate-500">Или используйте существующий логин и пароль</p>
             </div> : null}
+
+            <VkTeamsLoginButton />
 
             <form className="space-y-5" onSubmit={handleSubmit}>
               {registrationComplete ? (

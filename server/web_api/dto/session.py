@@ -18,7 +18,7 @@ class WebSessionPayload(BaseModel):
     user_login: str
     actor_role: str
     auth_type: str
-    login_method: Literal["password", "oidc"] = "password"
+    login_method: Literal["password", "oidc", "vk_teams"] = "password"
     worktime_portal_url: str | None = None
     worktime_handoff_enabled: bool = False
     default_workspace: str | None = None

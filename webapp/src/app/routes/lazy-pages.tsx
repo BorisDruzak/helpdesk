@@ -84,6 +84,10 @@ export const AdminAiIntegrationPage = lazy(() =>
   import("../../pages/admin/ai-integration-page").then((module) => ({ default: module.AdminAiIntegrationPage })),
 );
 
+export const AdminVkTeamsPage = lazy(() =>
+  import("../../pages/admin/vk-teams-page").then((module) => ({ default: module.AdminVkTeamsPage })),
+);
+
 export const AdminUsersPage = lazy(async () => {
   const [users, registry] = await Promise.all([
     import("../../pages/admin/users-page"),

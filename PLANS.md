@@ -1,3 +1,32 @@
+# 2026-11-30 Helpdesk and VK Teams
+
+Goal: sign in to Helpdesk from its VK Teams login button, administer bot
+activity, and file and manage requester tickets in the bot.
+
+Scope: persistent account links, login proofs, bot state, activity and
+delivery; requester scenarios from all supported Studio schema versions;
+existing tickets, requester comments and notifications; admin dashboard.
+
+Decisions: use the work account from an authenticated private Bot API event.
+The bot sends the one-use proof back to that private chat. Helpdesk binds or
+signs in only after server-side validation and explicit browser confirmation.
+Existing corporate authentication requirements govern privileged and SSO-only
+accounts. Scenario sessions, validation, submission and visibility use the
+same services as the requester web app. Storage and logs exclude raw secrets.
+
+Current state: staging and production reported release `003590ff` at the
+initial check. Local implementation includes database migrations 162–166,
+browser and profile entry points, the poller, canonical Studio submission,
+existing requester tickets/replies, notification outbox and admin dashboard.
+Preserve unrelated local edits. Use `Sosn_help_bot` (`1011946761`) for live
+acceptance.
+
+Verification: verify one-use and revocation semantics in PostgreSQL, role and
+requester isolation with two accounts, existing and new tickets, supported
+Studio versions, delivery after restart, and admin access. Verify the browser
+and live bot together on the isolated Helpdesk staging environment.
+
+
 # 2026-11-18 Registration search with multiple matches
 
 The registration wizard lists up to five matching employees and asks for a

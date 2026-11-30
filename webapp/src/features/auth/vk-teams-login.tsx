@@ -1,0 +1,167 @@
+import { useEffect, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+
+const AUTH_API = "/api/web/session/vk-teams";
+const ERROR_TEXT: Record<string, string> = {
+  VK_LOGIN_EXPIRED: "Ссылка истекла, уже использована или открыта в другом браузере. Начните вход заново.",
+  VK_ACCOUNT_MISMATCH: "Этот профиль VK Teams связан с другой учётной записью Helpdesk.",
+  VK_LINK_UNAVAILABLE: "Не удалось привязать этот профиль. Проверьте текущую привязку или обратитесь в поддержку.",
+  VK_ROLE_UNAVAILABLE: "Этот способ доступен в кабинете сотрудника.",
+  VK_EXISTING_LOGIN_REQUIRED: "Войдите в Helpdesk привычным способом, затем подтвердите привязку.",
+  RATE_LIMITED: "Слишком много попыток. Подождите минуту.",
+};
+
+async function vkRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(path, { credentials: "same-origin", cache: "no-store", ...options });
+  const payload = await response.json() as { status: string; data: T; error_code?: string };
+  if (!response.ok || payload.status !== "success") {
+    throw new Error(payload.error_code ?? "VK_TEAMS_UNAVAILABLE");
+  }
+  return payload.data;
+}
+
+function post<T>(name: string, fragment?: string): Promise<T> {
+  return vkRequest<T>(`${AUTH_API}/${name}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(fragment === undefined ? {} : { fragment }),
+  });
+}
+
+export function VkTeamsLoginButton({ label = "Войти через VK Teams" }: { label?: string } = {}) {
+  const [enabled, setEnabled] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void vkRequest<{ enabled: boolean }>(`${AUTH_API}/capability`, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setEnabled(data.enabled === true); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  async function openBot() {
+    setLaunching(true);
+    setError(false);
+    try {
+      const data = await post<{ bot_url: string }>("start");
+      const url = new URL(data.bot_url);
+      if (url.origin !== "https://teams.vk.com" || !/^\/profile\/\d+$/.test(url.pathname)) {
+        throw new Error("invalid_bot_url");
+      }
+      window.location.assign(url.href);
+    } catch {
+      setError(true);
+    } finally {
+      setLaunching(false);
+    }
+  }
+
+  if (!enabled) return null;
+  return <div className="space-y-2">
+    <Button className="w-full" variant="outline" type="button" disabled={launching} onClick={() => void openBot()}>
+      {launching ? "Открываем VK Teams…" : label}
+    </Button>
+    {error ? <p role="alert" className="text-sm text-rose-700">Не удалось открыть бота VK Teams. Повторите попытку.</p> : null}
+  </div>;
+}
+
+type LoginPreview = { mode: "confirm" | "existing_login_required"; vk_user_id: string; user_login: string | null };
+
+export function VkTeamsConfirmPage() {
+  const [fragment] = useState(() => window.location.hash);
+  const [preview, setPreview] = useState<LoginPreview | null>(null);
+  const [phase, setPhase] = useState<"loading" | "ready" | "submitting" | "error">("loading");
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
+    let current = true;
+    if (!fragment) {
+      setError("Откройте ссылку подтверждения из личного чата с ботом.");
+      setPhase("error");
+    } else {
+      void post<LoginPreview>("inspect", fragment).then(data => {
+        if (!current) return;
+        setPreview(data);
+        setPhase("ready");
+      }).catch((reason: unknown) => {
+        if (!current) return;
+        setError(ERROR_TEXT[reason instanceof Error ? reason.message : ""] ?? "Не удалось проверить ссылку на вход.");
+        setPhase("error");
+      });
+    }
+    return () => { current = false; };
+  }, [attempt, fragment]);
+
+  function retry() {
+    setError("");
+    setPhase("loading");
+    setAttempt(value => value + 1);
+  }
+
+  async function confirm() {
+    setPhase("submitting");
+    try {
+      await post("complete", fragment);
+      window.location.replace("/app");
+    } catch (reason) {
+      const code = reason instanceof Error ? reason.message : "";
+      if (code === "VK_EXISTING_LOGIN_REQUIRED" && preview) {
+        setPreview({ ...preview, mode: "existing_login_required" });
+        setPhase("ready");
+        return;
+      }
+      setError(ERROR_TEXT[code] ?? "Не удалось подтвердить вход.");
+      setPhase("error");
+    }
+  }
+
+  return <main className="flex min-h-screen items-center justify-center bg-app px-4 py-8">
+    <section className="surface-panel w-full max-w-md space-y-4 px-6 py-8" aria-labelledby="vk-login-title">
+      <h1 id="vk-login-title" className="text-2xl font-semibold">Вход через VK Teams</h1>
+      {phase === "loading" ? <p role="status">Проверяем ссылку…</p> : null}
+      {error ? <p role="alert" className="text-sm text-rose-700">{error}</p> : null}
+      {preview && !error ? <>
+        <p className="text-sm">Профиль VK Teams <strong className="break-all">{preview.vk_user_id}</strong></p>
+        {preview.user_login ? <p className="text-sm">Учётная запись Helpdesk <strong>{preview.user_login}</strong></p> : null}
+        {preview.mode === "existing_login_required" ? <>
+          <p className="text-sm">Войдите в Helpdesk в новой вкладке, затем вернитесь сюда.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <a href="/app/login" target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-brand-700 underline">Открыть страницу входа</a>
+            <Button type="button" variant="outline" disabled={phase !== "ready"} onClick={retry}>Я вошёл</Button>
+          </div>
+        </> : <Button type="button" disabled={phase !== "ready"} onClick={() => void confirm()}>
+          {phase === "submitting" ? "Подтверждаем…" : "Подтвердить"}
+        </Button>}
+      </> : null}
+      <a href="/app/login" className="block text-sm text-brand-700">Вернуться ко входу</a>
+    </section>
+  </main>;
+}
+
+export type VkTeamsDashboard = {
+  enabled: boolean;
+  bot_id?: string;
+  last_poll_at?: string | null;
+  last_error_code?: string | null;
+  more_accounts?: boolean;
+  more_activity?: boolean;
+  accounts: { id: string; user_login: string; linked_at: string; last_login_at: string | null; revoked_at: string | null }[];
+  activity: { id: number; at: string; action: string; outcome: string; user_login: string | null; error_code: string | null }[];
+};
+
+export function fetchVkTeamsDashboard(accountsPage: number, activityPage: number, signal?: AbortSignal): Promise<VkTeamsDashboard> {
+  const query = new URLSearchParams({ accounts_page: String(accountsPage), activity_page: String(activityPage) });
+  return vkRequest(`/api/web/admin/vk-teams?${query}`, { signal });
+}
+
+export function fetchVkTeamsLink(signal?: AbortSignal) {
+  return vkRequest<{ enabled: boolean; connected: boolean; linked_at?: string }>(`${AUTH_API}/link`, { signal });
+}
+
+export function revokeVkTeamsLink() {
+  return vkRequest<{ enabled: boolean; connected: boolean }>(`${AUTH_API}/link`, { method: "DELETE" });
+}

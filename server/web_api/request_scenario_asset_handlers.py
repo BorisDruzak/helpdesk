@@ -16,16 +16,12 @@ from app.repos.request_scenario_repo import RequestScenarioRepo, ScenarioAdminEr
 from app.repos.request_scenario_session_repo import RequestScenarioSessionRepo, SessionAccessError
 from auth.middleware import require_auth
 from config import UPLOAD_DIR, ARTIFACT_MAX_BYTES
-from tickets.request_scenario_assets import asset_metadata, material_references, safe_asset_name, session_assets
-from tickets.request_scenario_conditions import evaluate_condition
+from tickets.request_scenario_assets import RASTER_MIMES, answer_asset_scope, asset_metadata, asset_mime_type, material_references, safe_asset_name
 from tickets.request_scenario_runtime import ScenarioConflict, ScenarioInputError
 from uploads.handlers import _content_disposition_attachment
 from web_api.dto.request_scenario import ScenarioAnswerRequest
 from web_api.dto.request_scenario_admin import Identifier
 from web_api.request_scenario_admin_handlers import _payload
-
-RASTER_MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
-
 
 def _reply(data, status=200):
     return web.json_response(data, status=status, headers={"Cache-Control": "no-store"})
@@ -49,9 +45,8 @@ async def _multipart(request, file_path):
                         raise ScenarioAdminError("FILE_TOO_LARGE", 413)
                     digest.update(chunk)
                     output.write(chunk)
-            suffix = Path(name).suffix.lower()
             # Never trust user-supplied Content-Type for executable inline data.
-            mime = RASTER_MIMES.get(suffix, {".pdf": "application/pdf", ".txt": "text/plain"}.get(suffix, "application/octet-stream"))
+            mime = asset_mime_type(name)
             info = {"name": name, "mime_type": mime, "size_bytes": size, "sha256": digest.hexdigest()}
         else:
             if part.name in fields or part.name not in {"field_key", "expected_block_id", "revision", "answers", "block_id"}:
@@ -94,16 +89,7 @@ async def _upload(request, author=False):
             if not author:
                 payload = ScenarioAnswerRequest.model_validate({"expected_block_id": fields.get("expected_block_id"),
                     "revision": int(fields.get("revision", "0")), "answers": json.loads(fields.get("answers", "{}"))})
-                state = runtime.preview_answers(repo._state(row), payload)
-                field = next((item for item in getattr(runtime.blocks[state.current_block_id], "fields", ())
-                    if item.key == fields.get("field_key") and item.type in {"text", "textarea"}
-                    and evaluate_condition(item.visible_when, state.answers)), None)
-                if field is None:
-                    raise ScenarioInputError({"field_key": "Choose a visible text field in the current page"})
-                assets = await session_assets(session, identifier)
-                if sum(item.block_id == state.current_block_id and item.field_key == field.key for item in assets) >= 10:
-                    raise ScenarioAdminError("ATTACHMENT_LIMIT", 409)
-                scope.update(block_id=state.current_block_id, field_key=field.key)
+                scope = await answer_asset_scope(repo, row, runtime, payload, fields.get("field_key"))
             asset = RequestStudioAsset(id=asset_id, owner_actor_id=auth.actor_id,
                 storage_path=path.name, **scope, **info)
             session.add(asset)

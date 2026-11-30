@@ -1298,6 +1298,13 @@ def ensure_db_ready(request):
 
 
 FULL_CLEANUP_TABLES = (
+    "vk_teams_browser_sessions",
+    "vk_teams_conversations",
+    "vk_teams_notifications",
+    "vk_teams_activity",
+    "vk_teams_account_links",
+    "vk_teams_bot_state",
+    "vk_teams_login_intents",
     "worktime_session_leases",
     "worktime_authorization_codes",
     "web_requester_registrations",

@@ -232,6 +232,18 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   owns the conditional SSO entry, actor-cache logout boundary and shared
   WorkTime link used by requester desktop/mobile navigation.
 
+- `vk_teams/` owns the opt-in cloud bot. `web_api/vk_teams_handlers.py` exposes
+  the browser handoff at `/api/web/session/vk-teams` and the administrator
+  snapshot at `/api/web/admin/vk-teams`. One-use proofs expire after five
+  minutes. `auth/service.py` revalidates the linked requester on VK-issued
+  browser sessions. The user manages the link from the requester profile.
+  The poller stores its cursor, private account links and conversation state in
+  PostgreSQL. `scenario_chat.py` runs the same pinned Studio sessions and
+  `web_api/request_scenario_submit.py` submission as the web cabinet. Existing
+  tickets and replies use canonical requester scope. `notifications.py` delivers
+  public updates from a transactional outbox governed by notification rules.
+  See `docs/HELPDESK_VK_TEAMS.md` for runtime configuration and acceptance.
+
 - `server/observability/browser_runtime.py` validates the independent public
   browser DSN/rate and reuses backend environment/release identity. Its fixed
   schema is safely serialized into dynamic HTML by
