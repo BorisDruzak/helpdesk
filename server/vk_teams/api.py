@@ -51,6 +51,14 @@ def decode_event(raw: dict, *, bot_id: str) -> VkTeamsEvent:
     if kind not in ("newMessage", "callbackQuery") or not isinstance(payload, dict):
         return VkTeamsEvent(event_id)
     chat = payload.get("chat")
+    if kind == "callbackQuery" and isinstance(message := payload.get("message"), dict):
+        message_chat = message.get("chat")
+        if chat is None:
+            chat = message_chat
+        elif isinstance(chat, dict) and isinstance(message_chat, dict) and any(
+            chat.get(key) != message_chat.get(key) for key in ("type", "chatId")
+        ):
+            return VkTeamsEvent(event_id)
     sender = payload.get("from")
     if not isinstance(chat, dict) or chat.get("type") != "private" or not isinstance(sender, dict):
         return VkTeamsEvent(event_id)

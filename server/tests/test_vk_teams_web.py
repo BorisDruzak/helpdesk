@@ -1,25 +1,61 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import UiToken, UiUser
+from app.db.vk_teams_models import VkTeamsLoginIntent
 from app.repos.auth_tokens_repo import AuthTokensRepo
 from auth.middleware import WEB_SESSION_COOKIE_NAME, auth_middleware
 from auth.rate_limit import reset_rate_limits
 from routes import setup_routes
+from vk_teams.api import decode_event
 from vk_teams.config import SETTINGS_KEY, VkTeamsSettings
 from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
 from vk_teams.login_links import private_confirmation_link
+from vk_teams.runner import VkTeamsRunner
 from web_api.vk_teams_handlers import BROWSER_COOKIE
 
 
 pytestmark = pytest.mark.db_cleanup("full")
 ORIGIN = "https://helpdesk.example.test"
 API = "/api/web/session/vk-teams"
+
+
+async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_engine):
+    settings = VkTeamsSettings("123", ORIGIN, "fixture-value")
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    runner = VkTeamsRunner(settings, test_engine, sessions)
+    api = AsyncMock()
+    event = decode_event({
+        "eventId": 40,
+        "type": "callbackQuery",
+        "payload": {
+            "from": {"userId": "345"},
+            "message": {"chat": {"chatId": "345", "type": "private"}, "from": {"userId": "123"}},
+            "queryId": "fixture-query",
+            "callbackData": "login",
+        },
+    }, bot_id=settings.bot_id)
+
+    await runner._handle(api, event)
+    await runner._handle(api, event)
+
+    api.answer_callback.assert_awaited_once_with("fixture-query")
+    api.send_text.assert_awaited_once()
+    assert api.send_text.await_args.args[0] == "345"
+    button = api.send_text.await_args.kwargs["keyboard"][0][0]
+    fragment = parse_qs(urlsplit(button["url"]).fragment)
+    async with sessions() as session:
+        intent = (await session.scalars(select(VkTeamsLoginIntent))).one()
+        assert intent.id == fragment["intent"][0]
+        assert intent.vk_user_id == intent.chat_id == "345"
+        assert intent.proof_hash != fragment["proof"][0]
 
 
 async def test_bound_exchange_requires_same_browser_and_authorizes_only_requester(test_engine, monkeypatch):
