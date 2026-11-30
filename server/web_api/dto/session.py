@@ -22,6 +22,7 @@ class WebSessionPayload(BaseModel):
     login_method: Literal["password", "oidc", "vk_teams"] = "password"
     worktime_portal_url: str | None = None
     worktime_handoff_enabled: bool = False
+    vk_teams_enabled: bool = False
     default_workspace: str | None = None
     available_workspaces: list[str] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)

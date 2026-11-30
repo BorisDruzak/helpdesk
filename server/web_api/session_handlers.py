@@ -271,6 +271,7 @@ async def handle_web_session_login(request):
         actor_role=actor_role,
         auth_type="ui_token",
     )
+    session_payload.vk_teams_enabled = actor_role == "user" and request.app.get(VK_TEAMS_SETTINGS_KEY) is not None
     await _write_web_session_observer_event(
         request,
         event_type="login_succeeded",
@@ -506,5 +507,8 @@ async def handle_web_session_me(request):
         actor_role=auth_context.actor_role,
         auth_type=auth_context.auth_type.value,
         login_method=request.get("ui_login_method", "password"),
+    )
+    payload.vk_teams_enabled = (
+        auth_context.actor_role == "user" and request.app.get(VK_TEAMS_SETTINGS_KEY) is not None
     )
     return json_model_response(SuccessResponse[WebSessionPayload](data=payload))

@@ -38,7 +38,8 @@ function sessionCacheIdentity(session: WebSession | null) {
     session.permissions_version ?? null,
     [...(session.permissions ?? [])].sort(),
     [...session.available_workspaces].sort(),
-    session.default_workspace
+    session.default_workspace,
+    session.vk_teams_enabled === true
   ]) : null;
 }
 

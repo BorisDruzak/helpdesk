@@ -5,6 +5,7 @@ export type WebSession = {
   login_method?: "password" | "oidc" | "vk_teams";
   worktime_portal_url?: string | null;
   worktime_handoff_enabled?: boolean;
+  vk_teams_enabled?: boolean;
   default_workspace: string | null;
   available_workspaces: string[];
   permissions?: string[];

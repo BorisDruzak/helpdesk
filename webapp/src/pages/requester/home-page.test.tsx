@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SessionProvider, useSession } from "../../features/auth/session-provider";
 import { RequesterHomePage } from "./home-page";
 
 function jsonResponse(payload: unknown, status = 200) {
@@ -16,7 +16,7 @@ function jsonResponse(payload: unknown, status = 200) {
 }
 
 it("displays the VK Teams connection with the profile and computer statuses", async () => {
-  installDashboardMock({ vkTeamsConnected: true });
+  installDashboardMock({ vkTeamsEnabled: true, vkTeamsConnected: true });
   renderHomePage();
   const readiness = within(await screen.findByRole("region", { name: "Профиль и компьютер" }));
   expect(await readiness.findByText("VK Teams подключён")).toBeVisible();
@@ -24,24 +24,20 @@ it("displays the VK Teams connection with the profile and computer statuses", as
 });
 
 function renderHomePage() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        refetchOnWindowFocus: false,
-        retry: false,
-      },
-    },
-  });
-
   function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <QueryClientProvider client={queryClient}>
+      <SessionProvider>
         <MemoryRouter>{children}</MemoryRouter>
-      </QueryClientProvider>
+      </SessionProvider>
     );
   }
 
-  return render(<RequesterHomePage />, { wrapper: Wrapper });
+  function AuthenticatedHome() {
+    const { session } = useSession();
+    return session ? <RequesterHomePage /> : null;
+  }
+
+  return render(<AuthenticatedHome />, { wrapper: Wrapper });
 }
 
 function installDashboardMock({
@@ -54,6 +50,7 @@ function installDashboardMock({
   pendingClaims = [],
   bootstrapStatus = 200,
   nextActions,
+  vkTeamsEnabled = false,
   vkTeamsConnected = false,
 }: {
   devices?: Array<Record<string, unknown>>;
@@ -65,13 +62,27 @@ function installDashboardMock({
   ticketsEmpty?: boolean;
   pendingClaims?: Array<Record<string, unknown>>;
   bootstrapStatus?: number;
+  vkTeamsEnabled?: boolean;
   vkTeamsConnected?: boolean;
 } = {}) {
   const rawTicketId = "550e8400-e29b-41d4-a716-446655440000";
   let pendingConsentCount = pendingConsents;
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url === "/api/web/session/vk-teams/link") {
+    if (url === "/api/web/session/me") {
+      return jsonResponse({
+        status: "success",
+        data: {
+          user_login: "requester",
+          actor_role: "user",
+          auth_type: "ui_token",
+          vk_teams_enabled: vkTeamsEnabled,
+          default_workspace: "requester",
+          available_workspaces: ["requester"],
+        },
+      });
+    }
+    if (vkTeamsEnabled && url === "/api/web/session/vk-teams/link") {
       return jsonResponse({ status: "success", data: { enabled: true, connected: vkTeamsConnected } });
     }
     if (url === "/api/web/requester/bootstrap") {
@@ -207,6 +218,7 @@ describe("RequesterHomePage", () => {
     expect(requestedUrls).not.toContain("/public_api/ticket_forms/current?pack_key=request_forms");
     expect(requestedUrls).not.toContain("/api/service-catalog/current");
     expect(requestedUrls).not.toContain("/api/web/requester/profile");
+    expect(requestedUrls).not.toContain("/api/web/session/vk-teams/link");
 
     fireEvent.click(screen.getByRole("button", { name: "Разрешить запрос согласия" }));
     await waitFor(() => {
@@ -288,7 +300,7 @@ describe("RequesterHomePage", () => {
   it("does not report readiness before loading or when bootstrap fails", async () => {
     installDashboardMock({ bootstrapStatus: 503 });
     renderHomePage();
-    expect(screen.getByText("Загружаем главную страницу кабинета")).toBeInTheDocument();
+    expect(await screen.findByText("Загружаем главную страницу кабинета")).toBeInTheDocument();
     expect(screen.queryByText("Профиль заполнен")).not.toBeInTheDocument();
     expect(await screen.findByText("Не удалось открыть кабинет", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByText("Профиль заполнен")).not.toBeInTheDocument();

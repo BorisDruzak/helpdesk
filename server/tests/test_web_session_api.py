@@ -81,6 +81,30 @@ async def test_web_session_me_returns_typed_actor_payload(web_api_client):
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
+@pytest.mark.parametrize(("actor_role", "vk_teams_enabled"), [("support", True), ("user", True), ("user", False)])
+async def test_web_session_me_exposes_vk_teams_to_requesters(actor_role, vk_teams_enabled):
+    @web.middleware
+    async def auth_context_middleware(request, handler):
+        request["auth_context"] = AuthContext(
+            actor_id="requester",
+            actor_role=actor_role,
+            auth_type=AuthType.UI_TOKEN,
+            token="test-token",
+        )
+        return await handler(request)
+
+    app = web.Application(middlewares=[auth_context_middleware])
+    if vk_teams_enabled:
+        app[VK_TEAMS_SETTINGS_KEY] = VkTeamsSettings("123", "https://helpdesk.example.test", "fixture")
+    setup_routes(app)
+    async with TestClient(TestServer(app)) as client:
+        response = await client.get("/api/web/session/me")
+        assert response.status == 200
+        assert (await response.json())["data"]["vk_teams_enabled"] is (actor_role == "user" and vk_teams_enabled)
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
 async def test_web_session_me_returns_anonymous_bootstrap_without_cookie():
     app = web.Application(middlewares=[auth_middleware])
     app["state"] = SimpleNamespace(users={})
@@ -99,15 +123,16 @@ async def test_web_session_me_returns_anonymous_bootstrap_without_cookie():
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_web_session_login_sets_http_only_cookie(monkeypatch):
+@pytest.mark.parametrize(("role", "vk_teams_enabled"), [("support", True), ("user", True), ("user", False)])
+async def test_web_session_login_sets_http_only_cookie(monkeypatch, role, vk_teams_enabled):
     async def fake_authenticate(_self, login: str, password: str):
         assert login == "support"
         assert password == "secret"
-        return True, "support"
+        return True, role
 
     async def fake_generate_ui_token(_self, user_login: str, actor_role: str, expires_hours: int = 24):
         assert user_login == "support"
-        assert actor_role == "support"
+        assert actor_role == role
         assert expires_hours == 24
         return "issued-ui-token"
 
@@ -116,6 +141,8 @@ async def test_web_session_login_sets_http_only_cookie(monkeypatch):
 
     app = web.Application()
     app["state"] = SimpleNamespace(users={})
+    if vk_teams_enabled:
+        app[VK_TEAMS_SETTINGS_KEY] = VkTeamsSettings("123", "https://helpdesk.example.test", "fixture")
     setup_routes(app)
 
     async with TestClient(TestServer(app)) as client:
@@ -131,12 +158,14 @@ async def test_web_session_login_sets_http_only_cookie(monkeypatch):
     assert payload["status"] == "success"
     data = payload["data"]
     assert data["user_login"] == "support"
-    assert data["actor_role"] == "support"
+    assert data["actor_role"] == role
     assert data["auth_type"] == "ui_token"
-    assert data["default_workspace"] == "support"
-    assert data["available_workspaces"] == ["support"]
+    assert data["vk_teams_enabled"] is (role == "user" and vk_teams_enabled)
+    workspace = "requester" if role == "user" else "support"
+    assert data["default_workspace"] == workspace
+    assert data["available_workspaces"] == [workspace]
     assert data["permissions_version"] == CATALOG_VERSION
-    assert "ticket.queue.view" in data["permissions"]
+    assert ("ticket.queue.view" in data["permissions"]) is (role == "support")
     assert response.cookies[WEB_SESSION_COOKIE_NAME].value == "issued-ui-token"
     assert "HttpOnly" in set_cookie
     assert "SameSite=Lax" in set_cookie
