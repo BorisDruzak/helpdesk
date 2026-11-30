@@ -22,7 +22,13 @@ def safe_asset_name(value):
 
 def asset_mime_type(name: str) -> str:
     suffix = Path(name).suffix.lower()
-    return RASTER_MIMES.get(suffix, {".pdf": "application/pdf", ".txt": "text/plain"}.get(suffix, "application/octet-stream"))
+    documents = {
+        ".pdf": "application/pdf",
+        ".txt": "text/plain",
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+    return RASTER_MIMES.get(suffix) or documents.get(suffix, "application/octet-stream")
 
 
 async def answer_asset_scope(repo, row, runtime, answers, field_key):

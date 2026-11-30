@@ -25,17 +25,21 @@ from vk_teams.identity import VkTeamsIdentityRepo
 from vk_teams.login_bot import VkReply, login_button, login_reply
 from vk_teams.login_links import chat_login_request
 from vk_teams.notifications import notification_ticket_command
-from vk_teams.scenario_chat import Prompt, ScenarioChat, SubmissionBlocked, catalog_page, unlisted_topic
+from vk_teams.presentation import CANCEL_CREATION, CREATION_HINT, CREATION_MODES, MENU, MENU_HINT, navigation_button
+from vk_teams.scenario_chat import CATALOG_ACTIONS, Prompt, ScenarioChat, SubmissionBlocked, catalog_page, unlisted_topic
 from vk_teams.scenario_input import AnswerFormatError
 from vk_teams.ticket_files import public_message_files, save_reply_file
 from web_api.requester_handlers import RequesterChannelContext, requester_ticket_actions, write_requester_ticket_message
 
 
-MAIN_MENU = Prompt("Выберите действие.", (("Новое обращение", "/new"), ("Мои обращения", "/tickets"),
-                                         ("Продолжить сценарий", "/resume"), ("Войти в Helpdesk", "/login")))
+MAIN_MENU = Prompt(
+    "Выберите действие.\n\n«Новое обращение» создаёт заявку. В «Моих обращениях» можно найти ответ поддержки.",
+    (("Новое обращение", "/new"), ("Мои обращения", "/tickets"),
+     ("Продолжить сценарий", "/resume"), ("Войти в Helpdesk", "/login")),
+)
 HISTORY_PAGE_SIZE = 4
 HISTORY_PREVIEW_LENGTH = 850
-TICKET_PAGE_SIZE = 4
+TICKET_PAGE_SIZE = 3
 TICKET_SEARCH_ACTIONS = (("Общий список", "/all-tickets"), ("Нет моего обращения", "/new"))
 TICKET_SEARCH_PROMPT = Prompt("Введите название обращения или несколько слов из него.", TICKET_SEARCH_ACTIONS)
 
@@ -65,7 +69,9 @@ class ConversationChat:
         if event.callback_data is not None:
             callback = self.state.get("callbacks", {}).get(event.callback_data) or notification_ticket_command(event.callback_data)
             if callback is None:
-                return VkReply(event.actor.chat_id, "Эта кнопка устарела. /menu покажет доступные действия.",
+                creating = self.state.get("mode") in CREATION_MODES
+                hint = CREATION_HINT if creating else MENU_HINT
+                return VkReply(event.actor.chat_id, f"Эта кнопка устарела.\n\n{hint}", navigation_button(creating=creating),
                                screen_link_id=self.row.link_id)
             command = callback
         elif command in self.state.get("action_numbers", {}):
@@ -115,8 +121,11 @@ class ConversationChat:
         except AnswerFormatError as exc:
             prompt = await self.scenario.handle("/resume")
             prompt = replace(prompt, text=f"{exc}\n\n{prompt.text}")
+        creating = self.state.get("mode") in CREATION_MODES
+        hint = CREATION_HINT if creating else MENU_HINT
+        is_home = prompt.actions == MAIN_MENU.actions
         if not turn_page and not turn_buttons:
-            parts = list(chat_chunks(prompt.text, limit=3600))
+            parts = list(chat_chunks(prompt.text, limit=3200))
             if len(parts) > 1:
                 self.state["screen_pages"] = {"parts": parts, "page": 0, "actions": prompt.actions}
                 first = self._screen_page(0)
@@ -124,30 +133,36 @@ class ConversationChat:
             else:
                 self.state.pop("screen_pages", None)
         nonce = secrets.token_hex(7)
-        buttons = self._button_page(prompt, command if turn_buttons else None) or (("Главное меню", "/menu"),)
+        navigation = None if is_home else CANCEL_CREATION if creating else MENU
+        buttons = self._button_page(prompt, command if turn_buttons else None, navigation)
         self.state["action_numbers"] = {}
         callbacks = {f"{nonce}:{index}": command for index, (_, command) in enumerate(buttons)}
         self.state["callbacks"] = callbacks
         self.row.state = self.state
         keyboard = [[{"text": label[:64], "callbackData": key}] for (label, _), key in zip(buttons, callbacks)]
-        return VkReply(event.actor.chat_id, prompt.text, keyboard or None, prompt.files, self.row.link_id)
+        text = prompt.text if is_home else f"{prompt.text}\n\n{hint}"
+        return VkReply(event.actor.chat_id, text, keyboard or None, prompt.files, self.row.link_id)
 
-    def _button_page(self, prompt, command):
-        if len(prompt.actions) <= 8:
+    def _button_page(self, prompt, command, navigation):
+        pinned = tuple(action for action in prompt.actions if action in CATALOG_ACTIONS + TICKET_SEARCH_ACTIONS)
+        fixed = pinned + ((navigation,) if navigation else ())
+        actions = tuple(action for action in prompt.actions if action not in (*pinned, MENU, CANCEL_CREATION))
+        if len(actions) + len(fixed) <= 8:
             self.state.pop("button_pages", None)
-            return prompt.actions
-        size = 6
+            return actions + fixed
+        size = 6 - len(fixed)
         page = 0
         if command is not None:
             prior = self.state["button_pages"]["page"]
-            page = min(max(0, prior + (1 if command == "/buttons-next" else -1)), (len(prompt.actions) - 1) // size)
+            page = min(max(0, prior + (1 if command == "/buttons-next" else -1)), (len(actions) - 1) // size)
         self.state["button_pages"] = {"page": page, "actions": prompt.actions, "text": prompt.text}
-        actions = prompt.actions[page * size:(page + 1) * size]
+        total = len(actions)
+        actions = actions[page * size:(page + 1) * size]
         if page:
             actions += (("Предыдущие кнопки", "/buttons-prev"),)
-        if (page + 1) * size < len(prompt.actions):
+        if (page + 1) * size < total:
             actions += (("Ещё кнопки", "/buttons-next"),)
-        return actions
+        return actions + fixed
 
     def _screen_page(self, step: int) -> Prompt:
         state = self.state["screen_pages"]
@@ -168,7 +183,13 @@ class ConversationChat:
 
     async def _command(self, command: str, event_id: int) -> Prompt:
         mode = self.state.get("mode")
-        if command in {"/start", "/menu", "/help", "/cancel"}:
+        if command == "/cancel-create" and mode in CREATION_MODES:
+            self.state["mode"] = "menu"
+            note = "Создание остановлено."
+            if self.row.scenario_session_id:
+                note += " Черновик доступен по кнопке «Продолжить сценарий»."
+            return Prompt(f"{note}\n\n{MAIN_MENU.text}", MAIN_MENU.actions)
+        if command in {"/start", "/menu", "/help", "/cancel", "/cancel-create"}:
             self.state["mode"] = "menu"
             return MAIN_MENU
         if command in {"/new", "/catalog"}:
@@ -369,7 +390,8 @@ async def conversation_reply(event, session, settings, request_state, pushes, ap
     link = await accounts.active_link(actor, lock=True)
     account = await accounts.resolve_link(link) if link is not None else None
     if link is None or account is None:
-        return VkReply(actor.chat_id, "Для работы с обращениями подключите аккаунт Helpdesk.", login_button())
+        return VkReply(actor.chat_id, "Для работы с обращениями подключите аккаунт Helpdesk.\n\n"
+                       "Нажмите «Войти в Helpdesk» и подтвердите вход по ссылке.", login_button())
     await session.execute(insert(VkTeamsConversation).values(link_id=link.id).on_conflict_do_nothing())
     row = await session.scalar(select(VkTeamsConversation).where(VkTeamsConversation.link_id == link.id).with_for_update())
     return await ConversationChat(session, account, row, settings, request_state, pushes).dispatch(event, api)

@@ -145,7 +145,7 @@ class VkTeamsApi:
     async def answer_callback(self, callback_id: str) -> None:
         await self._get("messages/answerCallbackQuery", queryId=callback_id, text="", showAlert="false")
 
-    async def send_file(self, chat_id: str, attachment: VkTeamsFile) -> None:
+    async def send_file(self, chat_id: str, attachment: VkTeamsFile, *, keyboard: list | None = None) -> None:
         try:
             source = attachment.path.open("rb")
         except OSError:
@@ -153,7 +153,10 @@ class VkTeamsApi:
         with source:
             form = FormData()
             form.add_field("file", source, filename=attachment.name, content_type=attachment.mime_type)
-            await self._get("messages/sendFile", wait=40, form=form, chatId=chat_id, caption=attachment.caption)
+            params = {"chatId": chat_id, "caption": attachment.caption}
+            if keyboard:
+                params["inlineKeyboardMarkup"] = json.dumps(keyboard, ensure_ascii=False, separators=(",", ":"))
+            await self._get("messages/sendFile", wait=40, form=form, **params)
 
     async def download_file(self, file_id: str, path: Path, *, limit: int) -> tuple[str, int, str]:
         info = await self._get("files/getInfo", fileId=file_id)

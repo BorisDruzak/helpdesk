@@ -188,7 +188,8 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
         await restarted._deliver_login_menus(api)
         await restarted._deliver_login_menus(api)
         api.edit_text.assert_awaited_once()
-        assert api.edit_text.await_args.args == (actor.chat_id, "login-first", "Выберите действие.")
+        assert api.edit_text.await_args.args[:2] == (actor.chat_id, "login-first")
+        assert api.edit_text.await_args.args[2].startswith("Выберите действие.")
         assert api.edit_text.await_args.kwargs["keyboard"][0][0]["text"] == "Новое обращение"
         api.send_text.assert_awaited_once()
 

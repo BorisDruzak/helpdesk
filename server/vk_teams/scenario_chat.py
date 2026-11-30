@@ -18,7 +18,7 @@ from web_api.request_scenario_submit import submit_scenario
 
 
 PAGE_SIZE = 4
-CATALOG_PAGE_SIZE = 4
+CATALOG_PAGE_SIZE = 3
 CATALOG_ACTIONS = (("Общий список", "/catalog"), ("Нет моего обращения", "/unlisted"))
 
 
@@ -222,6 +222,7 @@ class ScenarioChat:
         if kind in {"review", "submit_ticket"}:
             lines.append(self._summary(view).lstrip("\n"))
         if kind == "finish":
+            self.state["mode"] = "menu"
             lines.append(block.get("message") or "Сценарий завершён.")
         actions = self._step_actions(block)
         if kind == "submit_ticket":

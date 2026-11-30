@@ -19,9 +19,11 @@ async def save_reply_file(session, ticket, api, provider_file_id):
         UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         raw_name, size, digest = await api.download_file(provider_file_id, path, limit=MAX_FILE_BYTES)
         name = safe_asset_name(raw_name)
+        mime_type = asset_mime_type(name)
         await ArtifactsRepo(session).create(
-            identifier, path.name, name, asset_mime_type(name), size, digest,
-            ticket.device_id, kind="file", ticket_id=ticket.ticket_id,
+            identifier, path.name, name, mime_type, size, digest,
+            ticket.device_id, kind="screenshot" if mime_type.startswith("image/") else "file",
+            ticket_id=ticket.ticket_id,
         )
     except BaseException:
         path.unlink(missing_ok=True)

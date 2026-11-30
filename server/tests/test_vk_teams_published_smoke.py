@@ -1,12 +1,13 @@
 """Isolated acceptance of published Studio schema versions through chat."""
 from hashlib import sha256
 from itertools import count
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.db.models import Ticket, TicketApproval, UiUser
+from app.db.models import Artifact, Ticket, TicketApproval, UiUser
 from app.db.request_scenario_models import RequestStudioAsset, RequestStudioScenario, RequestStudioSession, RequestStudioScenarioVersion
 from tests.test_request_scenario_admin_api import ADMIN, BASE
 from tests.test_request_scenario_submit_api import setup
@@ -143,10 +144,20 @@ async def test_legacy_studio_materials_and_submission(test_engine, tmp_path, mon
 
     events = count(1)
 
-    async def chat(text=None, *, callback=None, from_actor=actor):
+    screenshot = bytes.fromhex("89504e470d0a1a0a")
+    api = AsyncMock()
+
+    async def download(file_id, path, *, limit):
+        assert file_id == "context-screenshot" and limit >= len(screenshot)
+        path.write_bytes(screenshot)
+        return "request-screenshot.png", len(screenshot), sha256(screenshot).hexdigest()
+
+    api.download_file.side_effect = download
+
+    async def chat(text=None, *, callback=None, from_actor=actor, files=()):
         async with sessions.begin() as session:
-            event = VkTeamsEvent(next(events), from_actor, text=text, callback_data=callback)
-            return await conversation_reply(event, session, settings, None, [])
+            event = VkTeamsEvent(next(events), from_actor, text=text, callback_data=callback, files=files)
+            return await conversation_reply(event, session, settings, None, [], api)
 
     def button(prompt, label):
         return next(item["callbackData"] for row in prompt.keyboard or [] for item in row if item["text"] == label)
@@ -159,6 +170,9 @@ async def test_legacy_studio_materials_and_submission(test_engine, tmp_path, mon
     delivery = await chat(callback=materials)
     assert [(item.name, item.path.read_bytes()) for item in delivery.files] == [("summary.txt", b"summary.txt")]
     assert not (await chat(callback=materials)).files
+    with_file = await chat(files=("context-screenshot",))
+    assert "Прикреплён файл request-screenshot.png" in with_file.text
+    assert button(with_file, "Отменить создание")
 
     await chat("Printer lost power")
     instruction = await chat("/next")
@@ -174,3 +188,6 @@ async def test_legacy_studio_materials_and_submission(test_engine, tmp_path, mon
     async with sessions() as session:
         ticket = await session.scalar(select(Ticket).where(Ticket.requester_id == actor.vk_user_id))
         assert ticket and "Printer lost power" in ticket.description
+        saved = await session.scalar(select(Artifact).where(Artifact.ticket_id == ticket.ticket_id,
+                                                           Artifact.original_name == "request-screenshot.png"))
+        assert saved.kind == "screenshot" and (tmp_path / saved.storage_path).read_bytes() == screenshot

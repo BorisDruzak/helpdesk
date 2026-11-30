@@ -15,6 +15,7 @@ from tickets.requester_policy import requester_ticket_actions
 from tickets.statuses import requester_status_label_for_internal
 from vk_teams.accounts import VkTeamsAccounts
 from vk_teams.api import VkTeamsApiError, chat_chunks
+from vk_teams.presentation import CANCEL_CREATION_CALLBACK, CREATION_MODES, MENU_CALLBACK, MENU_HINT, navigation_button
 from vk_teams.screens import get_chat_screen, update_chat_screen
 from vk_teams.ticket_files import public_message_files
 
@@ -23,7 +24,7 @@ _TICKET_ACTION = re.compile(r"ticket:(open|reply):([A-Za-z0-9_-]{1,40})")
 _MESSAGE_ACTION = re.compile(r"m:([A-Za-z0-9_-]{1,40}):([0-9]{1,19})")
 _SCREEN_ACTIONS = {
     "screen:tickets": "/tickets", "screen:resume": "/resume", "screen:search": "/new",
-    "screen:next": "/screen-next",
+    "screen:next": "/screen-next", MENU_CALLBACK: "/menu", CANCEL_CREATION_CALLBACK: "/cancel-create",
 }
 
 
@@ -66,7 +67,7 @@ async def _reply_notification(session, ticket, message: dict, keyboard: list) ->
     files = await public_message_files(session, ticket, message)
     if files:
         text += "\n\nВложения: " + ", ".join(item.name for item in files)
-    parts = iter(chat_chunks(text, limit=3580))
+    parts = chat_chunks(text, limit=3200)
     preview = next(parts)
     truncated = next(parts, None) is not None
     if truncated or files:
@@ -76,16 +77,13 @@ async def _reply_notification(session, ticket, message: dict, keyboard: list) ->
                 "Открыть сообщение целиком" if truncated else "Получить вложения"
             )
             keyboard.append([{"text": label, "callbackData": callback}])
-    return preview.rstrip() + "…" if truncated else preview
+    preview = preview.rstrip() + "…" if truncated else preview
+    return f"{preview}\n\n{MENU_HINT}"
 
 
 async def _screen_context(resolver, screen, login: str, keyboard: list) -> str:
     state = screen.state or {}
     mode = state.get("mode")
-    if mode == "scenario":
-        keyboard.append([{"text": "Продолжить сценарий", "callbackData": "screen:resume"}])
-    if mode == "catalog":
-        keyboard.append([{"text": "Поиск тем", "callbackData": "screen:search"}])
     keyboard.append([{"text": "Мои обращения", "callbackData": "screen:tickets"}])
     if mode in {"reply", "ticket"}:
         ticket = await resolver.get_ticket(actor_id=login, ticket_id=state.get("ticket_id") or "")
@@ -174,7 +172,7 @@ class VkTeamsNotifications:
                 text = f"Статус обращения {code}: {requester_status_label_for_internal(status)}."
             try:
                 if is_reply:
-                    await api.send_text(link.chat_id, text, keyboard=keyboard or None)
+                    await api.send_text(link.chat_id, text, keyboard=keyboard + navigation_button())
                 else:
                     await self._update_status_screen(api, session, link, resolver, text, keyboard)
             except VkTeamsApiError as exc:
@@ -192,9 +190,12 @@ class VkTeamsNotifications:
     @staticmethod
     async def _update_status_screen(api, session, link, resolver, text, keyboard):
         screen = await get_chat_screen(session, link.id)
+        if screen.state.get("mode") in CREATION_MODES:
+            await api.send_text(link.chat_id, f"{text}\n\n{MENU_HINT}", keyboard=keyboard + navigation_button())
+            return
         context = await _screen_context(resolver, screen, link.user_login, keyboard)
-        parts = list(chat_chunks(context + text, limit=3600))
-        rendered = parts[0]
+        parts = list(chat_chunks(context + text, limit=3200))
+        rendered = parts[0] + f"\n\n{MENU_HINT}"
         pages = None
         if len(parts) > 1:
             pages = {"parts": parts, "page": 0, "actions": [
@@ -203,7 +204,7 @@ class VkTeamsNotifications:
             ]}
             keyboard.append([{"text": "Далее по сообщению", "callbackData": "screen:next"}])
             rendered += f"\n\nЧасть 1/{len(parts)}"
-        await update_chat_screen(api, link.chat_id, screen, rendered, keyboard=keyboard)
+        await update_chat_screen(api, link.chat_id, screen, rendered, keyboard=keyboard + navigation_button())
         state = dict(screen.state or {})
         if pages:
             state["screen_pages"] = pages

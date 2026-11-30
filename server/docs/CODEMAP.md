@@ -247,6 +247,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   chat and schedules the main menu when the browser confirms a link or login.
   Chat replies move the interactive screen after typed messages and replace
   the old screen. Studio buttons use the projected options for the current field.
+  `presentation.py` supplies menu and draft cancellation controls for screens,
+  notifications and file captions.
   The poller stores its cursor, private account links and conversation state in
   PostgreSQL. `scenario_chat.py` runs the same pinned Studio sessions and
   `web_api/request_scenario_submit.py` submission as the web cabinet.

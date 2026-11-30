@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 from contextlib import suppress
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from aiohttp import ClientSession, web
@@ -19,6 +20,7 @@ from vk_teams.conversation import ConversationChat, conversation_reply
 from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
 from vk_teams.login_chat import clear_login_prompt, finish_login_menu, lock_login_chat, update_login_prompt
 from vk_teams.notifications import VkTeamsNotifications, notification_ticket_command
+from vk_teams.presentation import CREATION_HINT, CREATION_MODES, MENU_HINT, navigation_button
 from vk_teams.screens import adopt_chat_screen, get_chat_screen, update_chat_screen
 from websocket.ui_handler import push_ticket_event_committed
 
@@ -189,9 +191,14 @@ class VkTeamsRunner:
                         if link is not None and link.id == reply.screen_link_id and await accounts.resolve_link(link):
                             screen = await get_chat_screen(session, link.id)
                             text = reply.text
+                            creating = screen.state.get("mode") in CREATION_MODES
+                            hint = CREATION_HINT if creating else MENU_HINT
                             for attachment in reply.files:
                                 try:
-                                    await api.send_file(reply.chat_id, attachment)
+                                    await api.send_file(
+                                        reply.chat_id, replace(attachment, caption=f"{attachment.caption}\n\n{hint}"),
+                                        keyboard=navigation_button(creating=creating),
+                                    )
                                 except VkTeamsApiError as exc:
                                     accounts.record("delivery", "error", error_code=str(exc), event_id=event.event_id)
                                     text += "\nНе удалось отправить вложение. Попробуйте ещё раз."

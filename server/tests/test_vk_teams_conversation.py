@@ -55,6 +55,8 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         prompt = await chat(actor, "/new")
         assert "Введите название нужной категории" in prompt.text and "Printer" not in prompt.text
         assert button_for(prompt, "Нет моего обращения") and button_for(prompt, "Общий список")
+        assert button_for(prompt, "Отменить создание")
+        assert not any(button["text"] == "Главное меню" for row in prompt.keyboard for button in row)
         missing = await chat(actor, "not-a-real-topic")
         assert "ничего не найдено" in missing.text.lower()
         assert button_for(missing, "Нет моего обращения") and button_for(missing, "Общий список")
@@ -62,7 +64,11 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         assert "Найдено" in results.text and "Введите номер" not in results.text
         assert "Summary" in (await chat(actor, callback=button_for(results, "Printer"))).text
     await chat(alice, "Printer has a paper jam")
-    await chat(bob, "Bob-only draft")
+    bob_answer = await chat(bob, "Bob-only draft")
+    cancelled = await chat(bob, callback=button_for(bob_answer, "Отменить создание"))
+    assert "Создание остановлено" in cancelled.text
+    resumed = await chat(bob, callback=button_for(cancelled, "Продолжить сценарий"))
+    assert "Bob-only draft" in resumed.text
     alice_review = await chat(alice, "/next")
     assert "paper jam" in alice_review.text and "Bob-only" not in alice_review.text
     confirmation = await chat(alice, "/next")
@@ -124,6 +130,7 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
     assert "Конец ответа." in page.text
     keyboard = [button for row in public_reply[1]["keyboard"] for button in row]
     buttons = {button["text"]: button["callbackData"] for button in keyboard}
+    assert buttons["Главное меню"] == "screen:menu"
     assert "недоступно" in (await chat(bob, callback=buttons["Ответить"])).text
     assert "reply-public" in (await chat(alice, callback=buttons["Открыть переписку"])).text
     entry = await chat(alice, callback=buttons["Ответить"])
@@ -136,6 +143,7 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         )
     search = await chat(alice, "/tickets")
     assert "Введите название" in search.text and button_for(search, "Общий список")
+    assert button_for(search, "Главное меню")
     matches = await chat(alice, "OWNED another")
     assert second.ticket_code in (await chat(alice, callback=button_for(matches, second.title))).text
     assert second.ticket_code in (await chat(alice, "/reply")).text
@@ -196,11 +204,11 @@ async def test_ticket_search_reaches_history_beyond_first_hundred(test_engine, m
     first_page = labels(page)
     history = [first_page]
     while any(button["text"] == "Следующие" for row in (page.keyboard or []) for button in row):
-        assert len(history) < 26
+        assert len(history) < 35
         page = await chat("/more")
         history.append(labels(page))
     combined = [label for page_labels in history for label in page_labels]
-    assert len(history) == 26
+    assert len(history) == 35
     assert all(f"{ticket.ticket_code} {ticket.title}" in combined for ticket in own[:-1])
     assert not any("Another user's request" in item for item in combined)
     assert labels(await chat("/more")) == history[-1]
