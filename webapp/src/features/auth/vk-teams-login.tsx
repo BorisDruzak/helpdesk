@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 
 const AUTH_API = "/api/web/session/vk-teams";
 const ERROR_TEXT: Record<string, string> = {
@@ -70,31 +71,42 @@ export function VkTeamsLoginButton({ label = "Войти через VK Teams" }:
 type LoginPreview = { mode: "confirm" | "existing_login_required"; vk_user_id: string; user_login: string | null };
 
 export function VkTeamsConfirmPage() {
-  const [fragment] = useState(() => window.location.hash);
+  const [fragment, setFragment] = useState(() => window.location.hash);
   const [preview, setPreview] = useState<LoginPreview | null>(null);
-  const [phase, setPhase] = useState<"loading" | "ready" | "submitting" | "error">("loading");
+  const [phase, setPhase] = useState<"code" | "loading" | "ready" | "submitting" | "error">(() => fragment ? "loading" : "code");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
+    if (!fragment) return;
     let current = true;
-    if (!fragment) {
-      setError("Откройте ссылку подтверждения из личного чата с ботом.");
+    void post<LoginPreview>("inspect", fragment).then(data => {
+      if (!current) return;
+      setPreview(data);
+      setPhase("ready");
+    }).catch((reason: unknown) => {
+      if (!current) return;
+      setError(ERROR_TEXT[reason instanceof Error ? reason.message : ""] ?? "Не удалось проверить ссылку на вход.");
       setPhase("error");
-    } else {
-      void post<LoginPreview>("inspect", fragment).then(data => {
-        if (!current) return;
-        setPreview(data);
-        setPhase("ready");
-      }).catch((reason: unknown) => {
-        if (!current) return;
-        setError(ERROR_TEXT[reason instanceof Error ? reason.message : ""] ?? "Не удалось проверить ссылку на вход.");
-        setPhase("error");
-      });
-    }
+    });
     return () => { current = false; };
   }, [attempt, fragment]);
+
+  function checkCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const code = String(new FormData(form).get("code") ?? "").trim();
+    const match = /^([0-9a-f]{32})\.([A-Za-z0-9_-]{43})$/.exec(code);
+    if (!match) {
+      setError("Скопируйте одноразовый код целиком из сообщения бота.");
+      return;
+    }
+    form.reset();
+    setPreview(null);
+    setFragment(`#intent=${match[1]}&proof=${match[2]}`);
+    retry();
+  }
 
   function retry() {
     setError("");
@@ -124,6 +136,13 @@ export function VkTeamsConfirmPage() {
       <h1 id="vk-login-title" className="text-2xl font-semibold">Вход через VK Teams</h1>
       {phase === "loading" ? <p role="status">Проверяем ссылку…</p> : null}
       {error ? <p role="alert" className="text-sm text-rose-700">{error}</p> : null}
+      {phase === "code" || phase === "error" ? <form method="post" className="space-y-3" onSubmit={checkCode}>
+        <p id="vk-code-help" className="text-sm">Скопируйте одноразовый код из личного чата с ботом. Чтобы получить новый код, отправьте боту /login.</p>
+        <label htmlFor="vk-login-code" className="block text-sm font-medium">Одноразовый код</label>
+        <Input id="vk-login-code" name="code" type="password" autoComplete="off" maxLength={76} required
+          aria-describedby="vk-code-help" />
+        <Button type="submit">Проверить код</Button>
+      </form> : null}
       {preview && !error ? <>
         <p className="text-sm">Профиль VK Teams <strong className="break-all">{preview.vk_user_id}</strong></p>
         {preview.user_login ? <p className="text-sm">Учётная запись Helpdesk <strong>{preview.user_login}</strong></p> : null}

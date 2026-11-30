@@ -235,7 +235,9 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
 - `vk_teams/` owns the opt-in cloud bot. `web_api/vk_teams_handlers.py` exposes
   the browser handoff at `/api/web/session/vk-teams` and the administrator
   snapshot at `/api/web/admin/vk-teams`. One-use proofs expire after five
-  minutes. `auth/service.py` revalidates the linked requester on VK-issued
+  minutes. A private-chat code can submit the same proof when the browser
+  opens the confirmation page without its fragment. `auth/service.py`
+  revalidates the linked requester on VK-issued
   browser sessions. The user manages the link from the requester profile.
   The poller stores its cursor, private account links and conversation state in
   PostgreSQL. `scenario_chat.py` runs the same pinned Studio sessions and

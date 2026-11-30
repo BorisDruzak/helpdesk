@@ -12,7 +12,7 @@ from vk_teams.login_bot import login_reply
 pytestmark = pytest.mark.no_db
 
 
-async def test_login_button_returns_fragment_only_in_the_private_reply():
+async def test_login_reply_includes_browser_link_and_manual_code_for_the_same_private_proof():
     settings = VkTeamsSettings("1011946761", "https://helpdesk.example.test", "fake-bot-token")
     proof = LoginProof("a" * 32, "Z" * 43)
     repo = AsyncMock()
@@ -23,7 +23,9 @@ async def test_login_button_returns_fragment_only_in_the_private_reply():
     reply = await login_reply(event, repo, settings)
     repo.issue_proof.assert_awaited_once_with(actor, intent_id=proof.intent_id)
     assert reply.chat_id == "dm-1"
-    assert proof.secret not in reply.text
+    code = proof.intent_id + "." + proof.secret
+    assert code in reply.text.splitlines()
+    assert proof.secret not in repr(reply)
     target = urlsplit(reply.keyboard[0][0]["url"])
     assert target.netloc == "helpdesk.example.test"
     assert not target.query and target.fragment.endswith(proof.secret)

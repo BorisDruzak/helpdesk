@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { VkTeamsLoginButton } from "./vk-teams-login";
+import { VkTeamsConfirmPage, VkTeamsLoginButton } from "./vk-teams-login";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 test("the VK Teams login button is shown only when the bot is enabled", async () => {
@@ -27,4 +28,30 @@ test("failure to open the bot keeps the normal login page available", async () =
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось открыть бота VK Teams");
   await waitFor(() => expect(screen.getByRole("button", { name: "Войти через VK Teams" })).toBeEnabled());
+});
+
+test("a link without its fragment accepts the one-time code copied from the bot", async () => {
+  const intent = "a".repeat(32);
+  const proof = "Z".repeat(43);
+  const fetch = vi.fn().mockResolvedValue({
+    ok: true, json: async () => ({ status: "success", data: { mode: "confirm", vk_user_id: "42", user_login: "fixture" } }),
+  });
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/app/auth/vk-teams");
+  render(<VkTeamsConfirmPage />);
+
+  const input = screen.getByLabelText("Одноразовый код");
+  fireEvent.change(input, { target: { value: "invalid" } });
+  fireEvent.click(screen.getByRole("button", { name: "Проверить код" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Скопируйте одноразовый код целиком");
+  expect(fetch).not.toHaveBeenCalled();
+
+  fireEvent.change(input, { target: { value: `${intent}.${proof}` } });
+  fireEvent.click(screen.getByRole("button", { name: "Проверить код" }));
+  expect(await screen.findByRole("button", { name: "Подтвердить" })).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith("/api/web/session/vk-teams/inspect", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ fragment: `#intent=${intent}&proof=${proof}` }),
+  }));
+  expect(window.location.href).not.toContain(proof);
+  expect(screen.queryByLabelText("Одноразовый код")).not.toBeInTheDocument();
 });

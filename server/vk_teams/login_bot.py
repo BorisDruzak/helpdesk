@@ -11,7 +11,7 @@ from vk_teams.login_links import chat_login_request, private_confirmation_link
 @dataclass(frozen=True, slots=True)
 class VkReply:
     chat_id: str
-    text: str
+    text: str = field(repr=False)
     keyboard: list[list[dict[str, str]]] | None = field(default=None, repr=False)
     files: tuple[VkTeamsFile, ...] = ()
     screen_link_id: str | None = field(default=None, repr=False)
@@ -36,6 +36,8 @@ async def login_reply(event: VkTeamsEvent, repo: VkTeamsIdentityRepo, settings: 
         return VkReply(actor.chat_id, "Срок ссылки истёк или она уже использована. Начните вход снова.", login_button())
     return VkReply(
         actor.chat_id,
-        "Подтвердите вход в Helpdesk. Ссылка действует 5 минут.",
+        "Подтвердите вход в Helpdesk. Ссылка и код действуют 5 минут.\n\n"
+        "Если страница попросит одноразовый код, скопируйте эту строку целиком:\n"
+        f"{proof.intent_id}.{proof.secret}",
         [[{"text": "Подтвердить в Helpdesk", "url": private_confirmation_link(settings.origin, proof), "style": "primary"}]],
     )
