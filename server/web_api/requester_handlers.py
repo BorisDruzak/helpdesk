@@ -73,7 +73,7 @@ from tickets.form_catalog import DEFAULT_TICKET_FORM_PACK_KEY, build_form_custom
 from tickets.helpdesk_policy_runtime import apply_effective_registry_policies
 from tickets.priority_policy import compute_priority_from_policy
 from tickets.public_access import verify_public_access_code
-from tickets.requester_policy import requester_ticket_actions
+from tickets.requester_policy import requester_resolution_version, requester_ticket_actions
 from tickets.request_template_submission import resolve_create_form_submission
 from tickets.service_catalog_preview import ServiceCatalogPreviewError, build_requester_service_catalog_preview
 from tickets.service_catalog_runtime import ServiceCatalogResolutionError, ServiceCatalogRuntimeResolver
@@ -1463,88 +1463,104 @@ async def _store_requester_ticket_message(request, session, ticket_id, message: 
     return _success({"message_id": message.message_id, "event_id": event_id, "attachments_count": attachments_count})
 
 
-@require_auth("user", "admin")
-async def handle_web_requester_ticket_close(request: web.Request) -> web.Response:
-    auth_context = request["auth_context"]
+async def _handle_requester_resolution_action(request: web.Request, action) -> web.Response:
     ticket_id = _clean(request.match_info.get("ticket_id"), max_length=80)
     data = await _json_body(request)
-
+    pushes = []
     async with get_session() as session:
-        resolver = RequesterIdentityResolver(session, state=request.app.get("state"))
-        ticket = await _get_locked_requester_ticket(session, resolver, actor_id=auth_context.actor_id, ticket_id=ticket_id)
-        if ticket is None:
-            return _error("ticket not found", status=404, error_code="NOT_FOUND")
-
-        repo = TicketEventsRepo(session)
-        if getattr(ticket, "status", None) == "closed":
-            return _success({"ticket": ticket_to_dict(ticket, visibility="requester")})
-        if getattr(ticket, "status", None) != "resolved":
-            return _error(
-                "ticket can be closed only from resolved",
-                status=400,
-                error_code="INVALID_TICKET_STATUS",
-            )
-        actions = requester_ticket_actions(ticket)
-        if not actions["can_confirm_solution"]:
-            return _error(
-                "requester confirmation is not available for this ticket",
-                status=409,
-                error_code="REQUESTER_TICKET_ACTION_NOT_AVAILABLE",
-            )
-
-        from_status = str(getattr(ticket, "status", "") or "")
-        workflow = TicketWorkflowService(session, repo)
-        try:
-            transition = await workflow.apply_status_transition(
-                ticket_id=ticket.ticket_id,
-                from_status=ticket.status,
-                to_status="closed",
-                actor_id=auth_context.actor_id,
-                actor_role="requester",
-                reason=_clean(data.get("reason"), max_length=200) or "requester_confirmed_resolution",
-                source="requester_workspace",
-            )
-        except WorkflowTransitionConflict as exc:
+        response = await action(request, ticket_id, data, session=session, pushes=pushes)
+        if response.status >= 400:
             await session.rollback()
-            return _error(str(exc), status=409, error_code="WORKFLOW_CONFLICT")
-        except ValueError as exc:
-            await session.rollback()
-            return _error(str(exc), status=400, error_code="WORKFLOW_POLICY_ERROR")
-
-        ticket = await repo.get_ticket(ticket.ticket_id)
-        if ticket is not None and _resolution_confirmation_pending(ticket):
-            ticket = await _store_resolution_confirmation_state(
-                repo,
-                ticket,
-                pending=False,
-                responded_option_id="confirm",
-            )
-        await _write_requester_web_observer_event(
-            session,
-            request=request,
-            auth_context=auth_context,
-            source="requester_closure",
-            event_type="closure_confirmed",
-            severity="info",
-            result="succeeded",
-            ticket_id=ticket.ticket_id if ticket is not None else ticket_id,
-            device_id=getattr(ticket, "device_id", None),
-            person_id=getattr(ticket, "requester_person_id", None),
-            payload=_requester_closure_observer_payload(
-                from_status=from_status,
-                ticket=ticket,
-                data=data,
-            ),
-        )
+            return response
         await session.commit()
+    for event in pushes:
+        await _push_ticket_event(request, *event)
+    return response
 
-    await _push_ticket_event(
-        request,
-        ticket.ticket_id if ticket is not None else ticket_id,
-        transition.get("event_result"),
-        "status_changed",
-        transition.get("event_payload") or {},
+
+@require_auth("user", "admin")
+async def handle_web_requester_ticket_close(request: web.Request) -> web.Response:
+    return await _handle_requester_resolution_action(request, close_requester_ticket)
+
+
+async def close_requester_ticket(
+    request: web.Request | RequesterChannelContext, ticket_id: str, data: dict,
+    *, session, pushes: list, expected_resolution: str | None = None,
+) -> web.Response:
+    auth_context, state = _requester_actor_and_state(request)
+    resolver = RequesterIdentityResolver(session, state=state)
+    ticket = await _get_locked_requester_ticket(session, resolver, actor_id=auth_context.actor_id, ticket_id=ticket_id)
+    if ticket is None:
+        return _error("ticket not found", status=404, error_code="NOT_FOUND")
+    if expected_resolution is not None and requester_resolution_version(ticket) != expected_resolution:
+        return _error("resolution confirmation changed", status=409, error_code="RESOLUTION_CHANGED")
+
+    repo = TicketEventsRepo(session)
+    if getattr(ticket, "status", None) == "closed":
+        return _success({"ticket": ticket_to_dict(ticket, visibility="requester")})
+    if getattr(ticket, "status", None) != "resolved":
+        return _error(
+            "ticket can be closed only from resolved",
+            status=400,
+            error_code="INVALID_TICKET_STATUS",
+        )
+    actions = requester_ticket_actions(ticket)
+    if not actions["can_confirm_solution"]:
+        return _error(
+            "requester confirmation is not available for this ticket",
+            status=409,
+            error_code="REQUESTER_TICKET_ACTION_NOT_AVAILABLE",
+        )
+
+    from_status = str(getattr(ticket, "status", "") or "")
+    workflow = TicketWorkflowService(session, repo)
+    try:
+        transition = await workflow.apply_status_transition(
+            ticket_id=ticket.ticket_id,
+            from_status=ticket.status,
+            to_status="closed",
+            actor_id=auth_context.actor_id,
+            actor_role="requester",
+            reason=_clean(data.get("reason"), max_length=200) or "requester_confirmed_resolution",
+            source="requester_workspace",
+        )
+    except WorkflowTransitionConflict as exc:
+        return _error(str(exc), status=409, error_code="WORKFLOW_CONFLICT")
+    except ValueError as exc:
+        return _error(str(exc), status=400, error_code="WORKFLOW_POLICY_ERROR")
+
+    ticket = await repo.get_ticket(ticket.ticket_id)
+    if ticket is not None and _resolution_confirmation_pending(ticket):
+        ticket = await _store_resolution_confirmation_state(
+            repo,
+            ticket,
+            pending=False,
+            responded_option_id="confirm",
+        )
+    await _write_requester_web_observer_event(
+        session,
+        request=request,
+        auth_context=auth_context,
+        source="requester_closure",
+        event_type="closure_confirmed",
+        severity="info",
+        result="succeeded",
+        ticket_id=ticket.ticket_id if ticket is not None else ticket_id,
+        device_id=getattr(ticket, "device_id", None),
+        person_id=getattr(ticket, "requester_person_id", None),
+        payload=_requester_closure_observer_payload(
+            from_status=from_status,
+            ticket=ticket,
+            data=data,
+        ),
     )
+    if transition.get("event_result") is not None:
+        pushes.append((
+            ticket.ticket_id if ticket is not None else ticket_id,
+            transition["event_result"],
+            "status_changed",
+            transition.get("event_payload") or {},
+        ))
     return _success({"ticket": ticket_to_dict(ticket, visibility="requester")})
 
 
@@ -1613,63 +1629,68 @@ async def handle_web_requester_ticket_feedback(request: web.Request) -> web.Resp
 
 @require_auth("user", "admin")
 async def handle_web_requester_ticket_reopen(request: web.Request) -> web.Response:
-    auth_context = request["auth_context"]
-    ticket_id = _clean(request.match_info.get("ticket_id"), max_length=80)
-    data = await _json_body(request)
+    return await _handle_requester_resolution_action(request, reopen_requester_ticket)
 
-    async with get_session() as session:
-        resolver = RequesterIdentityResolver(session, state=request.app.get("state"))
-        ticket = await _get_locked_requester_ticket(session, resolver, actor_id=auth_context.actor_id, ticket_id=ticket_id)
-        if ticket is None:
-            return _error("ticket not found", status=404, error_code="NOT_FOUND")
-        actions = requester_ticket_actions(ticket)
-        if not actions["can_reopen"]:
-            return _error(
-                "requester reopen is not available for this ticket",
-                status=409,
-                error_code="REQUESTER_TICKET_ACTION_NOT_AVAILABLE",
-            )
 
-        from_status = str(getattr(ticket, "status", "") or "")
-        try:
-            reopen_service = TicketReopenService(session)
-            result = await reopen_service.reopen_ticket(
-                ticket.ticket_id,
-                reason_code=str(data.get("reason_code") or ""),
-                reason_comment=data.get("reason_comment"),
-                linked_feedback_id=data.get("linked_feedback_id"),
-                linked_knowledge_item_id=data.get("linked_knowledge_item_id"),
-                actor_id=str(getattr(ticket, "requester_id", None) or auth_context.actor_id),
-                actor_role="requester",
-            )
-        except WorkflowTransitionConflict as exc:
-            await session.rollback()
-            return _error(str(exc), status=409, error_code="WORKFLOW_CONFLICT")
-        except ValueError as exc:
-            await session.rollback()
-            return _error(str(exc), status=400, error_code="QUALITY_REOPEN_ERROR")
-        await _write_requester_web_observer_event(
-            session,
-            request=request,
-            auth_context=auth_context,
-            source="requester_closure",
-            event_type="ticket_reopened",
-            severity="info",
-            result="succeeded",
-            ticket_id=ticket.ticket_id,
-            device_id=getattr(ticket, "device_id", None),
-            person_id=getattr(ticket, "requester_person_id", None),
-            payload=_requester_reopen_observer_payload(
-                from_status=from_status,
-                data=data,
-                result=result,
-            ),
+async def reopen_requester_ticket(
+    request: web.Request | RequesterChannelContext, ticket_id: str, data: dict,
+    *, session, pushes: list, expected_resolution: str | None = None,
+) -> web.Response:
+    auth_context, state = _requester_actor_and_state(request)
+    resolver = RequesterIdentityResolver(session, state=state)
+    ticket = await _get_locked_requester_ticket(session, resolver, actor_id=auth_context.actor_id, ticket_id=ticket_id)
+    if ticket is None:
+        return _error("ticket not found", status=404, error_code="NOT_FOUND")
+    if expected_resolution is not None and requester_resolution_version(ticket) != expected_resolution:
+        return _error("resolution confirmation changed", status=409, error_code="RESOLUTION_CHANGED")
+    actions = requester_ticket_actions(ticket)
+    if not actions["can_reopen"]:
+        return _error(
+            "requester reopen is not available for this ticket",
+            status=409,
+            error_code="REQUESTER_TICKET_ACTION_NOT_AVAILABLE",
         )
-        await session.commit()
 
+    from_status = str(getattr(ticket, "status", "") or "")
+    try:
+        reopen_service = TicketReopenService(session)
+        result = await reopen_service.reopen_ticket(
+            ticket.ticket_id,
+            reason_code=str(data.get("reason_code") or ""),
+            reason_comment=data.get("reason_comment"),
+            linked_feedback_id=data.get("linked_feedback_id"),
+            linked_knowledge_item_id=data.get("linked_knowledge_item_id"),
+            actor_id=str(getattr(ticket, "requester_id", None) or auth_context.actor_id),
+            actor_role="requester",
+        )
+    except WorkflowTransitionConflict as exc:
+        return _error(str(exc), status=409, error_code="WORKFLOW_CONFLICT")
+    except ValueError as exc:
+        return _error(str(exc), status=400, error_code="QUALITY_REOPEN_ERROR")
+    if expected_resolution is not None:
+        await _store_resolution_confirmation_state(
+            reopen_service.repo, ticket, pending=False, responded_option_id="reject",
+        )
+    await _write_requester_web_observer_event(
+        session,
+        request=request,
+        auth_context=auth_context,
+        source="requester_closure",
+        event_type="ticket_reopened",
+        severity="info",
+        result="succeeded",
+        ticket_id=ticket.ticket_id,
+        device_id=getattr(ticket, "device_id", None),
+        person_id=getattr(ticket, "requester_person_id", None),
+        payload=_requester_reopen_observer_payload(
+            from_status=from_status,
+            data=data,
+            result=result,
+        ),
+    )
     if reopen_service.public_message_event:
         message_result, message_payload = reopen_service.public_message_event
-        await _push_ticket_event(request, result['ticket_id'], message_result, 'chat_message', message_payload)
+        pushes.append((result["ticket_id"], message_result, "chat_message", message_payload))
     return _success(
         {
             "ok": True,

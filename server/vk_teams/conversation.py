@@ -24,12 +24,18 @@ from vk_teams.api import VkTeamsApiError, chat_chunks
 from vk_teams.identity import VkTeamsIdentityRepo
 from vk_teams.login_bot import VkReply, login_button, login_reply
 from vk_teams.login_links import chat_login_request
-from vk_teams.notifications import notification_ticket_command
+from vk_teams.notifications import notification_ticket_command, resolution_buttons
 from vk_teams.presentation import CANCEL_CREATION, CREATION_HINT, CREATION_MODES, MENU, MENU_HINT, navigation_button
 from vk_teams.scenario_chat import CATALOG_ACTIONS, Prompt, ScenarioChat, SubmissionBlocked, catalog_page, unlisted_topic
 from vk_teams.scenario_input import AnswerFormatError
 from vk_teams.ticket_files import public_message_files, save_reply_file
-from web_api.requester_handlers import RequesterChannelContext, requester_ticket_actions, write_requester_ticket_message
+from web_api.requester_handlers import (
+    RequesterChannelContext,
+    close_requester_ticket,
+    reopen_requester_ticket,
+    requester_ticket_actions,
+    write_requester_ticket_message,
+)
 
 
 MAIN_MENU = Prompt(
@@ -95,6 +101,8 @@ class ConversationChat:
                                     (("Написать ответ", "/reply"),))
                 else:
                     prompt = await self.scenario.attach(api, event.files)
+            elif event.callback_data is not None and command.startswith("/resolution "):
+                prompt = await self._resolution_decision(command)
             else:
                 prompt = await self._command(command, event.event_id)
         except SessionAccessError as exc:
@@ -279,6 +287,28 @@ class ConversationChat:
     async def _open_ticket(self, identifier: str) -> Prompt:
         return await self._ticket_history(identifier)
 
+    async def _resolution_decision(self, command: str) -> Prompt:
+        _, decision, ticket_id, version = command.split()
+        if decision == "c":
+            action, data = close_requester_ticket, {}
+            note = "Решение подтверждено. Обращение закрыто."
+        else:
+            action, data = reopen_requester_ticket, {"reason_code": "not_resolved"}
+            note = "Обращение возвращено в работу."
+        async with self.session.begin_nested() as transaction:
+            response = await action(
+                self.request, ticket_id, data, session=self.session, pushes=self.pushes,
+                expected_resolution=version,
+            )
+            if response.status >= 400:
+                await transaction.rollback()
+        if response.status == 404:
+            return Prompt("Обращение недоступно.")
+        if response.status >= 400:
+            note = "Решение изменилось или действие недоступно. Проверьте текущий статус."
+        history = await self._ticket_history(ticket_id)
+        return replace(history, text=f"{note}\n\n{history.text}")
+
     async def _ticket_history(self, identifier: str | None, *, event_id: int | None = None, detail: bool = False) -> Prompt:
         ticket = await self.resolver.get_ticket(actor_id=self.actor_id, ticket_id=(identifier or "")[:80])
         if ticket is None:
@@ -292,7 +322,7 @@ class ConversationChat:
             return Prompt("Сообщение недоступно.")
         status = requester_status_label_for_internal(ticket.status)
         lines = [_ticket_name(ticket), f"Статус: {status}"]
-        actions = []
+        actions = [(label, notification_ticket_command(callback)) for label, callback in resolution_buttons(ticket)]
         files = ()
         if detail:
             events = [anchor]

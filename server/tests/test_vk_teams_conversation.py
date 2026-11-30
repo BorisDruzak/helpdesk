@@ -259,3 +259,100 @@ async def test_ticket_history_reaches_older_public_replies_in_chat(test_engine):
         details = await chat(callback=callback_for(details, "Далее по сообщению"))
         parts.append(details.text.rsplit("\n\nЧасть", 1)[0])
     assert long_reply.rstrip() in "".join(parts)
+
+
+async def test_requester_can_close_or_reopen_the_current_resolution_in_vk_teams(test_engine, monkeypatch):
+    monkeypatch.setenv("HELPDESK_VK_TEAMS_ENABLED", "1")
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    owner = PrivateChat("vk-resolution-owner", "dm-resolution-owner")
+    other = PrivateChat("vk-resolution-other", "dm-resolution-other")
+    confirmation = {"pending": True, "request_id": str(uuid4())}
+    async with sessions.begin() as session:
+        accounts = VkTeamsAccounts(session, SETTINGS.bot_id)
+        for actor in (owner, other):
+            session.add(UiUser(user_login=actor.vk_user_id, actor_role="user", password_hash="unused"))
+            await session.flush()
+            assert await accounts.link_account(actor, actor.vk_user_id)
+        repo = TicketEventsRepo(session)
+        tickets = []
+        for title in ("Confirm", "Reject", "No pending resolution"):
+            ticket = await repo.create_ticket(str(uuid4()), None, title, "Test", status="resolved", requester_id=owner.vk_user_id)
+            ticket.resolved_at = datetime.now(timezone.utc)
+            if title != "No pending resolution":
+                ticket.custom_fields = {"resolution_confirmation": confirmation, "resolution_confirmation_pending": True}
+            tickets.append(ticket)
+        to_close, to_reopen, no_pending = tickets
+        await repo.add_event(
+            ticket_id=to_reopen.ticket_id, device_id=None, agent_seq=None, event_type="chat_message",
+            payload={"sender_role": "support", "visibility": "public", "text": "Проверьте решение."},
+        )
+
+    events = count(1)
+
+    async def chat(actor=owner, *, text=None, callback=None, pushes=None):
+        async with sessions.begin() as session:
+            return await conversation_reply(
+                VkTeamsEvent(next(events), actor, text=text, callback_data=callback),
+                session, SETTINGS, None, pushes if pushes is not None else [],
+            )
+
+    async def buttons_from_notice(text):
+        api = AsyncMock()
+        await VkTeamsNotifications(SETTINGS, sessions).send_due(api, limit=20)
+        sent = next(
+            call for call in api.send_text.await_args_list
+            if call.args[0] == owner.chat_id and text in call.args[1]
+        )
+        return {button["text"]: button["callbackData"] for row in sent.kwargs["keyboard"] for button in row}
+
+    notice_buttons = await buttons_from_notice("Проверьте решение.")
+    confirm_from_notice = notice_buttons["Подтвердить и закрыть"]
+    reject_from_notice = notice_buttons["Решение не помогло"]
+    denied = await chat(other, callback=confirm_from_notice)
+    assert "Обращение недоступно" in denied.text and to_reopen.ticket_code not in denied.text
+
+    async with sessions.begin() as session:
+        renewed = await session.get(Ticket, to_reopen.ticket_id)
+        renewed.custom_fields = {
+            "resolution_confirmation": {"pending": True, "request_id": str(uuid4())},
+            "resolution_confirmation_pending": True,
+        }
+        await TicketEventsRepo(session).add_event(
+            ticket_id=to_reopen.ticket_id, device_id=None, agent_seq=None, event_type="chat_message",
+            payload={"sender_role": "support", "visibility": "public", "text": "Проверьте новое решение."},
+        )
+    outdated = await chat(callback=confirm_from_notice)
+    assert "Решение изменилось" in outdated.text
+    async with sessions.begin() as session:
+        assert (await session.get(Ticket, to_reopen.ticket_id)).status == "resolved"
+
+    current = await chat(text=f"/open {to_close.ticket_code}")
+    confirm_from_history = button_for(current, "Подтвердить и закрыть")
+    button_for(current, "Решение не помогло")
+    close_pushes = []
+    closed = await chat(callback=confirm_from_history, pushes=close_pushes)
+    assert "Обращение закрыто" in closed.text and to_close.ticket_code in closed.text
+    assert "Подтвердить и закрыть" not in repr(closed.keyboard)
+    assert [event[2] for event in close_pushes] == ["status_changed"]
+
+    fresh_notice = await buttons_from_notice("Проверьте новое решение.")
+    reopen_pushes = []
+    reopened = await chat(callback=fresh_notice["Решение не помогло"], pushes=reopen_pushes)
+    assert reopened.text.startswith("Обращение возвращено в работу.") and to_reopen.ticket_code in reopened.text
+    assert [event[2] for event in reopen_pushes] == ["chat_message"]
+    repeat_pushes = []
+    assert "Решение изменилось" in (await chat(callback=reject_from_notice, pushes=repeat_pushes)).text
+    assert not repeat_pushes
+
+    inactive = await chat(text=f"/open {no_pending.ticket_code}")
+    assert "Подтвердить и закрыть" not in repr(inactive.keyboard)
+    assert "Решение не помогло" not in repr(inactive.keyboard)
+    async with sessions.begin() as session:
+        persisted_close = await session.get(Ticket, to_close.ticket_id)
+        assert persisted_close.status == "closed" and persisted_close.closed_at is not None
+        assert persisted_close.custom_fields["resolution_confirmation"]["pending"] is False
+        assert persisted_close.custom_fields["resolution_confirmation"]["responded_option_id"] == "confirm"
+        persisted_reopen = await session.get(Ticket, to_reopen.ticket_id)
+        assert persisted_reopen.status == "in_progress" and persisted_reopen.reopen_count == 1
+        assert persisted_reopen.custom_fields["resolution_confirmation"]["pending"] is False
+        assert persisted_reopen.custom_fields["resolution_confirmation"]["responded_option_id"] == "reject"

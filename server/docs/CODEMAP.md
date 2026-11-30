@@ -259,7 +259,11 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   tickets and replies use canonical requester scope. `notifications.py` delivers
   public updates from a transactional outbox governed by notification rules.
   A public support reply is sent as a separate VK Teams message with the current
-  ticket status and direct actions for that ticket.
+  ticket status and direct actions for that ticket. Pending resolutions expose
+  confirmation and reopen actions in chat history and notifications.
+  `web_api/requester_handlers.py` shares the requester closure and reopen
+  workflow with the web cabinet. The chat action checks the resolution version
+  under the same ticket lock used for the transition.
   See `docs/HELPDESK_VK_TEAMS.md` for runtime configuration and acceptance.
 
 - `server/observability/browser_runtime.py` validates the independent public

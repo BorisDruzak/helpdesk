@@ -11,7 +11,7 @@ from app.db.vk_teams_models import VkTeamsAccountLink, VkTeamsNotification
 from app.repos.ticket_events_repo import TicketEventsRepo
 from requester.identity_service import RequesterIdentityResolver
 from tickets.handlers import _event_visible_to_requester, _serialize_message_for_requester
-from tickets.requester_policy import requester_ticket_actions
+from tickets.requester_policy import requester_resolution_version, requester_ticket_actions
 from tickets.statuses import requester_status_label_for_internal
 from vk_teams.accounts import VkTeamsAccounts
 from vk_teams.api import VkTeamsApiError, chat_chunks
@@ -22,6 +22,7 @@ from vk_teams.ticket_files import public_message_files
 
 _TICKET_ACTION = re.compile(r"ticket:(open|reply):([A-Za-z0-9_-]{1,40})")
 _MESSAGE_ACTION = re.compile(r"m:([A-Za-z0-9_-]{1,40}):([0-9]{1,19})")
+_RESOLUTION_ACTION = re.compile(r"r:([cn]):([A-Za-z0-9_-]{1,40}):([a-f0-9]{16})")
 _SCREEN_ACTIONS = {
     "screen:tickets": "/tickets", "screen:resume": "/resume", "screen:search": "/new",
     "screen:next": "/screen-next", MENU_CALLBACK: "/menu", CANCEL_CREATION_CALLBACK: "/cancel-create",
@@ -32,8 +33,27 @@ def notification_ticket_command(callback_data: str) -> str | None:
     match = _TICKET_ACTION.fullmatch(callback_data)
     if match:
         return f"/{match[1]} {match[2]}"
+    resolution = _RESOLUTION_ACTION.fullmatch(callback_data)
+    if resolution:
+        return f"/resolution {resolution[1]} {resolution[2]} {resolution[3]}"
     message = _MESSAGE_ACTION.fullmatch(callback_data)
     return f"/message {message[2]} {message[1]}" if message else _SCREEN_ACTIONS.get(callback_data)
+
+
+def resolution_buttons(ticket) -> list[tuple[str, str]]:
+    version = requester_resolution_version(ticket)
+    if version is None:
+        return []
+    actions = requester_ticket_actions(ticket)
+    buttons = []
+    for action, permission, label in (
+        ("c", "can_confirm_solution", "Подтвердить и закрыть"),
+        ("n", "can_reopen", "Решение не помогло"),
+    ):
+        callback = f"r:{action}:{ticket.ticket_id}:{version}"
+        if actions[permission] and _RESOLUTION_ACTION.fullmatch(callback):
+            buttons.append((label, callback))
+    return buttons
 
 
 def _ticket_buttons(ticket) -> list[list[dict[str, str]]]:
@@ -42,6 +62,7 @@ def _ticket_buttons(ticket) -> list[list[dict[str, str]]]:
     if not notification_ticket_command(open_action):
         return []
     rows = [[{"text": "Открыть переписку", "callbackData": open_action}]]
+    rows.extend([{"text": label, "callbackData": callback}] for label, callback in resolution_buttons(ticket))
     if requester_ticket_actions(ticket)["can_send_message"]:
         rows.append([{"text": "Ответить", "callbackData": f"ticket:reply:{identifier}"}])
     return rows
