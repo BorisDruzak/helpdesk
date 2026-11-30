@@ -873,13 +873,14 @@ class RequesterIdentityResolver:
             )
         return or_(*clauses)
 
-    async def list_tickets(self, *, actor_id: str, limit: int = 100) -> list[Ticket]:
+    async def list_tickets(self, *, actor_id: str, limit: int = 100, offset: int = 0) -> list[Ticket]:
         access_clause = await self._ticket_access_clause(actor_id=actor_id)
         result = await self.session.execute(
             select(Ticket)
             .where(access_clause)
-            .order_by(desc(Ticket.created_at))
+            .order_by(desc(Ticket.created_at), desc(Ticket.ticket_id))
             .limit(max(1, min(int(limit or 100), 300)))
+            .offset(max(0, offset))
         )
         tickets = list(result.scalars().all())
         await annotate_requester_ticket_policy_state(self.session, tickets)

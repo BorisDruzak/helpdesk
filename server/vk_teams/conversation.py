@@ -139,12 +139,17 @@ class ConversationChat:
         return MAIN_MENU
 
     async def _tickets(self, page: int) -> Prompt:
-        tickets = await self.resolver.list_tickets(actor_id=self.actor_id, limit=100)
+        page = max(0, page)
+        tickets = await self.resolver.list_tickets(
+            actor_id=self.actor_id, limit=PAGE_SIZE + 1, offset=page * PAGE_SIZE,
+        )
+        if not tickets and page:
+            previous = self.state.get("ticket_page", 0)
+            return await self._tickets(previous if previous < page else 0)
+        items = tickets[:PAGE_SIZE]
+        self.state.update(mode="tickets", ticket_page=page, ticket_choices=[ticket.ticket_id for ticket in items])
         if not tickets:
             return Prompt("У вас пока нет обращений.", (("Новое обращение", "/new"),))
-        page = min(max(page, 0), (len(tickets) - 1) // PAGE_SIZE)
-        items = tickets[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
-        self.state.update(mode="tickets", ticket_page=page, ticket_choices=[ticket.ticket_id for ticket in items])
         lines = ["Ваши обращения. Введите номер, чтобы открыть."]
         for index, ticket in enumerate(items, 1):
             status = requester_status_label_for_internal(ticket.status)
@@ -152,7 +157,7 @@ class ConversationChat:
         actions = []
         if page:
             actions.append(("Предыдущие", "/previous"))
-        if (page + 1) * PAGE_SIZE < len(tickets):
+        if len(tickets) > PAGE_SIZE:
             actions.append(("Следующие", "/more"))
         return Prompt("\n".join(lines), tuple(actions))
 

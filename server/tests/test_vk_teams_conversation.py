@@ -1,6 +1,9 @@
 """Published Studio, requester isolation and delivery through one real database."""
 
+from datetime import datetime, timedelta, timezone
+from itertools import count
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -87,3 +90,51 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
     assert all(call.args[0] == alice.chat_id and "reply-public" not in call.args[1] for call in api.send_text.await_args_list)
     async with sessions() as session:
         assert list(await session.scalars(select(VkTeamsNotification.status))) == ["sent"] * len(notices)
+
+
+async def test_ticket_pages_reach_history_beyond_first_hundred(test_engine, monkeypatch):
+    monkeypatch.setenv("HELPDESK_VK_TEAMS_ENABLED", "1")
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    actor = PrivateChat("vk-history", "dm-history")
+    now = datetime.now(timezone.utc)
+    archive_title = "Oldest personal request"
+    own = [
+        Ticket(ticket_id=str(uuid4()), title=f"Own request {index}", description="Fixture", status="new",
+               requester_id="vk-history", created_at=now)
+        for index in range(104)
+    ]
+    own.append(Ticket(ticket_id=str(uuid4()), title=archive_title, description="Fixture", status="closed",
+                      requester_id="vk-history", created_at=now - timedelta(days=10)))
+    other = Ticket(ticket_id=str(uuid4()), title="Another user's request", description="Fixture", status="new",
+                   requester_id="vk-other", created_at=now + timedelta(days=1))
+    async with sessions.begin() as session:
+        session.add(UiUser(user_login="vk-history", actor_role="user", password_hash="unused"))
+        session.add_all([*own, other])
+        await session.flush()
+        assert await VkTeamsAccounts(session, SETTINGS.bot_id).link_account(actor, "vk-history")
+
+    events = count(1)
+
+    async def chat(message):
+        async with sessions.begin() as session:
+            event = VkTeamsEvent(next(events), actor, text=message)
+            return await conversation_reply(event, session, SETTINGS, None, [])
+
+    page = await chat("/tickets")
+    first_page = page.text
+    history = [first_page]
+    while any(button["text"] == "Следующие" for row in (page.keyboard or []) for button in row):
+        assert len(history) < 14
+        page = await chat("/more")
+        history.append(page.text)
+    combined = "\n".join(history)
+    assert len(history) == 14
+    assert archive_title in history[-1]
+    assert "Another user's request" not in combined
+    rows = combined.splitlines()
+    assert all(sum(f" {ticket.title} (" in line for line in rows) == 1 for ticket in own)
+    assert (await chat("/more")).text == history[-1]
+    assert (await chat("/previous")).text == history[-2]
+    assert (await chat("/more")).text == history[-1]
+    assert archive_title in (await chat("1")).text
+    assert "недоступно" in (await chat("/open " + other.ticket_id)).text
