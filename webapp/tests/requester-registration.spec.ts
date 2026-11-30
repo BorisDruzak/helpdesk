@@ -98,9 +98,24 @@ for (const viewport of [{width:1366,height:768},{width:1920,height:1080}]) {
     await page.screenshot({path:info.outputPath("employee-manual-name.png"),fullPage:true});
     await surname.fill("Новый");
     await page.getByLabel("Имя",{exact:true}).fill("Сотрудник");
+    const invitation = page.getByText("У меня есть приглашение",{exact:true});
+    const code = page.getByLabel("Код приглашения",{exact:true});
+    await invitation.click();
+    await code.fill("synthetic-browser-filled-value");
     await next.click();
+    await expect(page.getByRole("alert")).toContainText("Подтвердите запись сотрудника");
+    await invitation.click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await next.click();
+    await expect(page.locator('[aria-current="step"]')).toHaveText("2. Отдел и связь");
     await page.getByRole("button",{name:"Назад"}).click();
     await expect(surname).toHaveValue("Новый");
+    await expect(code).toHaveCount(0);
+    await invitation.click();
+    await expect(code).toHaveValue("");
+    await expect(code).toHaveAttribute("type", "text");
+    await expect(code).toHaveAttribute("autocomplete", "off");
+    await expect(code).toHaveCSS("-webkit-text-security", "disc");
     expect(errors).toEqual([]);
   });
 }
@@ -268,6 +283,7 @@ test("employee selects an inventory invitation at registration", async ({page}, 
   await expect(page.getByLabel("Фамилия",{exact:true})).toHaveValue("Петров");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:info.outputPath("inventory-invitation.png"),fullPage:true});
+  await page.getByText("У меня есть приглашение",{exact:true}).click();
   await page.getByRole("button",{name:"Продолжить",exact:true}).click();
   await expect(page.getByText("Отдел: Юридический отдел",{exact:true})).toBeVisible();
   await page.getByLabel("Телефон или внутренний номер",{exact:true}).fill("1234");

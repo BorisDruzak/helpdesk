@@ -11,7 +11,24 @@ type Props = {
   retry?: boolean;
 };
 
-export function RegistrationInvitationField({ code, onCodeChange, selected, onSelect, retry }: Props) {
+export function RegistrationInvitationField(props: Props) {
+  const [open, setOpen] = useState(false);
+
+  if (props.retry) return <RegistrationInvitationInput {...props} />;
+
+  return (
+    <details className="rounded-xl border p-3" onToggle={(event) => {
+      const isOpen = event.currentTarget.open;
+      setOpen(isOpen);
+      if (!isOpen && !props.selected && props.code) props.onCodeChange("");
+    }}>
+      <summary className="cursor-pointer text-sm font-semibold">У меня есть приглашение</summary>
+      {open ? <RegistrationInvitationInput {...props} /> : null}
+    </details>
+  );
+}
+
+function RegistrationInvitationInput({ code, onCodeChange, selected, onSelect, retry }: Props) {
   const [preview, setPreview] = useState<RegistrationInvitation | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -31,11 +48,12 @@ export function RegistrationInvitationField({ code, onCodeChange, selected, onSe
   }
 
   const employee = selected ?? preview;
-  const field = (
+  return (
     <div className="space-y-3 pt-2">
       <label className="block space-y-1 text-sm font-medium">
         Код приглашения
-        <Input type="password" autoComplete="off" spellCheck={false} maxLength={60}
+        <Input type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={60}
+          className="[-webkit-text-security:disc]"
           disabled={loading} value={code}
           onChange={(event) => { onCodeChange(event.target.value); setPreview(null); setError(""); }} />
       </label>
@@ -54,8 +72,4 @@ export function RegistrationInvitationField({ code, onCodeChange, selected, onSe
       {retry ? <p className="text-sm text-slate-600">Для повтора введите тот же код приглашения.</p> : null}
     </div>
   );
-  return retry ? field : <details className="rounded-xl border p-3">
-    <summary className="cursor-pointer text-sm font-semibold">У меня есть приглашение</summary>
-    {field}
-  </details>;
 }

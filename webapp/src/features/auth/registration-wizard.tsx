@@ -13,6 +13,8 @@ import { RegistrationEmployeeSearch, useRegistrationEmployeeSearch } from "./reg
 import { clearRegistrationAttempt, clearPendingRegistrationSubmission, confirmRegistration, fetchRegistrationOptions, registerRequester, registrationAttempt, rememberRegistrationSubmission,
   registrationLoginPreview, RegistrationFieldError, type RegistrationAttempt, type RegistrationEmployee, type RegistrationInvitation, type RegistrationNames, type RegistrationOptions } from "./requester-registration";
 
+const INVITATION_CONFIRMATION_ERROR = "Подтвердите запись сотрудника или сверните блок приглашения.";
+
 export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
   const navigate = useNavigate();
   const {login,logout,status} = useSession();
@@ -65,7 +67,7 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
     setError(null);setErrors({});
     if(step === 0) {
       if (awaitingEmployee) return;
-      if (inviteCode.trim() && !invitation) return showErrors("Подтвердите запись сотрудника или очистите поле кода.");
+      if (inviteCode.trim() && !invitation) return showErrors(INVITATION_CONFIRMATION_ERROR);
       const details: Record<string,string> = {};
       if(!names.last_name.trim()) details.last_name = "Укажите фамилию.";
       if(!names.first_name.trim()) details.first_name = "Укажите имя.";
@@ -162,6 +164,7 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
   function changeInviteCode(value: string) {
     setInviteCode(value);
     setInvitation(null);
+    setError(current => current === INVITATION_CONFIRMATION_ERROR ? null : current);
   }
   function submit(event: FormEvent) {event.preventDefault(); if(step < 2 && !attempt?.user_login) advance(); else void finish();}
   function control(field: typeof fields[number]) {

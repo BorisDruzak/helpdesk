@@ -74,8 +74,10 @@ the previous code. An administrator can revoke the pending code. Manual
 confirmation also invalidates a pending code for the same employee. The issue endpoint is
 \`POST /api/web/admin/registry/inventory-invitations\`.
 
-The employee enters the code in the ordinary registration wizard and confirms
-the displayed name and department. Preview reveals only the selected record.
+The employee opens «У меня есть приглашение», enters the code and confirms the
+displayed name and department. Collapsing the section discards an unconfirmed
+code and lets the employee continue with the entered name. A confirmed invitation
+stays selected. Preview reveals only the selected record.
 Registration checks the name and department against the invitation and consumes
 it in the same transaction as account creation and linking. The browser keeps
 the code in memory and asks for it again after a reload during an uncertain
