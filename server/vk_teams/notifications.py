@@ -15,14 +15,24 @@ from tickets.requester_policy import requester_ticket_actions
 from tickets.statuses import requester_status_label_for_internal
 from vk_teams.accounts import VkTeamsAccounts
 from vk_teams.api import VkTeamsApiError, chat_chunks
+from vk_teams.screens import get_chat_screen, update_chat_screen
+from vk_teams.ticket_files import public_message_files
 
 
 _TICKET_ACTION = re.compile(r"ticket:(open|reply):([A-Za-z0-9_-]{1,40})")
+_MESSAGE_ACTION = re.compile(r"m:([A-Za-z0-9_-]{1,40}):([0-9]{1,19})")
+_SCREEN_ACTIONS = {
+    "screen:tickets": "/tickets", "screen:resume": "/resume", "screen:search": "/new",
+    "screen:next": "/screen-next",
+}
 
 
 def notification_ticket_command(callback_data: str) -> str | None:
     match = _TICKET_ACTION.fullmatch(callback_data)
-    return f"/{match[1]} {match[2]}" if match else None
+    if match:
+        return f"/{match[1]} {match[2]}"
+    message = _MESSAGE_ACTION.fullmatch(callback_data)
+    return f"/message {message[2]} {message[1]}" if message else _SCREEN_ACTIONS.get(callback_data)
 
 
 def _ticket_buttons(ticket) -> list[list[dict[str, str]]]:
@@ -36,7 +46,7 @@ def _ticket_buttons(ticket) -> list[list[dict[str, str]]]:
     return rows
 
 
-async def _support_message_text(session, ticket, payload: dict) -> str | None:
+async def _support_message(session, ticket, payload: dict) -> dict | None:
     event_id = payload.get("source_event_id")
     if not isinstance(event_id, int) or isinstance(event_id, bool) or event_id <= 0:
         return None
@@ -45,7 +55,23 @@ async def _support_message_text(session, ticket, payload: dict) -> str | None:
             or not _event_visible_to_requester(event)):
         return None
     message = _serialize_message_for_requester(event, ticket=ticket)
-    return message["text"] if message["direction"] == "from_agent" else None
+    return message if message["direction"] == "from_agent" else None
+
+
+async def _screen_context(resolver, screen, login: str, keyboard: list) -> str:
+    state = screen.state or {}
+    mode = state.get("mode")
+    if mode == "scenario":
+        keyboard.append([{"text": "Продолжить сценарий", "callbackData": "screen:resume"}])
+    if mode == "catalog":
+        keyboard.append([{"text": "Поиск тем", "callbackData": "screen:search"}])
+    keyboard.append([{"text": "Мои обращения", "callbackData": "screen:tickets"}])
+    if mode in {"reply", "ticket"}:
+        ticket = await resolver.get_ticket(actor_id=login, ticket_id=state.get("ticket_id") or "")
+        if ticket is not None:
+            name = f"{ticket.ticket_code or ticket.ticket_id} {ticket.title}".strip()
+            return f"Вы пишете по обращению {name}.\n\n" if mode == "reply" else f"Открыто обращение {name}.\n\n"
+    return ""
 
 
 def is_public_update(event_type: str, visibility: str, payload: dict) -> bool:
@@ -106,35 +132,54 @@ class VkTeamsNotifications:
                 return
             accounts = VkTeamsAccounts(session, bot_id)
             account = await accounts.resolve_link(link)
-            ticket = await RequesterIdentityResolver(session).get_ticket(actor_id=link.user_login, ticket_id=note.ticket_id)
+            resolver = RequesterIdentityResolver(session)
+            ticket = await resolver.get_ticket(actor_id=link.user_login, ticket_id=note.ticket_id)
             payload = note.payload or {}
             visibility = "public" if note.event_type == "status_changed" else payload.get("visibility")
             if account is None or ticket is None or not is_public_update(note.event_type, visibility, payload):
                 delivery.status = "skipped"
                 return
             code = ticket.ticket_code or ticket.ticket_id
-            text = f"Новое сообщение по обращению {code}."
+            keyboard = _ticket_buttons(ticket)
             if note.event_type == "status_changed":
                 status = payload.get("to_status") or payload.get("new_status") or ticket.status
                 text = f"Статус обращения {code}: {requester_status_label_for_internal(status)}."
             else:
-                body = await _support_message_text(session, ticket, payload)
-                if body:
-                    text = f"{code} {ticket.title}\n\nПоддержка: {body}"
-            keyboard = _ticket_buttons(ticket)
-            parts = list(chat_chunks(text))
-            sent = 0
+                message = await _support_message(session, ticket, payload)
+                if message is None:
+                    delivery.status = "skipped"
+                    return
+                body = message["text"] or "Отправлено вложение."
+                text = f"{code} {ticket.title}\n\nПоддержка: {body}"
+                files = await public_message_files(session, ticket, message)
+                if files:
+                    text += "\n\nВложения: " + ", ".join(item.name for item in files)
+                    callback = f"m:{ticket.ticket_id}:{message['event_id']}"
+                    if notification_ticket_command(callback):
+                        keyboard.append([{"text": "Получить вложения", "callbackData": callback}])
+            screen = await get_chat_screen(session, link.id)
+            context = await _screen_context(resolver, screen, link.user_login, keyboard)
+            parts = list(chat_chunks(context + text, limit=3600))
+            pages = None
+            rendered = parts[0]
+            if len(parts) > 1:
+                pages = {"parts": parts, "page": 0, "actions": [
+                    (button["text"], notification_ticket_command(button["callbackData"]))
+                    for row in keyboard for button in row
+                ]}
+                keyboard.append([{"text": "Далее по сообщению", "callbackData": "screen:next"}])
+                rendered += f"\n\nЧасть 1/{len(parts)}"
             try:
-                for part in parts[:-1]:
-                    await api.send_text(link.chat_id, part)
-                    sent += 1
-                await api.send_text(link.chat_id, parts[-1], keyboard=keyboard or None)
+                await update_chat_screen(api, link.chat_id, screen, rendered, keyboard=keyboard)
+                state = dict(screen.state or {})
+                if pages:
+                    state["screen_pages"] = pages
+                else:
+                    state.pop("screen_pages", None)
+                screen.state = state
             except VkTeamsApiError as exc:
                 error = str(exc)
-                if sent:
-                    delivery.status = "uncertain"
-                    error = "delivery_partial"
-                elif error == "http_429" and delivery.attempts < 4:
+                if error == "http_429" and delivery.attempts < 4:
                     delivery.status = "pending"
                     delivery.due_at = datetime.now(timezone.utc) + timedelta(seconds=30 * delivery.attempts)
                 else:

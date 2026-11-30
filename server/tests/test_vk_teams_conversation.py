@@ -25,6 +25,10 @@ pytestmark = pytest.mark.db_cleanup("full")
 SETTINGS = VkTeamsSettings("123", "https://helpdesk.example.test", "test-value")
 
 
+def button_for(reply, label):
+    return next(button["callbackData"] for row in reply.keyboard for button in row if label in button["text"])
+
+
 async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_updates(test_engine, monkeypatch):
     monkeypatch.setenv("HELPDESK_VK_TEAMS_ENABLED", "1")
     await setup(test_engine)
@@ -46,10 +50,13 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
             event = VkTeamsEvent(event_id, actor, text=text, callback_data=callback)
             return await conversation_reply(event, session, SETTINGS, None, [])
 
-    assert "Выберите тему" in (await chat(alice, "/new")).text
-    assert "Summary" in (await chat(alice, "1")).text
-    assert "Выберите тему" in (await chat(bob, "/new")).text
-    assert "Summary" in (await chat(bob, "1")).text
+    for actor in (alice, bob):
+        prompt = await chat(actor, "/new")
+        assert "Введите тему" in prompt.text and "Printer" not in prompt.text
+        assert "ничего не найдено" in (await chat(actor, "not-a-real-topic")).text.lower()
+        results = await chat(actor, "Print")
+        assert "Найдено" in results.text and "Введите номер" not in results.text
+        assert "Summary" in (await chat(actor, callback=button_for(results, "Printer"))).text
     await chat(alice, "Printer has a paper jam")
     await chat(bob, "Bob-only draft")
     alice_review = await chat(alice, "/next")
@@ -85,12 +92,15 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         assert all(notice.actor_id == "vk-a" for notice in notices)
         assert any(notice.event_type == "status_changed" for notice in notices)
     api = AsyncMock()
+    api.send_text.return_value = "screen-a"
     await VkTeamsNotifications(SETTINGS, sessions).send_due(api, limit=20)
-    assert api.send_text.await_count == len(notices)
-    calls = api.send_text.await_args_list
-    assert all(call.args[0] == alice.chat_id and "reply-internal" not in call.args[1] for call in calls)
-    public_reply, = (call for call in calls if "Поддержка: reply-public" in call.args[1])
-    keyboard = [button for row in public_reply.kwargs["keyboard"] for button in row]
+    api.send_text.assert_awaited_once()
+    api.edit_text.assert_awaited()
+    calls = [(call.args[0], call.args[1], call.kwargs) for call in api.send_text.await_args_list]
+    calls += [(call.args[0], call.args[2], call.kwargs) for call in api.edit_text.await_args_list]
+    assert all(chat_id == alice.chat_id and "reply-internal" not in text for chat_id, text, _ in calls)
+    public_reply, = (options for _, text, options in calls if "Поддержка: reply-public" in text)
+    keyboard = [button for row in public_reply["keyboard"] for button in row]
     buttons = {button["text"]: button["callbackData"] for button in keyboard}
     assert "недоступно" in (await chat(bob, callback=buttons["Ответить"])).text
     assert "reply-public" in (await chat(alice, callback=buttons["Открыть переписку"])).text
@@ -103,8 +113,8 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
             str(uuid4()), None, "Another owned conversation", "Test", status="new", requester_id="vk-a",
         )
     listed = await chat(alice, "/tickets")
-    assert ticket.ticket_code in listed.text and second.ticket_code in listed.text
-    assert second.ticket_code in (await chat(alice, "1")).text
+    assert button_for(listed, ticket.ticket_code)
+    assert second.ticket_code in (await chat(alice, callback=button_for(listed, second.ticket_code))).text
     assert second.ticket_code in (await chat(alice, "/reply")).text
     for text in ("First reply in second", "Second reply in second"):
         assert second.ticket_code in (await chat(alice, text)).text
@@ -115,7 +125,8 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         assert all("reply in second" not in item.payload.get("text", "") for item in first_messages)
         assert [item.payload.get("text") for item in second_messages] == ["First reply in second", "Second reply in second"]
     async with sessions() as session:
-        assert list(await session.scalars(select(VkTeamsNotification.status))) == ["sent"] * len(notices)
+        statuses = list(await session.scalars(select(VkTeamsNotification.status)))
+        assert statuses.count("sent") == len(calls) and set(statuses) <= {"sent", "skipped"}
 
 
 async def test_ticket_pages_reach_history_beyond_first_hundred(test_engine, monkeypatch):
@@ -141,28 +152,30 @@ async def test_ticket_pages_reach_history_beyond_first_hundred(test_engine, monk
 
     events = count(1)
 
-    async def chat(message):
+    async def chat(message=None, callback=None):
         async with sessions.begin() as session:
-            event = VkTeamsEvent(next(events), actor, text=message)
+            event = VkTeamsEvent(next(events), actor, text=message, callback_data=callback)
             return await conversation_reply(event, session, SETTINGS, None, [])
 
+    def labels(prompt):
+        return [button["text"] for row in (prompt.keyboard or []) for button in row]
+
     page = await chat("/tickets")
-    first_page = page.text
+    first_page = labels(page)
     history = [first_page]
     while any(button["text"] == "Следующие" for row in (page.keyboard or []) for button in row):
-        assert len(history) < 14
+        assert len(history) < 18
         page = await chat("/more")
-        history.append(page.text)
-    combined = "\n".join(history)
-    assert len(history) == 14
-    assert archive_title in history[-1]
-    assert "Another user's request" not in combined
-    rows = combined.splitlines()
-    assert all(sum(f" {ticket.title} (" in line for line in rows) == 1 for ticket in own)
-    assert (await chat("/more")).text == history[-1]
-    assert (await chat("/previous")).text == history[-2]
-    assert (await chat("/more")).text == history[-1]
-    assert archive_title in (await chat("1")).text
+        history.append(labels(page))
+    combined = [label for page_labels in history for label in page_labels]
+    assert len(history) == 18
+    assert all(f"{ticket.ticket_code} {ticket.title}" in combined for ticket in own)
+    assert not any("Another user's request" in item for item in combined)
+    assert labels(await chat("/more")) == history[-1]
+    assert labels(await chat("/previous")) == history[-2]
+    last = await chat("/more")
+    assert labels(last) == history[-1]
+    assert archive_title in (await chat(callback=button_for(last, archive_title))).text
     assert "недоступно" in (await chat("/open " + other.ticket_id)).text
 
 
@@ -199,4 +212,9 @@ async def test_ticket_history_reaches_older_public_replies_in_chat(test_engine):
     older = await chat(callback=callback_for(current, "Более ранние сообщения"))
     assert ticket.ticket_code in older.text and "Полный текст" in older.text and "Hidden note" not in older.text
     details = await chat(callback=callback_for(older, "Читать сообщение 1 целиком"))
-    assert long_reply.rstrip() in details.text and ticket.ticket_code in details.text
+    assert ticket.ticket_code in details.text
+    parts = [details.text.rsplit("\n\nЧасть", 1)[0]]
+    while any(button["text"] == "Далее по сообщению" for row in details.keyboard for button in row):
+        details = await chat(callback=callback_for(details, "Далее по сообщению"))
+        parts.append(details.text.rsplit("\n\nЧасть", 1)[0])
+    assert long_reply.rstrip() in "".join(parts)

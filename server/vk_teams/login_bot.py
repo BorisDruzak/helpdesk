@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from vk_teams.api import VkTeamsEvent
+from vk_teams.api import VkTeamsEvent, VkTeamsFile
 from vk_teams.config import VkTeamsSettings
 from vk_teams.identity import VkTeamsIdentityRepo
 from vk_teams.login_links import chat_login_request, private_confirmation_link
@@ -13,6 +13,8 @@ class VkReply:
     chat_id: str
     text: str
     keyboard: list[list[dict[str, str]]] | None = field(default=None, repr=False)
+    files: tuple[VkTeamsFile, ...] = ()
+    screen_link_id: str | None = field(default=None, repr=False)
 
 
 def login_button() -> list[list[dict[str, str]]]:

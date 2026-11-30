@@ -9,12 +9,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import UiToken, UiUser
-from app.db.vk_teams_models import VkTeamsLoginIntent
+from app.db.vk_teams_models import VkTeamsConversation, VkTeamsLoginIntent
 from app.repos.auth_tokens_repo import AuthTokensRepo
 from auth.middleware import WEB_SESSION_COOKIE_NAME, auth_middleware
 from auth.rate_limit import reset_rate_limits
 from routes import setup_routes
-from vk_teams.api import decode_event
+from vk_teams.accounts import VkTeamsAccounts
+from vk_teams.api import VkTeamsEvent, decode_event
 from vk_teams.config import SETTINGS_KEY, VkTeamsSettings
 from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
 from vk_teams.login_links import private_confirmation_link
@@ -56,6 +57,27 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
         assert intent.id == fragment["intent"][0]
         assert intent.vk_user_id == intent.chat_id == "345"
         assert intent.proof_hash != fragment["proof"][0]
+
+
+async def test_bound_chat_edits_one_message_after_worker_reload(test_engine):
+    settings = VkTeamsSettings("123", ORIGIN, "fixture-value")
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    actor = PrivateChat("vk-screen", "screen-dm")
+    async with sessions.begin() as session:
+        session.add(UiUser(user_login="vk-screen", actor_role="user", password_hash="unused"))
+        await session.flush()
+        await VkTeamsAccounts(session, settings.bot_id).link_account(actor, "vk-screen")
+    api = AsyncMock()
+    api.send_text.return_value = "screen-1"
+    await VkTeamsRunner(settings, test_engine, sessions)._handle(api, VkTeamsEvent(1, actor, text="/menu"))
+    await VkTeamsRunner(settings, test_engine, sessions)._handle(api, VkTeamsEvent(2, actor, text="/new"))
+    api.send_text.assert_awaited_once()
+    api.edit_text.assert_awaited_once()
+    assert api.edit_text.await_args.args[:2] == (actor.chat_id, "screen-1")
+    assert "Введите тему" in api.edit_text.await_args.args[2]
+    async with sessions() as session:
+        row = (await session.scalars(select(VkTeamsConversation))).one()
+        assert row.state["screen_message_id"] == "screen-1"
 
 
 async def test_bound_exchange_requires_same_browser_and_authorizes_only_requester(test_engine, monkeypatch):

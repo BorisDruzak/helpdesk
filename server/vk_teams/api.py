@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from aiohttp import ClientError, ClientSession, ClientTimeout
+from aiohttp import ClientError, ClientSession, ClientTimeout, FormData
 
 from vk_teams.identity import PrivateChat
 
@@ -16,12 +16,12 @@ POLL_SECONDS = 25
 FILE_HOSTS = {"ub.myteam.vmailru.net", "myteam.mail.ru"}
 
 
-def chat_chunks(message: str):
+def chat_chunks(message: str, *, limit: int = 4000):
     start = 0
     size = 0
     for offset, char in enumerate(message):
         cost = len(quote(char, safe=""))
-        if size + cost > 4000:
+        if size + cost > limit:
             yield message[start:offset]
             start, size = offset, 0
         size += cost
@@ -30,6 +30,14 @@ def chat_chunks(message: str):
 
 class VkTeamsApiError(Exception):
     """A safe, bounded error code for delivery and operator audit."""
+
+
+@dataclass(frozen=True, slots=True)
+class VkTeamsFile:
+    path: Path
+    name: str
+    mime_type: str
+    caption: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,8 +133,22 @@ class VkTeamsApi:
         response = await self._get("messages/sendText", **params)
         return _external_identifier(response.get("msgId"))
 
+    async def edit_text(self, chat_id: str, message_id: str, text: str, *, keyboard: list | None = None) -> None:
+        await self._get("messages/editText", chatId=chat_id, msgId=message_id, text=text,
+                        inlineKeyboardMarkup=json.dumps(keyboard or [], ensure_ascii=False, separators=(",", ":")))
+
     async def answer_callback(self, callback_id: str) -> None:
         await self._get("messages/answerCallbackQuery", queryId=callback_id, text="", showAlert="false")
+
+    async def send_file(self, chat_id: str, attachment: VkTeamsFile) -> None:
+        try:
+            source = attachment.path.open("rb")
+        except OSError:
+            raise VkTeamsApiError("file_not_available") from None
+        with source:
+            form = FormData()
+            form.add_field("file", source, filename=attachment.name, content_type=attachment.mime_type)
+            await self._get("messages/sendFile", wait=40, form=form, chatId=chat_id, caption=attachment.caption)
 
     async def download_file(self, file_id: str, path: Path, *, limit: int) -> tuple[str, int, str]:
         info = await self._get("files/getInfo", fileId=file_id)
@@ -160,13 +182,15 @@ class VkTeamsApi:
             raise VkTeamsApiError("file_download_failed") from None
         return info.get("filename") or info.get("name") or "file", size, digest.hexdigest()
 
-    async def _get(self, method: str, *, wait: int = 10, **params) -> dict:
+    async def _get(self, method: str, *, wait: int = 10, form: FormData | None = None, **params) -> dict:
         try:
-            async with self._session.get(
+            send = self._session.get if form is None else self._session.post
+            async with send(
                 API_BASE + "/" + method,
                 params={"token": self._token, **params},
                 timeout=ClientTimeout(total=wait, connect=8),
                 allow_redirects=False,
+                **({"data": form} if form is not None else {}),
             ) as response:
                 if response.status != 200:
                     raise VkTeamsApiError(f"http_{response.status}")
@@ -178,6 +202,12 @@ class VkTeamsApi:
         if not isinstance(body, dict):
             raise VkTeamsApiError("invalid_response")
         if body.get("ok") is False:
+            if method == "messages/editText":
+                description = str(body.get("description") or "").strip().casefold().rstrip(".")
+                if description in {"message is not modified", "message not modified"}:
+                    return body
+                if description in {"message not found", "message is not found", "message does not exist"}:
+                    raise VkTeamsApiError("message_not_found")
             code = "invalid_token" if body.get("description") == "Invalid token" else "provider_rejected"
             raise VkTeamsApiError(code)
         if method != "events/get" and body.get("ok") is not True:

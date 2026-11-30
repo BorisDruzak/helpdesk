@@ -18,6 +18,7 @@ from vk_teams.config import VkTeamsSettings
 from vk_teams.conversation import conversation_reply
 from vk_teams.identity import VkTeamsIdentityRepo
 from vk_teams.notifications import VkTeamsNotifications
+from vk_teams.screens import get_chat_screen, update_chat_screen
 from websocket.ui_handler import push_ticket_event_committed
 
 
@@ -117,10 +118,23 @@ class VkTeamsRunner:
                     logger.warning("VK Teams ticket broadcast failed: {}", type(exc).__name__)
         try:
             if reply is not None:
-                chunks = list(chat_chunks(reply.text))
-                for chunk in chunks[:-1]:
-                    await api.send_text(reply.chat_id, chunk)
-                await api.send_text(reply.chat_id, chunks[-1], keyboard=reply.keyboard)
+                if reply.screen_link_id is None:
+                    chunks = list(chat_chunks(reply.text))
+                    for chunk in chunks[:-1]:
+                        await api.send_text(reply.chat_id, chunk)
+                    await api.send_text(reply.chat_id, chunks[-1], keyboard=reply.keyboard)
+                else:
+                    rendered = False
+                    async with self.sessions.begin() as session:
+                        accounts = VkTeamsAccounts(session, bot_id)
+                        link = await accounts.active_link(event.actor, lock=True)
+                        if link is not None and link.id == reply.screen_link_id and await accounts.resolve_link(link):
+                            screen = await get_chat_screen(session, link.id)
+                            await update_chat_screen(api, reply.chat_id, screen, reply.text, keyboard=reply.keyboard)
+                            rendered = True
+                    if rendered:
+                        for attachment in reply.files:
+                            await api.send_file(reply.chat_id, attachment)
         except VkTeamsApiError as exc:
             await self._record_failure(str(exc), event_id=event.event_id)
         if event.callback_id is not None:

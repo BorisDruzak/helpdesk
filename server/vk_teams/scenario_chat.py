@@ -8,6 +8,8 @@ from aiohttp import web
 
 from app.repos.request_scenario_session_repo import RequestScenarioSessionRepo
 from tickets.service_catalog_runtime import ServiceCatalogRuntimeResolver
+from tickets.service_catalog_search import search_public_catalog
+from vk_teams.api import VkTeamsFile
 from vk_teams.scenario_input import input_options, parse_answer
 from vk_teams.scenario_files import upload_scenario_file
 from web_api.dto.request_scenario import ScenarioAnswerRequest
@@ -16,12 +18,14 @@ from web_api.request_scenario_submit import submit_scenario
 
 
 PAGE_SIZE = 8
+CHOICE_PAGE_SIZE = 6
 
 
 @dataclass(frozen=True)
 class Prompt:
     text: str
     actions: tuple[tuple[str, str], ...] = ()
+    files: tuple[VkTeamsFile, ...] = ()
 
 
 class SubmissionBlocked(ValueError):
@@ -31,28 +35,41 @@ class SubmissionBlocked(ValueError):
         super().__init__(body.get("error") or "Не удалось создать обращение. Проверьте данные или откройте Helpdesk.")
 
 
-async def catalog_page(session, state: dict, *, page: int) -> Prompt:
+def topic_search_prompt(state: dict) -> Prompt:
+    state.update(mode="catalog", catalog_query="", catalog_page=0, catalog_choices=[])
+    return Prompt("Введите тему обращения или опишите проблему. Например, «принтер не печатает».")
+
+
+async def catalog_page(session, state: dict, *, page: int, query: str | None = None) -> Prompt:
+    query = state.get("catalog_query", "") if query is None else query.strip()
+    if not query:
+        return topic_search_prompt(state)
+    if len(query) > 200:
+        return Prompt("Сократите запрос до 200 символов.")
     catalog = await ServiceCatalogRuntimeResolver(session).current_catalog_for_requester()
-    choices = []
-    for service in catalog["services"]:
-        for offering in service["offerings"]:
-            if not offering["guided_scenario_enabled"]:
-                continue
-            entries = offering["catalog_items"] or [{"title": offering["title"], "entry_point_key": None}]
-            choices.extend((item["title"], offering["full_code"], item["entry_point_key"]) for item in entries)
-    choices.sort(key=lambda item: (item[0].casefold(), item[1], item[2] or ""))
-    page = min(max(page, 0), max(0, (len(choices) - 1) // PAGE_SIZE))
-    window = choices[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
-    state.update(mode="catalog", catalog_page=page, catalog_choices=[list(item[1:]) for item in window])
+    guided = {offering["full_code"]: offering for service in catalog["services"] for offering in service["offerings"]
+              if offering["guided_scenario_enabled"]}
+    found = search_public_catalog(catalog, query, limit=50)
+    matches = {}
+    for hit in found["results"]:
+        code = hit["offering_full_code"]
+        if code not in guided:
+            continue
+        entries = guided[code]["catalog_items"] if hit["result_kind"] == "service" else [hit]
+        for item in entries:
+            matches.setdefault((code, item.get("entry_point_key")), item["title"])
+    choices = list(matches.items())
+    page = min(max(page, 0), max(0, (len(choices) - 1) // CHOICE_PAGE_SIZE))
+    window = choices[page * CHOICE_PAGE_SIZE:(page + 1) * CHOICE_PAGE_SIZE]
+    state.update(mode="catalog", catalog_query=query, catalog_page=page, catalog_choices=[list(key) for key, _ in window])
     if not choices:
-        return Prompt("Для сотрудников пока нет опубликованных сценариев.")
-    lines = ["Выберите тему обращения."] + [f"{index}. {title}" for index, (title, *_) in enumerate(window, 1)]
-    actions = []
+        return Prompt("Ничего не найдено. Попробуйте другие слова.")
+    actions = [(title, f"/topic {index}") for index, (_, title) in enumerate(window)]
     if page:
         actions.append(("Предыдущие темы", "/previous"))
-    if (page + 1) * PAGE_SIZE < len(choices):
+    if (page + 1) * CHOICE_PAGE_SIZE < len(choices):
         actions.append(("Следующие темы", "/more"))
-    return Prompt("\n".join(lines), tuple(actions))
+    return Prompt(f"Найдено тем: {len(choices)}. Нажмите на подходящую или введите новый запрос.", tuple(actions))
 
 
 def _document_text(document) -> str:
