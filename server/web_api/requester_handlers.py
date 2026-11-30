@@ -1309,6 +1309,11 @@ class _RequesterChatMessage:
     metadata: dict
 
 
+class _RequesterChatRejected(Exception):
+    def __init__(self, response: web.Response):
+        self.response = response
+
+
 async def write_requester_ticket_message(request, ticket_id, data, *, pushes, session=None):
     text = _clean(data.get("text"), max_length=5000)
     try:
@@ -1326,8 +1331,14 @@ async def write_requester_ticket_message(request, ticket_id, data, *, pushes, se
     message = _RequesterChatMessage(text, attachment_refs, message_id, metadata)
     if session is not None:
         return await _store_requester_ticket_message(request, session, ticket_id, message, pushes=pushes)
-    async with get_session() as session:
-        return await _store_requester_ticket_message(request, session, ticket_id, message, pushes=pushes)
+    try:
+        async with get_session() as session:
+            response = await _store_requester_ticket_message(request, session, ticket_id, message, pushes=pushes)
+            if response.status >= 400:
+                raise _RequesterChatRejected(response)
+            return response
+    except _RequesterChatRejected as rejected:
+        return rejected.response
 
 
 async def _store_requester_ticket_message(request, session, ticket_id, message: _RequesterChatMessage, *, pushes):
