@@ -34,8 +34,7 @@ from web_api.requester_handlers import RequesterChannelContext, requester_ticket
 
 MAIN_MENU = Prompt(
     "Выберите действие.\n\n«Новое обращение» создаёт заявку. В «Моих обращениях» можно найти ответ поддержки.",
-    (("Новое обращение", "/new"), ("Мои обращения", "/tickets"),
-     ("Продолжить сценарий", "/resume"), ("Войти через VK Teams", "/login")),
+    (("Новое обращение", "/new"), ("Мои обращения", "/tickets"), ("Продолжить сценарий", "/resume")),
 )
 HISTORY_PAGE_SIZE = 4
 HISTORY_PREVIEW_LENGTH = 850
@@ -142,7 +141,9 @@ class ConversationChat:
         keyboard = [[{"text": label[:64], "callbackData": key}] for (label, _), key in zip(buttons, callbacks)]
         if is_home:
             keyboard.append([{"text": "Открыть веб-версию", "url": self.settings.origin + "/app"}])
-        text = prompt.text if is_home else f"{prompt.text}\n\n{hint}"
+            text = f"Вы вошли в бот под аккаунтом Helpdesk {self.actor_id}.\n\n{prompt.text}"
+        else:
+            text = f"{prompt.text}\n\n{hint}"
         return VkReply(event.actor.chat_id, text, keyboard or None, prompt.files, self.row.link_id)
 
     def _button_page(self, prompt, command, navigation):

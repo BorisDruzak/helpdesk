@@ -102,13 +102,14 @@ async def test_bound_chat_stays_after_user_message_and_edits_on_click_after_relo
         await session.flush()
         await VkTeamsAccounts(session, settings.bot_id).link_account(actor, "vk-screen")
     api = AsyncMock()
-    api.send_text.side_effect = ["screen-1", "login-prompt", "screen-2"]
+    api.send_text.side_effect = ["screen-1", "login-prompt", "screen-2", "unlinked"]
     await VkTeamsRunner(settings, test_engine, sessions)._handle(api, VkTeamsEvent(1, actor, text="/menu"))
     menu = {button["text"]: button for row in api.send_text.await_args.kwargs["keyboard"] for button in row}
     assert menu["Открыть веб-версию"] == {"text": "Открыть веб-версию", "url": ORIGIN + "/app"}
-    login_callback = menu["Войти через VK Teams"]["callbackData"]
+    assert not any(label.startswith("Войти") for label in menu)
+    assert "аккаунтом Helpdesk vk-screen." in api.send_text.await_args.args[1]
     restarted = VkTeamsRunner(settings, test_engine, sessions)
-    await restarted._handle(api, VkTeamsEvent(2, actor, callback_data=login_callback))
+    await restarted._handle(api, VkTeamsEvent(2, actor, text="/login"))
     confirmation = api.send_text.await_args.kwargs["keyboard"][0][0]
     assert confirmation["text"] == "Подтвердить в Helpdesk"
     assert urlsplit(confirmation["url"]).path == "/app/auth/vk-teams"
@@ -124,6 +125,9 @@ async def test_bound_chat_stays_after_user_message_and_edits_on_click_after_relo
     async with sessions() as session:
         row = (await session.scalars(select(VkTeamsConversation))).one()
         assert row.state["screen_message_id"] == "screen-2"
+    await restarted._handle(api, VkTeamsEvent(5, PrivateChat("unlinked", "other-dm"), text="/menu"))
+    assert "vk-screen" not in api.send_text.await_args.args[1]
+    assert api.send_text.await_args.kwargs["keyboard"][0][0]["text"] == "Войти в Helpdesk"
 
 
 async def test_bound_exchange_requires_same_browser_and_authorizes_only_requester(test_engine, monkeypatch):
@@ -196,7 +200,7 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
         await restarted._deliver_login_menus(api)
         api.edit_text.assert_awaited_once()
         assert api.edit_text.await_args.args[:2] == (actor.chat_id, "login-first")
-        assert api.edit_text.await_args.args[2].startswith("Выберите действие.")
+        assert api.edit_text.await_args.args[2].startswith("Вы вошли в бот под аккаунтом Helpdesk vk-http.")
         assert api.edit_text.await_args.kwargs["keyboard"][0][0]["text"] == "Новое обращение"
         api.send_text.assert_awaited_once()
 
