@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import pytest
 from aiohttp import web
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.db.models import UiToken, UiUser
 from app.db.vk_teams_models import VkTeamsConversation, VkTeamsLoginIntent
 from app.repos.auth_tokens_repo import AuthTokensRepo
+from app.repos.ticket_events_repo import TicketEventsRepo
 from auth.middleware import WEB_SESSION_COOKIE_NAME, auth_middleware
 from auth.rate_limit import reset_rate_limits
 from routes import setup_routes
@@ -128,6 +130,43 @@ async def test_bound_chat_stays_after_user_message_and_edits_on_click_after_relo
     await restarted._handle(api, VkTeamsEvent(5, PrivateChat("unlinked", "other-dm"), text="/menu"))
     assert "vk-screen" not in api.send_text.await_args.args[1]
     assert api.send_text.await_args.kwargs["keyboard"][0][0]["text"] == "Войти в Helpdesk"
+
+
+@pytest.mark.parametrize("message", [
+    {"text": "Добрый день"},
+    {"parts": [{"type": "sticker", "payload": {}}]},
+    {"parts": [{"type": "file", "payload": {"fileId": "fixture-file"}}]},
+], ids=["text", "sticker", "file"])
+async def test_message_outside_input_moves_main_menu_to_the_end(test_engine, message):
+    settings = VkTeamsSettings("123", ORIGIN, "fixture-value")
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    actor = PrivateChat("vk-idle", "idle-dm")
+    async with sessions.begin() as session:
+        session.add(UiUser(user_login="vk-idle", actor_role="user", password_hash="unused"))
+        await session.flush()
+        await VkTeamsAccounts(session, settings.bot_id).link_account(actor, "vk-idle")
+        ticket = await TicketEventsRepo(session).create_ticket(
+            str(uuid4()), None, "Fixture", "Test", status="new", requester_id="vk-idle",
+        )
+
+    api = AsyncMock()
+    api.send_text.side_effect = ["ticket-card", "latest-menu"]
+    runner = VkTeamsRunner(settings, test_engine, sessions)
+    await runner._handle(api, VkTeamsEvent(1, actor, text=f"/open {ticket.ticket_code}"))
+    assert ticket.ticket_code in api.send_text.await_args.args[1]
+    inbound = decode_event({
+        "eventId": 2,
+        "type": "newMessage",
+        "payload": {"from": {"userId": actor.vk_user_id}, "chat": {"type": "private", "chatId": actor.chat_id}, **message},
+    }, bot_id=settings.bot_id)
+    await runner._handle(api, inbound)
+
+    assert api.send_text.await_count == 2
+    keyboard = api.send_text.await_args.kwargs["keyboard"]
+    assert {"Новое обращение", "Мои обращения"} <= {button["text"] for row in keyboard for button in row}
+    api.delete_message.assert_awaited_once_with(actor.chat_id, "ticket-card")
+    api.edit_text.assert_not_awaited()
+    api.download_file.assert_not_awaited()
 
 
 async def test_bound_exchange_requires_same_browser_and_authorizes_only_requester(test_engine, monkeypatch):

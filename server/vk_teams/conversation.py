@@ -69,11 +69,12 @@ class ConversationChat:
         self.resolver = RequesterIdentityResolver(session, state=request_state)
 
     async def dispatch(self, event, api=None) -> VkReply:
+        mode = self.state.get("mode")
         command = (event.text or "").strip()
         if event.callback_data is not None:
             callback = self.state.get("callbacks", {}).get(event.callback_data) or notification_ticket_command(event.callback_data)
             if callback is None:
-                creating = self.state.get("mode") in CREATION_MODES
+                creating = mode in CREATION_MODES
                 hint = CREATION_HINT if creating else MENU_HINT
                 return VkReply(event.actor.chat_id, f"Эта кнопка устарела.\n\n{hint}", navigation_button(creating=creating),
                                screen_link_id=self.row.link_id)
@@ -91,15 +92,11 @@ class ConversationChat:
                 prompt = Prompt(saved["text"], tuple(tuple(action) for action in saved["actions"]))
             elif turn_page:
                 prompt = self._screen_page(-1 if command == "/screen-prev" else 1)
-            elif event.files and api is not None:
-                if self.state.get("mode") == "reply":
-                    prompt = (await self._reply_to_ticket(command, event.event_id, api=api, file_id=event.files[0])
-                              if len(event.files) == 1 else Prompt("Отправляйте по одному файлу в сообщении."))
-                elif self.state.get("mode") == "ticket":
-                    prompt = Prompt("Нажмите «Написать ответ» и отправьте файл.",
-                                    (("Написать ответ", "/reply"),))
-                else:
-                    prompt = await self.scenario.attach(api, event.files)
+            elif event.files and api is not None and mode == "reply":
+                prompt = (await self._reply_to_ticket(command, event.event_id, api=api, file_id=event.files[0])
+                          if len(event.files) == 1 else Prompt("Отправляйте по одному файлу в сообщении."))
+            elif event.files and api is not None and mode in CREATION_MODES:
+                prompt = await self.scenario.attach(api, event.files)
             elif event.callback_data is not None and command.startswith("/resolution "):
                 prompt = await self._resolution_decision(command)
             else:

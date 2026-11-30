@@ -98,7 +98,8 @@ def decode_event(raw: dict, *, bot_id: str) -> VkTeamsEvent:
                     identifier = _external_identifier(part["payload"].get("fileId"))
                     if identifier is not None:
                         files.append(identifier)
-        return VkTeamsEvent(event_id, actor, text=text if isinstance(text, str) else None, files=tuple(files))
+        # A message without text still moves the bot screen after it.
+        return VkTeamsEvent(event_id, actor, text=text if isinstance(text, str) else "", files=tuple(files))
     callback_data = payload.get("callbackData")
     return VkTeamsEvent(
         event_id, actor,
