@@ -5,7 +5,6 @@ import secrets
 import uuid
 from copy import deepcopy
 from dataclasses import replace
-from urllib.parse import quote
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -25,6 +24,7 @@ from vk_teams.api import VkTeamsApiError
 from vk_teams.identity import VkTeamsIdentityRepo
 from vk_teams.login_bot import VkReply, login_button, login_reply
 from vk_teams.login_links import chat_login_request
+from vk_teams.notifications import notification_ticket_command
 from vk_teams.scenario_chat import PAGE_SIZE, Prompt, ScenarioChat, SubmissionBlocked, catalog_page
 from vk_teams.scenario_input import AnswerFormatError
 from web_api.requester_handlers import RequesterChannelContext, requester_ticket_actions, write_requester_ticket_message
@@ -32,6 +32,17 @@ from web_api.requester_handlers import RequesterChannelContext, requester_ticket
 
 MAIN_MENU = Prompt("Выберите действие.", (("Новое обращение", "/new"), ("Мои обращения", "/tickets"),
                                          ("Продолжить сценарий", "/resume"), ("Войти в Helpdesk", "/login")))
+HISTORY_PAGE_SIZE = 4
+HISTORY_PREVIEW_LENGTH = 850
+
+
+def _ticket_name(ticket) -> str:
+    return f"{ticket.ticket_code or ticket.ticket_id} {ticket.title}".strip()
+
+
+def _message_line(message, content: str) -> str:
+    author = "Поддержка" if message["direction"] == "from_agent" else "Заявитель"
+    return f"{author}: {content}"
 
 
 class ConversationChat:
@@ -47,7 +58,7 @@ class ConversationChat:
     async def dispatch(self, event, api=None) -> VkReply:
         command = (event.text or "").strip()
         if event.callback_data is not None:
-            callback = self.state.get("callbacks", {}).get(event.callback_data)
+            callback = self.state.get("callbacks", {}).get(event.callback_data) or notification_ticket_command(event.callback_data)
             if callback is None:
                 return VkReply(event.actor.chat_id, "Эта кнопка устарела. /menu покажет доступные действия.")
             command = callback
@@ -115,9 +126,14 @@ class ConversationChat:
             return await self.scenario.handle(command)
         if command.startswith("/open "):
             return await self._open_ticket(command.removeprefix("/open "))
-        if command == "/reply" and self.state.get("ticket_id"):
-            self.state["mode"] = "reply"
-            return Prompt("Напишите сообщение в обращение. /cancel — отменить.")
+        if command.startswith(("/history ", "/message ")):
+            action, raw_id = command.split(" ", 1)
+            if not raw_id.isascii() or not raw_id.isdecimal() or len(raw_id) > 19 or not 0 < int(raw_id) <= 2**63 - 1:
+                return Prompt("Сообщение недоступно.")
+            return await self._ticket_history(self.state.get("ticket_id"), event_id=int(raw_id), detail=action == "/message")
+        if command == "/reply" or command.startswith("/reply "):
+            identifier = command.removeprefix("/reply ") if command.startswith("/reply ") else self.state.get("ticket_id")
+            return await self._start_reply(identifier)
         if mode == "reply" and command:
             return await self._reply_to_ticket(command, event_id)
         if mode == "scenario":
@@ -162,38 +178,77 @@ class ConversationChat:
         return Prompt("\n".join(lines), tuple(actions))
 
     async def _open_ticket(self, identifier: str) -> Prompt:
-        ticket = await self.resolver.get_ticket(actor_id=self.actor_id, ticket_id=identifier[:80])
+        return await self._ticket_history(identifier)
+
+    async def _ticket_history(self, identifier: str | None, *, event_id: int | None = None, detail: bool = False) -> Prompt:
+        ticket = await self.resolver.get_ticket(actor_id=self.actor_id, ticket_id=(identifier or "")[:80])
         if ticket is None:
+            if self.state.get("mode") == "reply":
+                self.state["mode"] = "menu"
             return Prompt("Обращение недоступно.")
         self.state.update(mode="ticket", ticket_id=ticket.ticket_id)
         repo = TicketEventsRepo(self.session)
-        events = await repo.get_recent_timeline_events(ticket.ticket_id, limit=5, chat_visibility="public")
+        anchor = await repo.get_event_by_id(ticket.ticket_id, event_id) if event_id is not None else None
+        if event_id is not None and (anchor is None or anchor.event_type != "chat_message" or not _event_visible_to_requester(anchor)):
+            return Prompt("Сообщение недоступно.")
         status = requester_status_label_for_internal(ticket.status)
-        lines = [f"{ticket.ticket_code or ''} {ticket.title}".strip(), f"Статус: {status}"]
-        for event in events:
+        lines = [_ticket_name(ticket), f"Статус: {status}"]
+        actions = []
+        if detail:
+            events = [anchor]
+        else:
+            events = await repo.get_recent_timeline_events(
+                ticket.ticket_id, limit=HISTORY_PAGE_SIZE + 1, chat_visibility="public", before=anchor,
+            )
+            if len(events) > HISTORY_PAGE_SIZE:
+                events = events[-HISTORY_PAGE_SIZE:]
+                actions.append(("Более ранние сообщения", f"/history {events[0].id}"))
+        if anchor is not None:
+            actions.append(("Последние сообщения", "/open " + ticket.ticket_id))
+        for index, event in enumerate(events, 1):
             if not _event_visible_to_requester(event):
                 continue
             message = _serialize_message_for_requester(event, ticket=ticket)
-            author = "Поддержка" if message["direction"] == "from_agent" else "Заявитель"
             content = message["text"] or ("Вложение в Helpdesk" if message["attachments"] else "")
             if content:
-                lines.append(f"{author}: {content[:850]}")
-        url = self.settings.origin + "/app/requester/tickets/" + quote(ticket.ticket_id, safe="")
-        lines.append(url)
-        actions = (("Написать ответ", "/reply"),) if requester_ticket_actions(ticket)["can_send_message"] else ()
-        return Prompt("\n\n".join(lines), actions + (("Все обращения", "/tickets"),))
+                if not detail and len(content) > HISTORY_PREVIEW_LENGTH:
+                    content = content[:HISTORY_PREVIEW_LENGTH] + "…"
+                    actions.append((f"Читать сообщение {index} целиком", f"/message {event.id}"))
+                lines.append(_message_line(message, content))
+        if requester_ticket_actions(ticket)["can_send_message"]:
+            actions.append(("Написать ответ", "/reply"))
+        actions.append(("Все обращения", "/tickets"))
+        return Prompt("\n\n".join(lines), tuple(actions))
+
+    async def _start_reply(self, identifier: str | None) -> Prompt:
+        ticket = await self.resolver.get_ticket(actor_id=self.actor_id, ticket_id=(identifier or "")[:80])
+        if ticket is None or not requester_ticket_actions(ticket)["can_send_message"]:
+            if self.state.get("mode") == "reply":
+                self.state["mode"] = "menu"
+            return Prompt("Обращение недоступно для ответа.", (("Выбрать обращение", "/tickets"),))
+        self.state.update(mode="reply", ticket_id=ticket.ticket_id)
+        name = _ticket_name(ticket)
+        return Prompt(f"Вы пишете по обращению {name}.\nНапишите сообщение.",
+                      (("Выбрать другое обращение", "/tickets"), ("Закончить переписку", "/cancel")))
 
     async def _reply_to_ticket(self, body: str, event_id: int) -> Prompt:
         identifier = self.state["ticket_id"]
+        ticket = await self.resolver.get_ticket(actor_id=self.actor_id, ticket_id=identifier)
+        if ticket is None:
+            self.state["mode"] = "menu"
+            return Prompt("Обращение недоступно.", (("Выбрать обращение", "/tickets"),))
         raw = (f"vk-teams:{self.settings.bot_id}:{event_id}").encode()
         message_id = str(uuid.UUID(bytes=hashlib.sha256(raw).digest()[:16], version=4))
         response = await write_requester_ticket_message(
             self.request, identifier, {"text": body, "message_id": message_id}, pushes=self.pushes, session=self.session,
         )
-        self.state["mode"] = "ticket"
         if response.status >= 400:
+            self.state["mode"] = "ticket"
             return Prompt("Ответ недоступен. Откройте обращение и проверьте его статус.", (("Открыть обращение", "/open " + identifier),))
-        return Prompt("Ответ отправлен.", (("Открыть обращение", "/open " + identifier),))
+        name = _ticket_name(ticket)
+        return Prompt(f"Ответ отправлен.\nВы пишете по обращению {name}.",
+                      (("Открыть переписку", "/open " + identifier), ("Выбрать другое обращение", "/tickets"),
+                       ("Закончить переписку", "/cancel")))
 
 
 async def conversation_reply(event, session, settings, request_state, pushes, api=None) -> VkReply | None:

@@ -493,7 +493,8 @@ class TicketEventsRepo:
         return list(events)
     
     async def get_recent_timeline_events(
-        self, ticket_id: str, *, limit: int = 240, chat_visibility: str | None = None
+        self, ticket_id: str, *, limit: int = 240, chat_visibility: str | None = None,
+        before: TicketEvent | None = None,
     ) -> List[TicketEvent]:
         """Bound the newest UI window; retain ascending replay semantics in get_events.
 
@@ -505,6 +506,11 @@ class TicketEventsRepo:
             visibility = func.coalesce(TicketEvent.payload["visibility"].as_string(), "public")
             stmt = stmt.where(TicketEvent.event_type == "chat_message")
             stmt = stmt.where(visibility == "internal" if chat_visibility == "internal" else visibility != "internal")
+        if before is not None:
+            stmt = stmt.where(or_(
+                TicketEvent.created_at < before.created_at,
+                and_(TicketEvent.created_at == before.created_at, TicketEvent.id < before.id),
+            ))
         stmt = stmt.order_by(TicketEvent.created_at.desc(), TicketEvent.id.desc()).limit(limit)
         result = await self.session.execute(stmt)
         return list(reversed(result.scalars().all()))

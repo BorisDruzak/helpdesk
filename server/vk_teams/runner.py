@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
 
 from aiohttp import ClientSession, web
 from loguru import logger
@@ -14,24 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, a
 
 from app.db.vk_teams_models import VkTeamsBotState
 from vk_teams.accounts import VkTeamsAccounts
-from vk_teams.api import VkTeamsApi, VkTeamsApiError, VkTeamsEvent
+from vk_teams.api import VkTeamsApi, VkTeamsApiError, VkTeamsEvent, chat_chunks
 from vk_teams.config import VkTeamsSettings
 from vk_teams.conversation import conversation_reply
 from vk_teams.identity import VkTeamsIdentityRepo
 from vk_teams.notifications import VkTeamsNotifications
 from websocket.ui_handler import push_ticket_event_committed
-
-
-def chat_chunks(message: str):
-    start = 0
-    size = 0
-    for offset, char in enumerate(message):
-        cost = len(quote(char, safe=""))
-        if size + cost > 4000:
-            yield message[start:offset]
-            start, size = offset, 0
-        size += cost
-    yield message[start:]
 
 
 class VkTeamsRunner:

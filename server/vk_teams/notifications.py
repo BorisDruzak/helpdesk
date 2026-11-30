@@ -1,17 +1,51 @@
 """Transactional VK Teams outbox for public requester updates."""
 
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
+import re
 
 from sqlalchemy import BigInteger, literal, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import TicketNotification
 from app.db.vk_teams_models import VkTeamsAccountLink, VkTeamsNotification
+from app.repos.ticket_events_repo import TicketEventsRepo
 from requester.identity_service import RequesterIdentityResolver
+from tickets.handlers import _event_visible_to_requester, _serialize_message_for_requester
+from tickets.requester_policy import requester_ticket_actions
 from tickets.statuses import requester_status_label_for_internal
 from vk_teams.accounts import VkTeamsAccounts
-from vk_teams.api import VkTeamsApiError
+from vk_teams.api import VkTeamsApiError, chat_chunks
+
+
+_TICKET_ACTION = re.compile(r"ticket:(open|reply):([A-Za-z0-9_-]{1,40})")
+
+
+def notification_ticket_command(callback_data: str) -> str | None:
+    match = _TICKET_ACTION.fullmatch(callback_data)
+    return f"/{match[1]} {match[2]}" if match else None
+
+
+def _ticket_buttons(ticket) -> list[list[dict[str, str]]]:
+    identifier = ticket.ticket_id
+    open_action = f"ticket:open:{identifier}"
+    if not notification_ticket_command(open_action):
+        return []
+    rows = [[{"text": "Открыть переписку", "callbackData": open_action}]]
+    if requester_ticket_actions(ticket)["can_send_message"]:
+        rows.append([{"text": "Ответить", "callbackData": f"ticket:reply:{identifier}"}])
+    return rows
+
+
+async def _support_message_text(session, ticket, payload: dict) -> str | None:
+    event_id = payload.get("source_event_id")
+    if not isinstance(event_id, int) or isinstance(event_id, bool) or event_id <= 0:
+        return None
+    event = await TicketEventsRepo(session).get_event_by_id(ticket.ticket_id, event_id)
+    if (event is None or event.event_type != "chat_message" or (event.payload or {}).get("visibility") != "public"
+            or not _event_visible_to_requester(event)):
+        return None
+    message = _serialize_message_for_requester(event, ticket=ticket)
+    return message["text"] if message["direction"] == "from_agent" else None
 
 
 def is_public_update(event_type: str, visibility: str, payload: dict) -> bool:
@@ -83,12 +117,24 @@ class VkTeamsNotifications:
             if note.event_type == "status_changed":
                 status = payload.get("to_status") or payload.get("new_status") or ticket.status
                 text = f"Статус обращения {code}: {requester_status_label_for_internal(status)}."
-            url = self.settings.origin + "/app/requester/tickets/" + quote(ticket.ticket_id, safe="")
+            else:
+                body = await _support_message_text(session, ticket, payload)
+                if body:
+                    text = f"{code} {ticket.title}\n\nПоддержка: {body}"
+            keyboard = _ticket_buttons(ticket)
+            parts = list(chat_chunks(text))
+            sent = 0
             try:
-                await api.send_text(link.chat_id, text, keyboard=[[{"text": "Открыть в Helpdesk", "url": url}]])
+                for part in parts[:-1]:
+                    await api.send_text(link.chat_id, part)
+                    sent += 1
+                await api.send_text(link.chat_id, parts[-1], keyboard=keyboard or None)
             except VkTeamsApiError as exc:
                 error = str(exc)
-                if error == "http_429" and delivery.attempts < 4:
+                if sent:
+                    delivery.status = "uncertain"
+                    error = "delivery_partial"
+                elif error == "http_429" and delivery.attempts < 4:
                     delivery.status = "pending"
                     delivery.due_at = datetime.now(timezone.utc) + timedelta(seconds=30 * delivery.attempts)
                 else:

@@ -21,6 +21,11 @@ existing requester tickets/replies, notification outbox and admin dashboard.
 Preserve unrelated local edits. Use `Sosn_help_bot` (`1011946761`) for live
 acceptance.
 
+Requester conversation: deliver the public reply written by support in
+Helpdesk, show the active ticket before and after each message, and let the
+requester switch tickets or read earlier messages in the private VK chat.
+Keep the canonical ticket scope and public timeline projection on every action.
+
 Verification: verify one-use and revocation semantics in PostgreSQL, role and
 requester isolation with two accounts, existing and new tickets, supported
 Studio versions, delivery after restart, and admin access. Verify the browser

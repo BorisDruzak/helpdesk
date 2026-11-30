@@ -4,7 +4,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
@@ -14,6 +14,18 @@ from vk_teams.identity import PrivateChat
 API_BASE = "https://myteam.mail.ru/bot/v1"
 POLL_SECONDS = 25
 FILE_HOSTS = {"ub.myteam.vmailru.net", "myteam.mail.ru"}
+
+
+def chat_chunks(message: str):
+    start = 0
+    size = 0
+    for offset, char in enumerate(message):
+        cost = len(quote(char, safe=""))
+        if size + cost > 4000:
+            yield message[start:offset]
+            start, size = offset, 0
+        size += cost
+    yield message[start:]
 
 
 class VkTeamsApiError(Exception):

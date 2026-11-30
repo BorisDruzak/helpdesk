@@ -87,7 +87,33 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
     api = AsyncMock()
     await VkTeamsNotifications(SETTINGS, sessions).send_due(api, limit=20)
     assert api.send_text.await_count == len(notices)
-    assert all(call.args[0] == alice.chat_id and "reply-public" not in call.args[1] for call in api.send_text.await_args_list)
+    calls = api.send_text.await_args_list
+    assert all(call.args[0] == alice.chat_id and "reply-internal" not in call.args[1] for call in calls)
+    public_reply, = (call for call in calls if "Поддержка: reply-public" in call.args[1])
+    keyboard = [button for row in public_reply.kwargs["keyboard"] for button in row]
+    buttons = {button["text"]: button["callbackData"] for button in keyboard}
+    assert "недоступно" in (await chat(bob, callback=buttons["Ответить"])).text
+    assert "reply-public" in (await chat(alice, callback=buttons["Открыть переписку"])).text
+    entry = await chat(alice, callback=buttons["Ответить"])
+    assert "Напишите" in entry.text and ticket.ticket_code in entry.text and ticket.title in entry.text
+    sent = await chat(alice, "Ответ из уведомления")
+    assert "Ответ отправлен" in sent.text and ticket.ticket_code in sent.text
+    async with sessions.begin() as session:
+        second = await TicketEventsRepo(session).create_ticket(
+            str(uuid4()), None, "Another owned conversation", "Test", status="new", requester_id="vk-a",
+        )
+    listed = await chat(alice, "/tickets")
+    assert ticket.ticket_code in listed.text and second.ticket_code in listed.text
+    assert second.ticket_code in (await chat(alice, "1")).text
+    assert second.ticket_code in (await chat(alice, "/reply")).text
+    for text in ("First reply in second", "Second reply in second"):
+        assert second.ticket_code in (await chat(alice, text)).text
+    async with sessions() as session:
+        repo = TicketEventsRepo(session)
+        first_messages = await repo.get_recent_timeline_events(ticket.ticket_id, chat_visibility="public")
+        second_messages = await repo.get_recent_timeline_events(second.ticket_id, chat_visibility="public")
+        assert all("reply in second" not in item.payload.get("text", "") for item in first_messages)
+        assert [item.payload.get("text") for item in second_messages] == ["First reply in second", "Second reply in second"]
     async with sessions() as session:
         assert list(await session.scalars(select(VkTeamsNotification.status))) == ["sent"] * len(notices)
 
@@ -138,3 +164,39 @@ async def test_ticket_pages_reach_history_beyond_first_hundred(test_engine, monk
     assert (await chat("/more")).text == history[-1]
     assert archive_title in (await chat("1")).text
     assert "недоступно" in (await chat("/open " + other.ticket_id)).text
+
+
+async def test_ticket_history_reaches_older_public_replies_in_chat(test_engine):
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    actor = PrivateChat("vk-timeline", "dm-timeline")
+    long_reply = "Полный текст старого ответа. " * 90
+    async with sessions.begin() as session:
+        session.add(UiUser(user_login="vk-timeline", actor_role="user", password_hash="unused"))
+        await session.flush()
+        assert await VkTeamsAccounts(session, SETTINGS.bot_id).link_account(actor, "vk-timeline")
+        repo = TicketEventsRepo(session)
+        ticket = await repo.create_ticket(str(uuid4()), None, "Timeline", "Test", status="new", requester_id="vk-timeline")
+        for body, visibility in [(long_reply, "public"), ("Hidden note", "internal"), *(
+            (f"new reply {index}", "public") for index in range(7)
+        )]:
+            await repo.add_event(
+                ticket_id=ticket.ticket_id, device_id=None, agent_seq=None, event_type="chat_message",
+                payload={"sender_role": "support", "visibility": visibility, "text": body},
+            )
+
+    events = count(1)
+
+    async def chat(text=None, callback=None):
+        async with sessions.begin() as session:
+            return await conversation_reply(VkTeamsEvent(next(events), actor, text=text, callback_data=callback),
+                                            session, SETTINGS, None, [])
+
+    def callback_for(reply, title):
+        return next(button["callbackData"] for row in reply.keyboard for button in row if button["text"] == title)
+
+    current = await chat(f"/open {ticket.ticket_code}")
+    assert "new reply 6" in current.text and "Полный текст" not in current.text
+    older = await chat(callback=callback_for(current, "Более ранние сообщения"))
+    assert ticket.ticket_code in older.text and "Полный текст" in older.text and "Hidden note" not in older.text
+    details = await chat(callback=callback_for(older, "Читать сообщение 1 целиком"))
+    assert long_reply.rstrip() in details.text and ticket.ticket_code in details.text
