@@ -1,7 +1,7 @@
 """VK prompts for the published requester scenario runtime."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlencode
 
 from aiohttp import web
@@ -10,15 +10,16 @@ from app.repos.request_scenario_session_repo import RequestScenarioSessionRepo
 from tickets.service_catalog_runtime import ServiceCatalogRuntimeResolver
 from tickets.service_catalog_search import search_public_catalog
 from vk_teams.api import VkTeamsFile
-from vk_teams.scenario_input import input_options, parse_answer
+from vk_teams.scenario_input import AnswerFormatError, display_answer, input_options, parse_answer
 from vk_teams.scenario_files import scenario_materials, upload_scenario_file
 from web_api.dto.request_scenario import ScenarioAnswerRequest
 from web_api.dto.request_scenario_session import SessionBack, SessionSubmit
 from web_api.request_scenario_submit import submit_scenario
 
 
-PAGE_SIZE = 8
-CHOICE_PAGE_SIZE = 6
+PAGE_SIZE = 4
+CATALOG_PAGE_SIZE = 4
+CATALOG_ACTIONS = (("Общий список", "/catalog"), ("Нет моего обращения", "/unlisted"))
 
 
 @dataclass(frozen=True)
@@ -35,41 +36,62 @@ class SubmissionBlocked(ValueError):
         super().__init__(body.get("error") or "Не удалось создать обращение. Проверьте данные или откройте Helpdesk.")
 
 
-def topic_search_prompt(state: dict) -> Prompt:
-    state.update(mode="catalog", catalog_query="", catalog_page=0, catalog_choices=[])
-    return Prompt("Введите тему обращения или опишите проблему. Например, «принтер не печатает».")
-
-
-async def catalog_page(session, state: dict, *, page: int, query: str | None = None) -> Prompt:
-    query = state.get("catalog_query", "") if query is None else query.strip()
-    if not query:
-        return topic_search_prompt(state)
-    if len(query) > 200:
-        return Prompt("Сократите запрос до 200 символов.")
+async def unlisted_topic(session) -> tuple[str, str] | None:
     catalog = await ServiceCatalogRuntimeResolver(session).current_catalog_for_requester()
-    guided = {offering["full_code"]: offering for service in catalog["services"] for offering in service["offerings"]
-              if offering["guided_scenario_enabled"]}
-    found = search_public_catalog(catalog, query, limit=50)
-    matches = {}
-    for hit in found["results"]:
-        code = hit["offering_full_code"]
-        if code not in guided:
+    fallback = catalog["fallback"]
+    if fallback.get("entry_point_key"):
+        return fallback["full_code"], fallback["entry_point_key"]
+    for service in catalog["services"]:
+        if service["service_code"] != "other":
             continue
-        entries = guided[code]["catalog_items"] if hit["result_kind"] == "service" else [hit]
-        for item in entries:
-            matches.setdefault((code, item.get("entry_point_key")), item["title"])
+        for offering in service["offerings"]:
+            for item in offering["catalog_items"]:
+                if item.get("entry_point_key") == "not_found":
+                    return offering["full_code"], "not_found"
+    return None
+
+
+async def catalog_page(session, state: dict, *, page: int, query: str | None = None, category: str | None = None) -> Prompt:
+    query = state.get("catalog_query", "") if query is None else query.strip()
+    catalog = await ServiceCatalogRuntimeResolver(session).current_catalog_for_requester()
+    services = {service["service_code"]: service for service in catalog["services"] if any(
+        offering["guided_scenario_enabled"] for offering in service["offerings"])}
+    category = None if query else category
+    selected = services.get(category)
+    guided = {offering["full_code"]: offering for service in ([selected] if selected else services.values())
+              for offering in service["offerings"] if offering["guided_scenario_enabled"]}
+    matches = {}
+    if len(query) > 200:
+        text = "Сократите запрос до 200 символов."
+    elif query:
+        for hit in search_public_catalog(catalog, query, limit=50)["results"]:
+            code = hit["offering_full_code"]
+            if code not in guided:
+                continue
+            entries = guided[code]["catalog_items"] if hit["result_kind"] == "service" else [hit]
+            for item in entries:
+                matches.setdefault(("/topic", code, item.get("entry_point_key")), item["title"])
+        text = (f"Найдено тем: {len(matches)}. Выберите тему или введите новый запрос." if matches
+                else "Ничего не найдено. Введите другую тему или выберите действие ниже.")
+    elif selected:
+        for code, offering in guided.items():
+            for item in offering["catalog_items"]:
+                matches[("/topic", code, item.get("entry_point_key"))] = item["title"]
+        text = f"{selected['title']}\nВыберите тему или введите запрос для поиска."
+    else:
+        matches = {("/category", code): service["title"] for code, service in services.items()}
+        text = "Введите название нужной категории или тему обращения. Можно выбрать категорию из списка."
     choices = list(matches.items())
-    page = min(max(page, 0), max(0, (len(choices) - 1) // CHOICE_PAGE_SIZE))
-    window = choices[page * CHOICE_PAGE_SIZE:(page + 1) * CHOICE_PAGE_SIZE]
-    state.update(mode="catalog", catalog_query=query, catalog_page=page, catalog_choices=[list(key) for key, _ in window])
-    if not choices:
-        return Prompt("Ничего не найдено. Попробуйте другие слова.")
-    actions = [(title, f"/topic {index}") for index, (_, title) in enumerate(window)]
+    page = min(max(page, 0), max(0, (len(choices) - 1) // CATALOG_PAGE_SIZE))
+    window = choices[page * CATALOG_PAGE_SIZE:(page + 1) * CATALOG_PAGE_SIZE]
+    state.update(mode="catalog", catalog_query=query, catalog_category=category, catalog_page=page,
+                 catalog_choices=[list(key) for key, _ in window])
+    actions = [(title, f"{key[0]} {index}") for index, (key, title) in enumerate(window)]
     if page:
-        actions.append(("Предыдущие темы", "/previous"))
-    if (page + 1) * CHOICE_PAGE_SIZE < len(choices):
-        actions.append(("Следующие темы", "/more"))
-    return Prompt(f"Найдено тем: {len(choices)}. Нажмите на подходящую или введите новый запрос.", tuple(actions))
+        actions.append(("Предыдущая страница", "/previous"))
+    if (page + 1) * CATALOG_PAGE_SIZE < len(choices):
+        actions.append(("Следующая страница", "/more"))
+    return Prompt(text, tuple(actions) + CATALOG_ACTIONS)
 
 
 def _document_text(document) -> str:
@@ -81,18 +103,10 @@ def _document_text(document) -> str:
     )
 
 
-def _options_prompt(field: dict, page: int) -> str:
-    options = input_options(field)
-    if not options:
-        return "Доступных вариантов нет."
-    offset = page * PAGE_SIZE
-    details = [f"{index}. {label}" for index, (label, _) in enumerate(options[offset:offset + PAGE_SIZE], offset + 1)]
-    details.append("Введите номера через запятую." if field["type"] == "multi_select" else "Введите номер варианта.")
-    if offset + PAGE_SIZE < len(options):
-        details.append("/more — следующие варианты")
-    if offset:
-        details.append("/previous — предыдущие варианты")
-    return "\n".join(details)
+def _show_answer(prompt: Prompt, label: str, value: str) -> Prompt:
+    if len(value) > 400:
+        value = value[:399] + "…"
+    return replace(prompt, text=f"{label} → {value}\n\n{prompt.text}")
 
 
 class ScenarioChat:
@@ -111,7 +125,9 @@ class ScenarioChat:
         if entry_point:
             params["entry"] = entry_point
         self.state["scenario_url"] = self.origin + "/app/requester/new?" + urlencode(params)
-        return await self._render(view)
+        prompt = await self._render(view)
+        topic = (view.get("entry_point") or {}).get("title")
+        return _show_answer(prompt, "Тема", topic) if topic else prompt
 
     async def attach(self, api, files: tuple[str, ...]) -> Prompt:
         identifier = self.conversation.scenario_session_id
@@ -151,13 +167,14 @@ class ScenarioChat:
                 if isinstance(submitted, web.Response):
                     raise SubmissionBlocked(submitted)
             return await self._render(submitted)
-        actions = self._step_actions(block)
-        if command in {action[1] for action in actions}:
+        actions = {value: label for label, value in self._step_actions(block)}
+        if command in actions:
             action_key = command.removeprefix("/action ") if command.startswith("/action ") else None
             result = command.removeprefix("/result ") if command.startswith("/result ") else None
             if block["kind"] == "instruction" and result is None:
                 result = "acknowledged"
-            return await self._advance(view, action_key=action_key, result=result)
+            prompt = await self._advance(view, action_key=action_key, result=result)
+            return _show_answer(prompt, block["title"], actions[command])
         return await self._render(view)
 
     async def _advance(self, view, *, action_key=None, result=None, answers=None) -> Prompt:
@@ -189,7 +206,9 @@ class ScenarioChat:
         self.state.update(mode="scenario", scenario_step=identity)
         if view["state"] == "ticket_created":
             self.state.update(mode="menu", ticket_id=view["linked_ticket_id"])
-            return Prompt("Обращение отправлено в Helpdesk.", (("Открыть обращение", "/open " + view["linked_ticket_id"]),))
+            summary = self._summary(view)
+            return Prompt("Обращение отправлено в Helpdesk." + summary,
+                          (("Открыть обращение", "/open " + view["linked_ticket_id"]),))
         block = view["block"]
         kind = block["kind"]
         if kind == "form_page":
@@ -201,7 +220,7 @@ class ScenarioChat:
             lines.extend([content.get("body", ""), _document_text(content.get("rich_document"))])
             attachments = content.get("attachments") or []
         if kind in {"review", "submit_ticket"}:
-            lines.extend(f"{item['label']}: {item['display_value']}" for item in block.get("answers", []))
+            lines.append(self._summary(view).lstrip("\n"))
         if kind == "finish":
             lines.append(block.get("message") or "Сценарий завершён.")
         actions = self._step_actions(block)
@@ -210,6 +229,13 @@ class ScenarioChat:
         if view["back_targets"]:
             actions += (("Назад", "/back"),)
         return await self._with_materials(view, Prompt("\n".join(filter(None, lines)), actions), attachments, fetch_materials)
+
+    @staticmethod
+    def _summary(view) -> str:
+        topic = (view.get("entry_point") or {}).get("title")
+        lines = [f"Тема → {topic}"] if topic else []
+        lines.extend(f"{item['label']} → {item['display_value']}" for item in view["block"].get("answers", []))
+        return "\n\n" + "\n".join(lines) if lines else ""
 
     async def _form(self, view, command: str) -> Prompt:
         block = view["block"]
@@ -227,30 +253,58 @@ class ScenarioChat:
         fields = visible["fields"]
         pending = [field for field in fields if field["key"] not in form["completed"]]
         current = next((field for field in fields if field["key"] == form["field"]), None)
+        feedback = None
         if command.startswith("/edit "):
             index = command.removeprefix("/edit ")
             if index.isascii() and index.isdecimal() and 1 <= int(index) <= len(fields):
                 current = fields[int(index) - 1]
                 form["options_page"] = 0
+                form.pop("selection", None)
         elif current and command in {"/more", "/previous"}:
             last = max(0, (len(input_options(current)) - 1) // PAGE_SIZE)
             form["options_page"] = min(last, max(0, form["options_page"] + (1 if command == "/more" else -1)))
-        elif current and (command in {"/skip", "/unknown"} or command and not command.startswith("/")):
+        elif current and (command in {"/skip", "/unknown", "/picked"} or command.startswith("/pick ")
+                          or command and not command.startswith("/")):
             key = current["key"]
             updated = dict(answers)
+            multiple = current["type"] == "multi_select"
+            if command.startswith("/pick "):
+                pick = command.removeprefix("/pick ")
+                options = input_options(current)
+                if not pick.isascii() or not pick.isdecimal() or len(pick) > 10 or not 1 <= int(pick) <= len(options):
+                    raise AnswerFormatError("Выберите вариант из текущего вопроса.")
+                if multiple:
+                    label, value = options[int(pick) - 1]
+                    selection = form.setdefault("selection", list(answers.get(key) or []))
+                    if value in selection:
+                        selection.remove(value)
+                        feedback = (current["label"], f"Снят выбор «{label}»")
+                    else:
+                        selection.append(value)
+                        feedback = (current["label"], display_answer(current, selection))
+                else:
+                    command = pick
             if command == "/skip":
                 if current["required"] and key not in answers:
                     return Prompt("Это обязательное поле. Введите ответ.")
-            else:
+                feedback = (current["label"], display_answer(current, answers[key]) if key in answers else "Пропущено")
+            elif command == "/picked":
+                if not multiple or not form.get("selection"):
+                    raise AnswerFormatError("Выберите хотя бы один вариант.")
+                updated[key] = form["selection"]
+            elif feedback is None:
                 updated[key] = parse_answer(current, command)
-            visible = await projected(updated)
-            fields = visible["fields"]
-            visible_keys = {field["key"] for field in fields}
-            form["answers"] = {key: value for key, value in updated.items() if key in visible_keys}
-            form["completed"] = [item for item in (*form["completed"], key) if item in visible_keys]
-            pending = [field for field in fields if field["key"] not in form["completed"]]
-            current = None
-            form["options_page"] = 0
+            if not (multiple and command.startswith("/pick ")):
+                visible = await projected(updated)
+                fields = visible["fields"]
+                visible_keys = {field["key"] for field in fields}
+                form["answers"] = {key: value for key, value in updated.items() if key in visible_keys}
+                form["completed"] = list(dict.fromkeys(item for item in (*form["completed"], key) if item in visible_keys))
+                pending = [field for field in fields if field["key"] not in form["completed"]]
+                feedback = feedback or (current["label"], display_answer(current, updated[key]))
+                current = None
+                form["options_page"] = 0
+                form.pop("selection", None)
         elif command == "/next" or command.startswith("/action "):
             if command not in {value for _, value in self._step_actions(visible)}:
                 return Prompt("Это действие сейчас недоступно. /resume покажет текущий шаг.")
@@ -260,29 +314,48 @@ class ScenarioChat:
         form["field"] = current["key"] if current else None
         actions = (("Назад", "/back"),) if view["back_targets"] else ()
         if current is None:
-            fields_text = "\n".join(f"{i}. {field['label']}" for i, field in enumerate(fields, 1))
-            return Prompt(f"{block['title']}\n{fields_text}\nЧтобы изменить ответ, отправьте /edit и номер поля.",
-                          self._step_actions(visible) + actions)
-        text = self._question(current, form["options_page"])
+            fields_text = "\n".join(
+                f"{i}. {field['label']} → {display_answer(field, form['answers'][field['key']])}"
+                for i, field in enumerate(fields, 1) if field["key"] in form["answers"]
+            )
+            text = f"{block['title']}\n{fields_text}\nЧтобы изменить ответ, отправьте /edit и номер поля."
+            prompt = Prompt(text, self._step_actions(visible) + actions)
+            return _show_answer(prompt, *feedback) if feedback else prompt
+        text = self._question(current)
         if not current["required"] or current["key"] in form["answers"]:
             actions = (("Оставить без изменения" if current["key"] in form["answers"] else "Пропустить", "/skip"),) + actions
-        return await self._with_materials(
-            view, Prompt(text, actions), current.get("help_attachments", []), command == "/materials",
+        if current.get("allow_unknown"):
+            actions = (("Не знаю", "/unknown"),) + actions
+        prompt = await self._with_materials(
+            view, Prompt(text, self._option_actions(current, form) + actions),
+            current.get("help_attachments", []), command == "/materials",
         )
+        return _show_answer(prompt, *feedback) if feedback else prompt
 
-    def _question(self, field: dict, page: int) -> str:
+    @staticmethod
+    def _option_actions(field: dict, form: dict) -> tuple[tuple[str, str], ...]:
+        options = input_options(field)
+        offset = form["options_page"] * PAGE_SIZE
+        selected = form.get("selection", []) if field["type"] == "multi_select" else []
+        actions = [(("✓ " if value in selected else "") + label, f"/pick {index}")
+                   for index, (label, value) in enumerate(options[offset:offset + PAGE_SIZE], offset + 1)]
+        if field["type"] == "multi_select" and selected:
+            actions.append(("Подтвердить выбор", "/picked"))
+        if offset:
+            actions.append(("Предыдущие варианты", "/previous"))
+        if offset + PAGE_SIZE < len(options):
+            actions.append(("Следующие варианты", "/more"))
+        return tuple(actions)
+
+    def _question(self, field: dict) -> str:
         kind = field["type"]
         lines = [field["label"], field.get("help_text", ""), _document_text(field.get("help_document"))]
-        if kind in {"select", "radio", "multi_select"} or kind.endswith("_picker"):
-            lines.append(_options_prompt(field, page))
-        if kind == "checkbox":
-            lines.append("Ответьте «да» или «нет».")
+        if kind in {"select", "radio", "multi_select", "checkbox"} or kind.endswith("_picker"):
+            lines.append("Выберите ответ кнопкой ниже." if input_options(field) else "Доступных вариантов нет.")
         if kind == "date":
             lines.append("Укажите дату в формате ГГГГ-ММ-ДД.")
         if kind == "datetime":
             lines.append("Укажите дату и время в формате ГГГГ-ММ-ДД ЧЧ:ММ.")
-        if field.get("allow_unknown"):
-            lines.append("Если не знаете ответ, отправьте /unknown.")
         if kind in {"text", "textarea"}:
             lines.append("При необходимости прикрепите файл к этому ответу.")
         return "\n".join(filter(None, lines))

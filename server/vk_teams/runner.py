@@ -19,7 +19,7 @@ from vk_teams.conversation import ConversationChat, conversation_reply
 from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
 from vk_teams.login_chat import clear_login_prompt, finish_login_menu, lock_login_chat, update_login_prompt
 from vk_teams.notifications import VkTeamsNotifications
-from vk_teams.screens import get_chat_screen, update_chat_screen
+from vk_teams.screens import adopt_chat_screen, get_chat_screen, update_chat_screen
 from websocket.ui_handler import push_ticket_event_committed
 
 
@@ -138,8 +138,8 @@ class VkTeamsRunner:
                         if not chat.menu_delivered:
                             async with session.begin_nested():
                                 screen = await get_chat_screen(session, link.id)
-                                if chat.prompt_message_id and not screen.state.get("screen_message_id"):
-                                    screen.state = {**screen.state, "screen_message_id": chat.prompt_message_id}
+                                if chat.prompt_message_id:
+                                    adopt_chat_screen(screen, chat.prompt_message_id)
                                 conversation = ConversationChat(session, account, screen, self.settings, self.request_state, [])
                                 reply = await conversation.dispatch(VkTeamsEvent(0, actor, text="/menu"))
                                 await update_chat_screen(api, chat_id, screen, reply.text, keyboard=reply.keyboard)
@@ -182,17 +182,23 @@ class VkTeamsRunner:
                         await api.send_text(reply.chat_id, chunk)
                     await api.send_text(reply.chat_id, chunks[-1], keyboard=reply.keyboard)
                 else:
-                    rendered = False
                     async with self.sessions.begin() as session:
                         accounts = VkTeamsAccounts(session, bot_id)
                         link = await accounts.active_link(event.actor, lock=True)
                         if link is not None and link.id == reply.screen_link_id and await accounts.resolve_link(link):
                             screen = await get_chat_screen(session, link.id)
-                            await update_chat_screen(api, reply.chat_id, screen, reply.text, keyboard=reply.keyboard)
-                            rendered = True
-                    if rendered:
-                        for attachment in reply.files:
-                            await api.send_file(reply.chat_id, attachment)
+                            text = reply.text
+                            for attachment in reply.files:
+                                try:
+                                    await api.send_file(reply.chat_id, attachment)
+                                except VkTeamsApiError as exc:
+                                    accounts.record("delivery", "error", error_code=str(exc), event_id=event.event_id)
+                                    text += "\nНе удалось отправить вложение. Попробуйте ещё раз."
+                                    break
+                            await update_chat_screen(
+                                api, reply.chat_id, screen, text, keyboard=reply.keyboard,
+                                move_to_end=event.text is not None or bool(event.files or reply.files),
+                            )
         except VkTeamsApiError as exc:
             await self._record_failure(str(exc), event_id=event.event_id)
         if event.callback_id is not None:

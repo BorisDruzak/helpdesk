@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,14 @@ function jsonResponse(payload: unknown, status = 200) {
     },
   });
 }
+
+it("displays the VK Teams connection with the profile and computer statuses", async () => {
+  installDashboardMock({ vkTeamsConnected: true });
+  renderHomePage();
+  const readiness = within(await screen.findByRole("region", { name: "Профиль и компьютер" }));
+  expect(await readiness.findByText("VK Teams подключён")).toBeVisible();
+  expect(readiness.getByRole("link", { name: "Настройки VK Teams" })).toHaveAttribute("href", "/app/requester/profile");
+});
 
 function renderHomePage() {
   const queryClient = new QueryClient({
@@ -46,6 +54,7 @@ function installDashboardMock({
   pendingClaims = [],
   bootstrapStatus = 200,
   nextActions,
+  vkTeamsConnected = false,
 }: {
   devices?: Array<Record<string, unknown>>;
   nextActions?: Array<{ key: string; label: string; href: string }>;
@@ -56,11 +65,15 @@ function installDashboardMock({
   ticketsEmpty?: boolean;
   pendingClaims?: Array<Record<string, unknown>>;
   bootstrapStatus?: number;
+  vkTeamsConnected?: boolean;
 } = {}) {
   const rawTicketId = "550e8400-e29b-41d4-a716-446655440000";
   let pendingConsentCount = pendingConsents;
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url === "/api/web/session/vk-teams/link") {
+      return jsonResponse({ status: "success", data: { enabled: true, connected: vkTeamsConnected } });
+    }
     if (url === "/api/web/requester/bootstrap") {
       return jsonResponse({
         status: "success",

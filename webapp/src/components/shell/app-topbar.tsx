@@ -1,8 +1,7 @@
-import { ChevronDown, CircleCheck, CircleUserRound, LogOut } from "lucide-react";
+import { ChevronDown, CircleUserRound, LogOut } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { Link } from "react-router-dom";
 import { NotificationBell } from "../../features/notifications/notification-bell";
-import { useVkTeamsLink } from "../../features/auth/use-vk-teams-link";
 
 import { SearchField } from "../ui/search-field";
 import { Button } from "../ui/button";
@@ -19,7 +18,6 @@ type AppTopbarProps = {
   searchPlaceholder: string;
   userLogin: string;
   userRoleLabel: string;
-  vkTeamsAvailable?: boolean;
   workspaceOptions: WorkspaceOption[];
   workspaceValue: string;
 };
@@ -30,25 +28,15 @@ export function AppTopbar({
   searchPlaceholder,
   userLogin,
   userRoleLabel,
-  vkTeamsAvailable = false,
   workspaceOptions,
   workspaceValue
 }: AppTopbarProps) {
-  const showVkTeams = vkTeamsAvailable && workspaceValue === "requester";
-  const vkTeams = useVkTeamsLink(showVkTeams);
   if (workspaceValue === "requester") return (
     <header className="requester-topbar">
       {workspaceOptions.length > 1 ? <Select aria-label="Рабочая зона" className="h-10 max-w-full bg-transparent text-sm text-slate-600" onChange={onWorkspaceChange} value={workspaceValue}>
         {workspaceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </Select> : <span className="text-sm text-slate-500">Кабинет сотрудника</span>}
       <div className="requester-topbar__account">
-        {showVkTeams && vkTeams.data?.connected ? (
-          <Link className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-800 hover:bg-brand-100"
-            to="/app/requester/profile">
-            <CircleCheck aria-hidden="true" className="h-4 w-4" />
-            VK Teams подключён
-          </Link>
-        ) : null}
         <NotificationBell requester userLogin={userLogin} />
         <details className="relative">
           <summary aria-label="Меню профиля" className="flex cursor-pointer list-none items-center gap-2"><span className="requester-topbar__avatar">{userLogin.slice(0, 2).toUpperCase()}</span><span className="hidden sm:inline">{userLogin}</span></summary>

@@ -242,9 +242,11 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   private-chat code can submit the same proof when neither the cookie nor a
   legacy fragment is available. `auth/service.py`
   revalidates the linked requester on VK-issued
-  browser sessions. The requester header shows the current link and leads to
+  browser sessions. The requester home shows the link alongside computer status and leads to
   profile settings. `login_chat.py` tracks one confirmation message per private
   chat and schedules the main menu when the browser confirms a link or login.
+  Chat replies move the interactive screen after typed messages and replace
+  the old screen. Studio buttons use the projected options for the current field.
   The poller stores its cursor, private account links and conversation state in
   PostgreSQL. `scenario_chat.py` runs the same pinned Studio sessions and
   `web_api/request_scenario_submit.py` submission as the web cabinet.

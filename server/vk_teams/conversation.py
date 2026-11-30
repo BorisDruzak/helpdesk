@@ -25,7 +25,7 @@ from vk_teams.identity import VkTeamsIdentityRepo
 from vk_teams.login_bot import VkReply, login_button, login_reply
 from vk_teams.login_links import chat_login_request
 from vk_teams.notifications import notification_ticket_command
-from vk_teams.scenario_chat import CHOICE_PAGE_SIZE, Prompt, ScenarioChat, SubmissionBlocked, catalog_page, topic_search_prompt
+from vk_teams.scenario_chat import Prompt, ScenarioChat, SubmissionBlocked, catalog_page, unlisted_topic
 from vk_teams.scenario_input import AnswerFormatError
 from vk_teams.ticket_files import public_message_files, save_reply_file
 from web_api.requester_handlers import RequesterChannelContext, requester_ticket_actions, write_requester_ticket_message
@@ -35,7 +35,9 @@ MAIN_MENU = Prompt("Выберите действие.", (("Новое обра�
                                          ("Продолжить сценарий", "/resume"), ("Войти в Helpdesk", "/login")))
 HISTORY_PAGE_SIZE = 4
 HISTORY_PREVIEW_LENGTH = 850
-TICKET_SEARCH_PROMPT = Prompt("Введите название обращения или несколько слов из него.")
+TICKET_PAGE_SIZE = 4
+TICKET_SEARCH_ACTIONS = (("Общий список", "/all-tickets"), ("Нет моего обращения", "/new"))
+TICKET_SEARCH_PROMPT = Prompt("Введите название обращения или несколько слов из него.", TICKET_SEARCH_ACTIONS)
 
 
 def _ticket_name(ticket) -> str:
@@ -44,7 +46,8 @@ def _ticket_name(ticket) -> str:
 
 def _message_line(message, content: str) -> str:
     author = "Поддержка" if message["direction"] == "from_agent" else "Заявитель"
-    return f"{author}: {content}"
+    separator = "\n" if "\n" in content else " "
+    return f"{author}:{separator}{content}"
 
 
 class ConversationChat:
@@ -71,8 +74,12 @@ class ConversationChat:
             return await login_reply(replace(event, text="/login", callback_data=None),
                                      VkTeamsIdentityRepo(self.session, self.settings.bot_id), self.settings)
         turn_page = not event.files and command in {"/screen-prev", "/screen-next"} and self.state.get("screen_pages")
+        turn_buttons = not event.files and command in {"/buttons-prev", "/buttons-next"} and self.state.get("button_pages")
         try:
-            if turn_page:
+            if turn_buttons:
+                saved = self.state["button_pages"]
+                prompt = Prompt(saved["text"], tuple(tuple(action) for action in saved["actions"]))
+            elif turn_page:
                 prompt = self._screen_page(-1 if command == "/screen-prev" else 1)
             elif event.files and api is not None:
                 if self.state.get("mode") == "reply":
@@ -106,8 +113,9 @@ class ConversationChat:
         except ValidationError:
             prompt = Prompt("Не удалось проверить ответ. Проверьте его длину и формат.")
         except AnswerFormatError as exc:
-            prompt = Prompt(str(exc))
-        if not turn_page:
+            prompt = await self.scenario.handle("/resume")
+            prompt = replace(prompt, text=f"{exc}\n\n{prompt.text}")
+        if not turn_page and not turn_buttons:
             parts = list(chat_chunks(prompt.text, limit=3600))
             if len(parts) > 1:
                 self.state["screen_pages"] = {"parts": parts, "page": 0, "actions": prompt.actions}
@@ -116,17 +124,30 @@ class ConversationChat:
             else:
                 self.state.pop("screen_pages", None)
         nonce = secrets.token_hex(7)
-        buttons = prompt.actions if len(prompt.actions) <= 8 else ()
-        text = prompt.text
+        buttons = self._button_page(prompt, command if turn_buttons else None) or (("Главное меню", "/menu"),)
         self.state["action_numbers"] = {}
-        if prompt.actions and not buttons:
-            self.state["action_numbers"] = {str(index): action for index, (_, action) in enumerate(prompt.actions, 1)}
-            text += "\n\n" + "\n".join(f"{index}. {label}" for index, (label, _) in enumerate(prompt.actions, 1))
         callbacks = {f"{nonce}:{index}": command for index, (_, command) in enumerate(buttons)}
         self.state["callbacks"] = callbacks
         self.row.state = self.state
         keyboard = [[{"text": label[:64], "callbackData": key}] for (label, _), key in zip(buttons, callbacks)]
-        return VkReply(event.actor.chat_id, text, keyboard or None, prompt.files, self.row.link_id)
+        return VkReply(event.actor.chat_id, prompt.text, keyboard or None, prompt.files, self.row.link_id)
+
+    def _button_page(self, prompt, command):
+        if len(prompt.actions) <= 8:
+            self.state.pop("button_pages", None)
+            return prompt.actions
+        size = 6
+        page = 0
+        if command is not None:
+            prior = self.state["button_pages"]["page"]
+            page = min(max(0, prior + (1 if command == "/buttons-next" else -1)), (len(prompt.actions) - 1) // size)
+        self.state["button_pages"] = {"page": page, "actions": prompt.actions, "text": prompt.text}
+        actions = prompt.actions[page * size:(page + 1) * size]
+        if page:
+            actions += (("Предыдущие кнопки", "/buttons-prev"),)
+        if (page + 1) * size < len(prompt.actions):
+            actions += (("Ещё кнопки", "/buttons-next"),)
+        return actions
 
     def _screen_page(self, step: int) -> Prompt:
         state = self.state["screen_pages"]
@@ -150,13 +171,21 @@ class ConversationChat:
         if command in {"/start", "/menu", "/help", "/cancel"}:
             self.state["mode"] = "menu"
             return MAIN_MENU
-        if command == "/new":
-            return topic_search_prompt(self.state)
+        if command in {"/new", "/catalog"}:
+            return await catalog_page(self.session, self.state, page=0, query="")
+        if command == "/unlisted":
+            target = await unlisted_topic(self.session)
+            if target:
+                return await self.scenario.start(*target)
+            return Prompt("Общий сценарий пока недоступен. Выберите тему из каталога.", (("Общий список", "/catalog"),))
         if command.startswith("/search "):
             return await catalog_page(self.session, self.state, page=0, query=command.removeprefix("/search "))
         if command == "/tickets":
             self.state.update(mode="tickets", ticket_page=0, ticket_query="")
             return TICKET_SEARCH_PROMPT
+        if command == "/all-tickets":
+            self.state["ticket_query"] = ""
+            return await self._tickets(0)
         if command == "/resume":
             return await self.scenario.handle(command)
         if command.startswith("/open "):
@@ -178,18 +207,23 @@ class ConversationChat:
             if command in {"/more", "/previous"}:
                 shift = 1 if command == "/more" else -1
                 if mode == "catalog":
-                    return await catalog_page(self.session, self.state, page=self.state.get("catalog_page", 0) + shift)
+                    return await catalog_page(self.session, self.state, page=self.state.get("catalog_page", 0) + shift,
+                                              category=self.state.get("catalog_category"))
                 return await self._tickets(self.state.get("ticket_page", 0) + shift)
             if mode == "catalog":
-                if command.startswith("/topic "):
-                    index = command.removeprefix("/topic ")
+                if command.startswith(("/topic ", "/category ")):
+                    action, index = command.split(" ", 1)
                     choices = self.state.get("catalog_choices", [])
                     if len(index) == 1 and index.isascii() and index.isdecimal() and int(index) < len(choices):
-                        return await self.scenario.start(*choices[int(index)])
-                    return Prompt("Тема больше недоступна. Введите новый запрос.")
+                        choice = choices[int(index)]
+                        if choice[0] == action == "/topic":
+                            return await self.scenario.start(*choice[1:])
+                        if choice[0] == action == "/category":
+                            return await catalog_page(self.session, self.state, page=0, query="", category=choice[1])
+                    return await catalog_page(self.session, self.state, page=0, query="")
                 if command and not command.startswith("/"):
                     return await catalog_page(self.session, self.state, page=0, query=command)
-                return topic_search_prompt(self.state)
+                return await catalog_page(self.session, self.state, page=0, query="")
             if command and not command.startswith("/"):
                 self.state["ticket_query"] = command[:120]
                 return await self._tickets(0)
@@ -199,26 +233,24 @@ class ConversationChat:
 
     async def _tickets(self, page: int) -> Prompt:
         query = self.state.get("ticket_query", "")
-        if not query:
-            return TICKET_SEARCH_PROMPT
         page = max(0, page)
+        size = TICKET_PAGE_SIZE
         tickets = await self.resolver.list_tickets(
-            actor_id=self.actor_id, limit=CHOICE_PAGE_SIZE + 1, offset=page * CHOICE_PAGE_SIZE, query=query,
+            actor_id=self.actor_id, limit=size + 1, offset=page * size, query=query,
         )
         if not tickets and page:
             previous = self.state.get("ticket_page", 0)
             return await self._tickets(previous if previous < page else 0)
-        items = tickets[:CHOICE_PAGE_SIZE]
+        items = tickets[:size]
         self.state.update(mode="tickets", ticket_page=page)
         if not tickets:
-            return Prompt("По запросу ничего не найдено. Попробуйте другие слова.",
-                          (("Новое обращение", "/new"),))
+            return Prompt("По запросу ничего не найдено." if query else "У вас пока нет обращений.", TICKET_SEARCH_ACTIONS)
         actions = [(_ticket_name(ticket), "/open " + ticket.ticket_id) for ticket in items]
         if page:
             actions.append(("Предыдущие", "/previous"))
-        if len(tickets) > CHOICE_PAGE_SIZE:
+        if len(tickets) > size:
             actions.append(("Следующие", "/more"))
-        return Prompt("Нажмите на нужное обращение или введите новый запрос.", tuple(actions))
+        return Prompt("Нажмите на нужное обращение или введите новый запрос.", tuple(actions) + TICKET_SEARCH_ACTIONS)
 
     async def _open_ticket(self, identifier: str) -> Prompt:
         return await self._ticket_history(identifier)

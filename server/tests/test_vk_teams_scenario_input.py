@@ -1,5 +1,8 @@
+from unittest.mock import AsyncMock
+
 import pytest
 
+from vk_teams.scenario_chat import catalog_page, unlisted_topic
 from vk_teams.scenario_input import input_options, parse_answer
 
 
@@ -34,3 +37,23 @@ def test_number_rejects_nonfinite_values_and_accepts_comma():
     for invalid in ("nan", "inf", "1e999"):
         with pytest.raises(ValueError):
             parse_answer({"type": "number"}, invalid)
+
+
+async def test_catalog_lists_categories_and_uses_the_published_fallback(monkeypatch):
+    offering = {
+        "full_code": "other.general", "guided_scenario_enabled": True,
+        "catalog_items": [{"title": "Другая проблема", "entry_point_key": "not_found"}],
+    }
+    catalog = {
+        "services": [{"service_code": "other", "title": "Другое", "offerings": [offering]}],
+        "fallback": {"full_code": "other.general", "entry_point_key": "not_found"},
+    }
+    monkeypatch.setattr("vk_teams.scenario_chat.ServiceCatalogRuntimeResolver.current_catalog_for_requester",
+                        AsyncMock(return_value=catalog))
+    state = {}
+    categories = await catalog_page(None, state, page=0, query="")
+    assert categories.actions[0] == ("Другое", "/category 0")
+    topics = await catalog_page(None, state, page=0, category="other")
+    assert topics.actions[0] == ("Другая проблема", "/topic 0")
+    assert topics.actions[-2:] == (("Общий список", "/catalog"), ("Нет моего обращения", "/unlisted"))
+    assert await unlisted_topic(None) == ("other.general", "not_found")

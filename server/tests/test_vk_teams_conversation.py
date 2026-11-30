@@ -52,8 +52,11 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
 
     for actor in (alice, bob):
         prompt = await chat(actor, "/new")
-        assert "Введите тему" in prompt.text and "Printer" not in prompt.text
-        assert "ничего не найдено" in (await chat(actor, "not-a-real-topic")).text.lower()
+        assert "Введите название нужной категории" in prompt.text and "Printer" not in prompt.text
+        assert button_for(prompt, "Нет моего обращения") and button_for(prompt, "Общий список")
+        missing = await chat(actor, "not-a-real-topic")
+        assert "ничего не найдено" in missing.text.lower()
+        assert button_for(missing, "Нет моего обращения") and button_for(missing, "Общий список")
         results = await chat(actor, "Print")
         assert "Найдено" in results.text and "Введите номер" not in results.text
         assert "Summary" in (await chat(actor, callback=button_for(results, "Printer"))).text
@@ -113,7 +116,7 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
             str(uuid4()), None, "Another owned conversation", "Test", status="new", requester_id="vk-a",
         )
     search = await chat(alice, "/tickets")
-    assert "Введите название" in search.text and not search.keyboard
+    assert "Введите название" in search.text and button_for(search, "Общий список")
     matches = await chat(alice, "OWNED another")
     assert second.ticket_code in (await chat(alice, callback=button_for(matches, second.title))).text
     assert second.ticket_code in (await chat(alice, "/reply")).text
@@ -162,7 +165,10 @@ async def test_ticket_search_reaches_history_beyond_first_hundred(test_engine, m
         return [button["text"] for row in (prompt.keyboard or []) for button in row]
 
     prompt = await chat("/tickets")
-    assert "Введите название" in prompt.text and not prompt.keyboard
+    assert "Введите название" in prompt.text
+    listing = await chat(callback=button_for(prompt, "Общий список"))
+    assert any("Own request" in label for label in labels(listing))
+    assert not any("Another user's request" in label for label in labels(listing))
     assert "не найдено" in (await chat("Another user's request")).text
     assert "не найдено" in (await chat("%")).text
     archived = await chat("oldest personal")
@@ -171,11 +177,11 @@ async def test_ticket_search_reaches_history_beyond_first_hundred(test_engine, m
     first_page = labels(page)
     history = [first_page]
     while any(button["text"] == "Следующие" for row in (page.keyboard or []) for button in row):
-        assert len(history) < 18
+        assert len(history) < 26
         page = await chat("/more")
         history.append(labels(page))
     combined = [label for page_labels in history for label in page_labels]
-    assert len(history) == 18
+    assert len(history) == 26
     assert all(f"{ticket.ticket_code} {ticket.title}" in combined for ticket in own[:-1])
     assert not any("Another user's request" in item for item in combined)
     assert labels(await chat("/more")) == history[-1]

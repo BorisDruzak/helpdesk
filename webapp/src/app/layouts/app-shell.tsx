@@ -191,7 +191,6 @@ export function AppShell({ children }: AppShellProps) {
             searchPlaceholder={getSearchPlaceholder(location.pathname)}
             userLogin={session?.user_login ?? "operator"}
             userRoleLabel={deriveRoleLabel(session?.actor_role)}
-            vkTeamsAvailable={session?.actor_role === "user"}
             workspaceOptions={workspaceOptions}
             workspaceValue={workspaceValue}
           />

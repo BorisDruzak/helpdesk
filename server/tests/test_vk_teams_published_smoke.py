@@ -58,16 +58,25 @@ async def test_published_map_creates_ticket_with_studio_processing(test_client_l
             event = VkTeamsEvent(next(events), actor, text=text, callback_data=callback)
             return await conversation_reply(event, session, settings, None, [])
 
-    assert "Введите тему" in (await chat("/new")).text
+    assert "Введите название нужной категории" in (await chat("/new")).text
     result = await chat("Printer")
     topic = next(button["callbackData"] for row in result.keyboard for button in row if button["text"] == "Printer")
     assert "Summary" in (await chat(callback=topic)).text
-    assert "Affected" in (await chat("Printer cannot print")).text
-    assert "Continuity" in (await chat("1" if scope == "team" else "2")).text
+    affected = await chat("Printer cannot print")
+    assert "Summary → Printer cannot print" in affected.text
+    assert "Affected" in affected.text
+    choice = affected.keyboard[0 if scope == "team" else 1][0]
+    next_step = await chat(callback=choice["callbackData"])
+    assert f"Affected → {choice['text']}" in next_step.text
+    assert "Continuity" in next_step.text
     await chat("1")
     assert "Printer cannot print" in (await chat("/next")).text
     confirmation = await chat("/next")
-    assert "отправлено" in (await chat(callback=confirmation.keyboard[0][0]["callbackData"])).text
+    sent = await chat(callback=confirmation.keyboard[0][0]["callbackData"])
+    assert "отправлено" in sent.text
+    assert "Summary → Printer cannot print" in sent.text and f"Affected → {choice['text']}" in sent.text
+    opened = await chat(callback=sent.keyboard[0][0]["callbackData"])
+    assert "Summary: Printer cannot print\nAffected: " in opened.text
 
     async with sessions() as session:
         ticket = await session.scalar(select(Ticket).where(Ticket.requester_id == "vk-accept"))

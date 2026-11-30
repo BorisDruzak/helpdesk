@@ -48,21 +48,3 @@ it("keeps ticket notifications without polling retired agent enrollment routes",
   expect(requested).not.toContain("/api/web/session/vk-teams/link");
   view.unmount(); client.clear();
 });
-
-it("shows the linked VK Teams account in the requester header and reacts to disconnect", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (input: string) => new Response(JSON.stringify(
-    String(input).endsWith("/vk-teams/link")
-      ? { status: "success", data: { enabled: true, connected: true } }
-      : { status: "ok", unread_count: 0 },
-  ), { headers: { "Content-Type": "application/json" } })));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(<MemoryRouter><QueryClientProvider client={client}>
-    <AppTopbar onLogout={vi.fn()} onWorkspaceChange={vi.fn()} searchPlaceholder="Поиск"
-      userLogin="linked-user" userRoleLabel="Пользователь" workspaceValue="requester"
-      workspaceOptions={[]} vkTeamsAvailable />
-  </QueryClientProvider></MemoryRouter>);
-  expect(await screen.findByRole("link", { name: "VK Teams подключён" })).toHaveAttribute("href", "/app/requester/profile");
-  client.setQueryData(["requester", "vk-teams-link"], { enabled: true, connected: false });
-  await waitFor(() => expect(screen.queryByRole("link", { name: "VK Teams подключён" })).not.toBeInTheDocument());
-  view.unmount(); client.clear();
-});

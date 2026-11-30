@@ -5,11 +5,11 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-from sqlalchemy import func, select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import UiToken, UiUser
-from app.db.vk_teams_models import VkTeamsConversation, VkTeamsLoginChat, VkTeamsLoginIntent
+from app.db.vk_teams_models import VkTeamsConversation, VkTeamsLoginIntent
 from app.repos.auth_tokens_repo import AuthTokensRepo
 from auth.middleware import WEB_SESSION_COOKIE_NAME, auth_middleware
 from auth.rate_limit import reset_rate_limits
@@ -93,7 +93,7 @@ async def test_open_link_redirects_into_the_existing_confirmation_without_claimi
         assert invalid.status == 400
 
 
-async def test_bound_chat_edits_one_message_after_worker_reload(test_engine):
+async def test_bound_chat_stays_after_user_message_and_edits_on_click_after_reload(test_engine):
     settings = VkTeamsSettings("123", ORIGIN, "fixture-value")
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
     actor = PrivateChat("vk-screen", "screen-dm")
@@ -102,16 +102,21 @@ async def test_bound_chat_edits_one_message_after_worker_reload(test_engine):
         await session.flush()
         await VkTeamsAccounts(session, settings.bot_id).link_account(actor, "vk-screen")
     api = AsyncMock()
-    api.send_text.return_value = "screen-1"
+    api.send_text.side_effect = ["screen-1", "screen-2"]
     await VkTeamsRunner(settings, test_engine, sessions)._handle(api, VkTeamsEvent(1, actor, text="/menu"))
-    await VkTeamsRunner(settings, test_engine, sessions)._handle(api, VkTeamsEvent(2, actor, text="/new"))
-    api.send_text.assert_awaited_once()
+    restarted = VkTeamsRunner(settings, test_engine, sessions)
+    await restarted._handle(api, VkTeamsEvent(2, actor, text="/new"))
+    assert api.send_text.await_count == 2
+    api.delete_message.assert_awaited_once_with(actor.chat_id, "screen-1")
+    keyboard = api.send_text.await_args.kwargs["keyboard"]
+    callback = next(button["callbackData"] for row in keyboard for button in row if button["text"] == "Общий список")
+    await restarted._handle(api, VkTeamsEvent(3, actor, callback_data=callback))
     api.edit_text.assert_awaited_once()
-    assert api.edit_text.await_args.args[:2] == (actor.chat_id, "screen-1")
-    assert "Введите тему" in api.edit_text.await_args.args[2]
+    assert api.edit_text.await_args.args[:2] == (actor.chat_id, "screen-2")
+    assert "Введите название нужной категории" in api.edit_text.await_args.args[2]
     async with sessions() as session:
         row = (await session.scalars(select(VkTeamsConversation))).one()
-        assert row.state["screen_message_id"] == "screen-1"
+        assert row.state["screen_message_id"] == "screen-2"
 
 
 async def test_bound_exchange_requires_same_browser_and_authorizes_only_requester(test_engine, monkeypatch):
@@ -194,14 +199,13 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
         api.delete_message.side_effect = VkTeamsApiError("network_error")
         await restarted._deliver_login_menus(api)
         assert api.edit_text.await_count == 2
-        assert api.edit_text.await_args.args[1] == "login-first"
-        api.delete_message.assert_awaited_once_with(actor.chat_id, "login-repeat")
-        async with sessions.begin() as session:
-            await session.execute(update(VkTeamsLoginChat).values(menu_due_at=func.now()))
+        assert api.edit_text.await_args.args[1] == "login-repeat"
+        api.delete_message.assert_awaited_once_with(actor.chat_id, "login-first")
+        menu = api.edit_text.await_args.kwargs["keyboard"]
         api.delete_message.side_effect = None
-        await restarted._deliver_login_menus(api)
+        await restarted._handle(api, VkTeamsEvent(event_id + 1, actor, callback_data=menu[0][0]["callbackData"]))
         assert api.delete_message.await_count == 2
-        assert api.edit_text.await_count == 2
+        assert api.edit_text.await_count == 3
         issued = response.cookies[WEB_SESSION_COOKIE_NAME]
         assert issued["secure"] and issued["httponly"]
         user_headers = {"Authorization": f"Bearer {issued.value}"}

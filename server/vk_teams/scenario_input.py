@@ -7,8 +7,19 @@ class AnswerFormatError(ValueError):
     pass
 
 
-def input_options(field: dict) -> list[tuple[str, str]]:
+def input_options(field: dict) -> list[tuple[str, str | bool]]:
+    if field["type"] == "checkbox":
+        return [("Да", True), ("Нет", False)]
     return [(item["label"], item["value"]) for item in field.get("options", [])]
+
+
+def display_answer(field: dict, answer) -> str:
+    if answer is None:
+        return "Не знаю"
+    labels = {value: label for label, value in input_options(field)}
+    if isinstance(answer, list):
+        return ", ".join(labels.get(value, "Недоступное значение") for value in answer)
+    return labels.get(answer, str(answer))
 
 
 def parse_answer(field: dict, reply: str):

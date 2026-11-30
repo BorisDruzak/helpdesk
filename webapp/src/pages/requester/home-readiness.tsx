@@ -1,6 +1,7 @@
 import { ArrowRight, CheckCircle2, CircleAlert, Monitor } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { useVkTeamsLink } from "../../features/auth/use-vk-teams-link";
 import { requesterDeviceLabel, requesterDeviceConnectionStatusLabel } from "../../features/requester/labels";
 import type { RequesterBootstrap } from "../../features/requester/types";
 
@@ -12,6 +13,7 @@ export function RequesterHomeReadiness({ bootstrap, profileComplete }: { bootstr
   const deviceLabel = device ? requesterDeviceLabel(device, "Мой компьютер")
     : pending ? "Привязка на проверке" : ambiguous ? "Основной компьютер не выбран" : "Устройство не привязано";
   const deviceHref = device || pending || ambiguous ? "/app/requester/devices" : "/app/requester/devices/link";
+  const vkTeams = useVkTeamsLink();
 
   return (
     <section aria-label="Профиль и компьютер" className="requester-home__readiness">
@@ -38,6 +40,13 @@ export function RequesterHomeReadiness({ bootstrap, profileComplete }: { bootstr
           {device || pending || ambiguous ? "Мои устройства" : "Привязать компьютер"}<ArrowRight aria-hidden="true" />
         </Link>
       </div>
+      {vkTeams.data?.connected ? <div className="requester-home__readiness-item">
+        <CheckCircle2 aria-hidden="true" className="text-brand-700" />
+        <p className="font-semibold text-slate-900">VK Teams подключён</p>
+        <Link className="requester-home__text-link" to="/app/requester/profile">
+          Настройки VK Teams<ArrowRight aria-hidden="true" />
+        </Link>
+      </div> : null}
     </section>
   );
 }
