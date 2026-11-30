@@ -11,12 +11,13 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.db.vk_teams_models import VkTeamsBotState
+from app.db.vk_teams_models import VkTeamsBotState, VkTeamsLoginChat
 from vk_teams.accounts import VkTeamsAccounts
 from vk_teams.api import VkTeamsApi, VkTeamsApiError, VkTeamsEvent, chat_chunks
 from vk_teams.config import VkTeamsSettings
-from vk_teams.conversation import conversation_reply
-from vk_teams.identity import VkTeamsIdentityRepo
+from vk_teams.conversation import ConversationChat, conversation_reply
+from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
+from vk_teams.login_chat import clear_login_prompt, finish_login_menu, lock_login_chat, update_login_prompt
 from vk_teams.notifications import VkTeamsNotifications
 from vk_teams.screens import get_chat_screen, update_chat_screen
 from websocket.ui_handler import push_ticket_event_committed
@@ -80,10 +81,18 @@ class VkTeamsRunner:
             cursor = (await self._state(session)).last_event_id
         prune_at = datetime.now(timezone.utc)
         while True:
-            events = await api.events(self.settings.bot_id, cursor)
-            if await owner.scalar(select(func.pg_backend_pid())) != owner_pid:
-                raise VkTeamsApiError("poll_owner_lost")
-            await owner.commit()
+            polling = asyncio.create_task(api.events(self.settings.bot_id, cursor))
+            try:
+                while not (await asyncio.wait({polling}, timeout=3))[0]:
+                    await self._check_owner(owner, owner_pid)
+                    await self._deliver_login_menus(api)
+                events = polling.result()
+            finally:
+                if not polling.done():
+                    polling.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await polling
+            await self._check_owner(owner, owner_pid)
             now = datetime.now(timezone.utc)
             async with self.sessions.begin() as session:
                 state = await self._state(session)
@@ -93,11 +102,56 @@ class VkTeamsRunner:
                 if now >= prune_at:
                     await VkTeamsIdentityRepo(session, self.settings.bot_id, now=now).purge_expired_intents()
                     prune_at = now + timedelta(minutes=3)
+            await self._deliver_login_menus(api)
             for event in events:
                 if event.event_id > cursor:
                     await self._handle(api, event)
                     cursor = event.event_id
             await self.notifications.send_due(api)
+
+    @staticmethod
+    async def _check_owner(owner: AsyncConnection, owner_pid: int) -> None:
+        if await owner.scalar(select(func.pg_backend_pid())) != owner_pid:
+            raise VkTeamsApiError("poll_owner_lost")
+        await owner.commit()
+
+    async def _deliver_login_menus(self, api: VkTeamsApi) -> None:
+        bot_id = self.settings.bot_id
+        now = datetime.now(timezone.utc)
+        async with self.sessions() as session:
+            chats = (await session.execute(select(VkTeamsLoginChat.vk_user_id, VkTeamsLoginChat.chat_id).where(
+                VkTeamsLoginChat.bot_id == bot_id,
+                VkTeamsLoginChat.menu_link_id.is_not(None),
+                VkTeamsLoginChat.menu_due_at <= now,
+            ).order_by(VkTeamsLoginChat.menu_due_at).limit(20))).all()
+        for vk_user_id, chat_id in chats:
+            actor = PrivateChat(vk_user_id, chat_id)
+            async with self.sessions.begin() as session:
+                accounts = VkTeamsAccounts(session, bot_id)
+                link = await accounts.active_link(actor, lock=True)
+                chat = await lock_login_chat(session, bot_id, actor)
+                if chat.menu_link_id is None or chat.menu_due_at is None or chat.menu_due_at > now:
+                    continue
+                account = await accounts.resolve_link(link) if link is not None and link.id == chat.menu_link_id else None
+                if account is not None:
+                    try:
+                        if not chat.menu_delivered:
+                            async with session.begin_nested():
+                                screen = await get_chat_screen(session, link.id)
+                                if chat.prompt_message_id and not screen.state.get("screen_message_id"):
+                                    screen.state = {**screen.state, "screen_message_id": chat.prompt_message_id}
+                                conversation = ConversationChat(session, account, screen, self.settings, self.request_state, [])
+                                reply = await conversation.dispatch(VkTeamsEvent(0, actor, text="/menu"))
+                                await update_chat_screen(api, chat_id, screen, reply.text, keyboard=reply.keyboard)
+                            if chat.prompt_message_id == screen.state["screen_message_id"]:
+                                chat.prompt_message_id = None
+                            chat.menu_delivered = True
+                        await clear_login_prompt(api, chat)
+                    except VkTeamsApiError as exc:
+                        chat.menu_due_at = datetime.now(timezone.utc) + timedelta(seconds=30)
+                        accounts.record("login_menu", "error", user_login=account.user_login, error_code=str(exc))
+                        continue
+                finish_login_menu(chat)
 
     async def _handle(self, api: VkTeamsApi, event: VkTeamsEvent) -> None:
         bot_id = self.settings.bot_id
@@ -118,7 +172,11 @@ class VkTeamsRunner:
                     logger.warning("VK Teams ticket broadcast failed: {}", type(exc).__name__)
         try:
             if reply is not None:
-                if reply.screen_link_id is None:
+                if reply.login_prompt:
+                    async with self.sessions.begin() as session:
+                        chat = await lock_login_chat(session, bot_id, event.actor)
+                        await update_login_prompt(api, chat, reply)
+                elif reply.screen_link_id is None:
                     chunks = list(chat_chunks(reply.text))
                     for chunk in chunks[:-1]:
                         await api.send_text(reply.chat_id, chunk)

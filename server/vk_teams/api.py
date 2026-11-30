@@ -139,6 +139,9 @@ class VkTeamsApi:
             params["inlineKeyboardMarkup"] = json.dumps(keyboard, ensure_ascii=False, separators=(",", ":"))
         await self._get("messages/editText", **params)
 
+    async def delete_message(self, chat_id: str, message_id: str) -> None:
+        await self._get("messages/deleteMessages", chatId=chat_id, msgId=message_id)
+
     async def answer_callback(self, callback_id: str) -> None:
         await self._get("messages/answerCallbackQuery", queryId=callback_id, text="", showAlert="false")
 
@@ -204,9 +207,9 @@ class VkTeamsApi:
         if not isinstance(body, dict):
             raise VkTeamsApiError("invalid_response")
         if body.get("ok") is False:
-            if method == "messages/editText":
+            if method in {"messages/editText", "messages/deleteMessages"}:
                 description = str(body.get("description") or "").strip().casefold().rstrip(".")
-                if description in {"message is not modified", "message not modified"}:
+                if method == "messages/editText" and description in {"message is not modified", "message not modified"}:
                     return body
                 if description in {"message not found", "message is not found", "message does not exist"}:
                     raise VkTeamsApiError("message_not_found")

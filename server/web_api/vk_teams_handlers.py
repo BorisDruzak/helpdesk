@@ -15,6 +15,7 @@ from auth.rate_limit import check_rate_limit, client_ip, rate_limited_response
 from vk_teams.accounts import SESSION_TTL, VkTeamsAccounts
 from vk_teams.config import SETTINGS_KEY, VkTeamsSettings
 from vk_teams.identity import LOGIN_TTL, VkTeamsIdentityRepo
+from vk_teams.login_chat import queue_login_menu
 from vk_teams.login_links import CONFIRM_PATH, browser_link, parse_login_fragment
 
 
@@ -150,16 +151,19 @@ async def _exchange(request: web.Request, *, complete: bool):
 
         session_token = None
         if login:
-            if link is None and await accounts.link_account(actor, login) is None:
-                await session.rollback()
-                accounts.record("browser_login", "error", user_login=login, error_code="VK_LINK_UNAVAILABLE")
-                return _reply(error="VK_LINK_UNAVAILABLE", status=409)
-        elif link is not None:
+            if link is None:
+                link = await accounts.link_account(actor, login)
+                if link is None:
+                    await session.rollback()
+                    accounts.record("browser_login", "error", user_login=login, error_code="VK_LINK_UNAVAILABLE")
+                    return _reply(error="VK_LINK_UNAVAILABLE", status=409)
+        else:
             session_token = await accounts.issue_browser_session(link)
             if session_token is None:
                 await session.rollback()
                 accounts.record("browser_login", "error", error_code="VK_EXISTING_LOGIN_REQUIRED")
                 return _reply(error="VK_EXISTING_LOGIN_REQUIRED", status=401)
+        await queue_login_menu(session, settings.bot_id, actor, link.id)
 
     response = _reply({"connected": True, "signed_in": session_token is not None})
     for name in (BROWSER_COOKIE, HANDOFF_COOKIE):

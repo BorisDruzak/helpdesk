@@ -15,6 +15,7 @@ class VkReply:
     keyboard: list[list[dict[str, str]]] | None = field(default=None, repr=False)
     files: tuple[VkTeamsFile, ...] = ()
     screen_link_id: str | None = field(default=None, repr=False)
+    login_prompt: bool = False
 
 
 def login_button() -> list[list[dict[str, str]]]:
@@ -41,4 +42,5 @@ async def login_reply(event: VkTeamsEvent, repo: VkTeamsIdentityRepo, settings: 
         "Если страница попросит одноразовый код, скопируйте эту строку целиком:\n"
         f"{proof.intent_id}.{proof.secret}",
         [[{"text": "Подтвердить в Helpdesk", "url": build_link(settings.origin, proof), "style": "primary"}]],
+        login_prompt=True,
     )

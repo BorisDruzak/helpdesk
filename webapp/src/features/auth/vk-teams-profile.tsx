@@ -1,14 +1,13 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 
 import { Button } from "../../components/ui/button";
-import { fetchVkTeamsLink, revokeVkTeamsLink, VkTeamsLoginButton } from "./vk-teams-login";
+import { useVkTeamsLink } from "./use-vk-teams-link";
+import { revokeVkTeamsLink, VkTeamsLoginButton } from "./vk-teams-login";
 
 export function VkTeamsProfile() {
   const [confirming, setConfirming] = useState(false);
-  const link = useQuery({
-    queryKey: ["requester", "vk-teams-link"], queryFn: ({ signal }) => fetchVkTeamsLink(signal), retry: false,
-  });
+  const link = useVkTeamsLink();
   const revoke = useMutation({
     mutationFn: revokeVkTeamsLink,
     onSuccess: async () => {

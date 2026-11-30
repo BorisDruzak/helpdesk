@@ -5,20 +5,19 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import UiToken, UiUser
-from app.db.vk_teams_models import VkTeamsConversation, VkTeamsLoginIntent
+from app.db.vk_teams_models import VkTeamsConversation, VkTeamsLoginChat, VkTeamsLoginIntent
 from app.repos.auth_tokens_repo import AuthTokensRepo
 from auth.middleware import WEB_SESSION_COOKIE_NAME, auth_middleware
 from auth.rate_limit import reset_rate_limits
 from routes import setup_routes
 from vk_teams.accounts import VkTeamsAccounts
-from vk_teams.api import VkTeamsEvent, decode_event
+from vk_teams.api import VkTeamsApiError, VkTeamsEvent, decode_event
 from vk_teams.config import SETTINGS_KEY, VkTeamsSettings
-from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
-from vk_teams.login_links import private_confirmation_link
+from vk_teams.identity import PrivateChat
 from vk_teams.runner import VkTeamsRunner
 from web_api.vk_teams_handlers import BROWSER_COOKIE, HANDOFF_COOKIE
 
@@ -33,6 +32,7 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
     runner = VkTeamsRunner(settings, test_engine, sessions)
     api = AsyncMock()
+    api.send_text.return_value = "login-1"
     event = decode_event({
         "eventId": 40,
         "type": "callbackQuery",
@@ -49,6 +49,7 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
 
     api.answer_callback.assert_awaited_once_with("fixture-query")
     api.send_text.assert_awaited_once()
+    api.edit_text.assert_not_awaited()
     assert api.send_text.await_args.args[0] == "345"
     button = api.send_text.await_args.kwargs["keyboard"][0][0]
     fragment = parse_qs(urlsplit(button["url"]).query)
@@ -57,6 +58,16 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
         assert intent.id == fragment["intent"][0]
         assert intent.vk_user_id == intent.chat_id == "345"
         assert intent.proof_hash != fragment["proof"][0]
+
+    restarted = VkTeamsRunner(settings, test_engine, sessions)
+    await restarted._handle(api, VkTeamsEvent(41, event.actor, text="/login"))
+    api.send_text.assert_awaited_once()
+    assert api.edit_text.await_args.args[:2] == ("345", "login-1")
+    assert api.edit_text.await_args.kwargs["keyboard"][0][0]["url"] != button["url"]
+
+    await restarted._handle(api, VkTeamsEvent(42, PrivateChat("346", "346"), text="/login"))
+    assert api.send_text.await_args.args[0] == "346"
+    api.edit_text.assert_awaited_once()
 
 
 @pytest.mark.no_db
@@ -112,6 +123,11 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
     app[SETTINGS_KEY] = settings
     setup_routes(app)
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    actor = PrivateChat("recognized-vk", "recognized-dm")
+    runner = VkTeamsRunner(settings, test_engine, sessions)
+    api = AsyncMock()
+    api.send_text.return_value = "login-first"
+    event_id = 0
     async with sessions.begin() as session:
         session.add_all([
             UiUser(user_login="vk-http", actor_role="user", password_hash="unused"),
@@ -127,17 +143,17 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
         assert (await client.post(API + "/start", headers={"Origin": "https://example.test"})).status == 403
 
         async def begin():
+            nonlocal event_id
             response = await client.post(API + "/start", headers={"Origin": ORIGIN})
             assert response.status == 200
             browser = response.cookies[BROWSER_COOKIE]
             assert browser["secure"] and browser["httponly"]
             data = (await response.json())["data"]
             start = parse_qs(urlsplit(data["bot_url"]).query)["start"][0]
-            async with sessions.begin() as session:
-                proof = await VkTeamsIdentityRepo(session, settings.bot_id).issue_proof(
-                    PrivateChat("recognized-vk", "recognized-dm"), intent_id=start.removeprefix("hl_"),
-                )
-            return browser.value, {"fragment": "#" + urlsplit(private_confirmation_link(ORIGIN, proof)).fragment}
+            event_id += 1
+            await runner._handle(api, VkTeamsEvent(event_id, actor, text=f"/start {start}"))
+            button = api.send_text.await_args.kwargs["keyboard"][0][0]
+            return browser.value, {"fragment": "#" + urlsplit(button["url"]).query}
 
         browser, body = await begin()
         landing = await client.get(API + "/open?" + body["fragment"][1:], allow_redirects=False)
@@ -155,16 +171,37 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
         assert (await client.post(API + "/complete", json={}, headers=headers)).status == 400
         response = await client.post(API + "/complete", json=body, headers=headers)
         assert response.status == 401
+        await runner._deliver_login_menus(api)
+        api.edit_text.assert_not_awaited()
         headers["Cookie"] += f"; {WEB_SESSION_COOKIE_NAME}=http-fixture-user"
         response = await client.post(API + "/complete", json=body, headers=headers)
         assert response.status == 200
         assert response.cookies[HANDOFF_COOKIE]["max-age"] == "0"
         assert (await response.json())["data"] == {"connected": True, "signed_in": False}
         assert (await client.post(API + "/complete", json=body, headers=headers)).status == 400
+        restarted = VkTeamsRunner(settings, test_engine, sessions)
+        await restarted._deliver_login_menus(api)
+        await restarted._deliver_login_menus(api)
+        api.edit_text.assert_awaited_once()
+        assert api.edit_text.await_args.args == (actor.chat_id, "login-first", "Выберите действие.")
+        assert api.edit_text.await_args.kwargs["keyboard"][0][0]["text"] == "Новое обращение"
+        api.send_text.assert_awaited_once()
 
+        api.send_text.return_value = "login-repeat"
         browser, body = await begin()
         response = await client.post(API + "/complete", json=body, headers={"Origin": ORIGIN, "Cookie": f"{BROWSER_COOKIE}={browser}"})
         assert response.status == 200
+        api.delete_message.side_effect = VkTeamsApiError("network_error")
+        await restarted._deliver_login_menus(api)
+        assert api.edit_text.await_count == 2
+        assert api.edit_text.await_args.args[1] == "login-first"
+        api.delete_message.assert_awaited_once_with(actor.chat_id, "login-repeat")
+        async with sessions.begin() as session:
+            await session.execute(update(VkTeamsLoginChat).values(menu_due_at=func.now()))
+        api.delete_message.side_effect = None
+        await restarted._deliver_login_menus(api)
+        assert api.delete_message.await_count == 2
+        assert api.edit_text.await_count == 2
         issued = response.cookies[WEB_SESSION_COOKIE_NAME]
         assert issued["secure"] and issued["httponly"]
         user_headers = {"Authorization": f"Bearer {issued.value}"}
@@ -176,7 +213,8 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
         response = await client.get("/api/web/admin/vk-teams", headers={"Authorization": "Bearer http-fixture-admin"})
         report = (await response.json())["data"]
         assert report["accounts"][0]["user_login"] == "vk-http"
-        assert report["activity"][0]["action"] == "browser_login"
+        assert any(event["action"] == "browser_login" and event["outcome"] == "success"
+                   for event in report["activity"])
 
         response = await client.delete(API + "/link", headers={**user_headers, "Origin": ORIGIN})
         assert response.status == 200

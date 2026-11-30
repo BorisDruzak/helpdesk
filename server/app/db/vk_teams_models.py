@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +28,23 @@ class VkTeamsLoginIntent(Base):
     chat_id: Mapped[str | None] = mapped_column(String(255))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VkTeamsLoginChat(Base):
+    __tablename__ = "vk_teams_login_chats"
+    __table_args__ = (
+        Index("ix_vk_teams_login_chats_due", "bot_id", "menu_due_at", postgresql_where=text("menu_link_id IS NOT NULL")),
+    )
+
+    bot_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    vk_user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    prompt_message_id: Mapped[str | None] = mapped_column(String(255))
+    menu_link_id: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("vk_teams_account_links.id", ondelete="SET NULL"),
+    )
+    menu_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    menu_delivered: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
 
 class VkTeamsAccountLink(Base):
