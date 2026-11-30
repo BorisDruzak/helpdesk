@@ -46,6 +46,17 @@ describe("domain login entry", () => {
     expect(screen.getByRole("button", { name: "Войти" })).toBeVisible();
   });
 
+  it("uses the shared login capabilities to show VK Teams alongside AD", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ status: "success", data: {
+      self_registration_enabled: false, sso_enabled: true, vk_teams_enabled: true,
+    } }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    render(<MemoryRouter><LoginPage /></MemoryRouter>);
+    expect(await screen.findByRole("button", { name: "Войти через VK Teams" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Войти через AD" })).toBeVisible();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/web/session/capabilities", expect.anything());
+  });
+
   it.each(["disabled", "unavailable", "legacy"])("hides SSO when policy is %s", async (state) => {
     vi.stubGlobal("fetch", vi.fn(async () => {
       if (state === "unavailable") throw new Error("unavailable");
@@ -56,6 +67,7 @@ describe("domain login entry", () => {
     render(<MemoryRouter><LoginPage /></MemoryRouter>);
     await waitFor(() => expect(screen.queryByText("Проверяем доступность регистрации…")).not.toBeInTheDocument());
     expect(screen.queryByRole("link", { name: "Войти через AD" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Войти через VK Teams" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Войти" })).toBeVisible();
   });
 });

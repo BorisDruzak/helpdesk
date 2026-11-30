@@ -10,6 +10,7 @@ class WebSessionCapabilities(BaseModel):
     self_registration_enabled: bool
     sso_enabled: bool = False
     inventory_invitation_enabled: bool | None = None
+    vk_teams_enabled: bool | None = None
 
 
 class WebSessionPayload(BaseModel):

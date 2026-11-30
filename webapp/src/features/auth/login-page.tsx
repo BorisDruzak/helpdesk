@@ -193,7 +193,7 @@ export function LoginPage() {
               <p className="text-center text-sm text-slate-500">Или используйте существующий логин и пароль</p>
             </div> : null}
 
-            <VkTeamsLoginButton />
+            {capabilities?.vk_teams_enabled ? <VkTeamsLoginButton /> : null}
 
             <form className="space-y-5" onSubmit={handleSubmit}>
               {registrationComplete ? (

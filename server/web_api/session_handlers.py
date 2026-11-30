@@ -18,6 +18,7 @@ from config import WEB_SESSION_COOKIE_HTTPONLY, WEB_SESSION_COOKIE_SAMESITE, WEB
 from observer.web_event_writer import write_web_cabinet_observer_event
 from registry.inventory_directory import inventory_enabled, registration_search_enabled
 from registry.password_reset_service import PasswordResetRequestService
+from vk_teams.config import SETTINGS_KEY as VK_TEAMS_SETTINGS_KEY
 from web_api.dto.common import SuccessResponse, json_model_response
 from web_api.dto.session import (
     WebSessionCapabilities,
@@ -39,6 +40,7 @@ async def handle_web_session_capabilities(request):
             self_registration_enabled=bool(getattr(config_module, "WEB_SELF_REGISTRATION_ENABLED", False)),
             sso_enabled=bool(getattr(config_module, "OIDC_ENABLED", False)),
             inventory_invitation_enabled=True if config_module.WEB_SELF_REGISTRATION_ENABLED and inventory_enabled() else None,
+            vk_teams_enabled=True if request.app.get(VK_TEAMS_SETTINGS_KEY) is not None else None,
         ),
     )
     response = web.json_response(payload.model_dump(mode="json", exclude_none=True))

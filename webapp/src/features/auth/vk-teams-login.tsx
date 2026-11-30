@@ -30,17 +30,8 @@ function post<T>(name: string, proof?: { fragment: string } | { confirmation_id:
 }
 
 export function VkTeamsLoginButton({ label = "Войти через VK Teams" }: { label?: string } = {}) {
-  const [enabled, setEnabled] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void vkRequest<{ enabled: boolean }>(`${AUTH_API}/capability`, { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setEnabled(data.enabled === true); })
-      .catch(() => {});
-    return () => controller.abort();
-  }, []);
 
   async function openBot() {
     setLaunching(true);
@@ -59,7 +50,6 @@ export function VkTeamsLoginButton({ label = "Войти через VK Teams" }:
     }
   }
 
-  if (!enabled) return null;
   return <div className="space-y-2">
     <Button className="w-full" variant="outline" type="button" disabled={launching} onClick={() => void openBot()}>
       {launching ? "Открываем VK Teams…" : label}

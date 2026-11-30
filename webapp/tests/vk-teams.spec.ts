@@ -16,7 +16,7 @@ test("opens the bot from Helpdesk and confirms a private-chat handoff", async ({
       user_login: "employee", actor_role: "user", default_workspace: "requester", available_workspaces: ["requester"],
       permissions: ["workspace.requester.view"],
     } : null;
-    if (path.endsWith("/vk-teams/capability")) data = { enabled: true };
+    if (path === "/api/web/session/capabilities") data = { self_registration_enabled: false, vk_teams_enabled: true };
     if (path.endsWith("/vk-teams/start")) data = { bot_url: "https://teams.vk.com/profile/1011946761?start=hl_fixture" };
     if (path.endsWith("/vk-teams/inspect")) data = { mode: "confirm", user_login: "employee", vk_user_id: "1234" };
     if (path.endsWith("/vk-teams/complete")) {

@@ -9,6 +9,7 @@ from auth.middleware import AUTH_WHITELIST, WEB_SESSION_COOKIE_NAME, auth_middle
 from auth.rate_limit import reset_rate_limits
 from access_control.catalog import CATALOG_VERSION
 from routes import setup_routes
+from vk_teams.config import SETTINGS_KEY as VK_TEAMS_SETTINGS_KEY, VkTeamsSettings
 import auth.middleware as auth_middleware_module
 import web_api.access_handlers as access_handlers_module
 import web_api.registry_handlers as registry_handlers_module
@@ -18,18 +19,25 @@ import web_api.session_handlers as session_handlers_module
 @pytest.mark.asyncio
 @pytest.mark.no_db
 @pytest.mark.parametrize("enabled", [False, True])
-async def test_public_session_capabilities_exposes_safe_login_policies(monkeypatch, enabled):
+@pytest.mark.parametrize("vk_teams_enabled", [False, True])
+async def test_public_session_capabilities_exposes_safe_login_policies(monkeypatch, enabled, vk_teams_enabled):
     monkeypatch.setattr(session_handlers_module.config_module, "WEB_SELF_REGISTRATION_ENABLED", enabled)
     monkeypatch.setattr(session_handlers_module.config_module, "OIDC_ENABLED", False)
     app = web.Application(middlewares=[auth_middleware])
     app["state"] = SimpleNamespace(users={})
+    if vk_teams_enabled:
+        app[VK_TEAMS_SETTINGS_KEY] = VkTeamsSettings("123", "https://helpdesk.example.test", "fixture")
     setup_routes(app)
     async with TestClient(TestServer(app)) as client:
         response = await client.get("/api/web/session/capabilities")
         assert response.status == 200
         assert response.headers["Cache-Control"] == "no-store"
         assert await response.json() == {
-            "status": "success", "data": {"self_registration_enabled": enabled, "sso_enabled": False},
+            "status": "success", "data": {
+                "self_registration_enabled": enabled,
+                "sso_enabled": False,
+                **({"vk_teams_enabled": True} if vk_teams_enabled else {}),
+            },
         }
 
 
