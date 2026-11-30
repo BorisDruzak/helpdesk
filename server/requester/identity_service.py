@@ -874,15 +874,16 @@ class RequesterIdentityResolver:
         return or_(*clauses)
 
     async def list_tickets(
-        self, *, actor_id: str, limit: int = 100, offset: int = 0, query: str = "",
+        self, *, actor_id: str, limit: int = 100, offset: int = 0, query: str = "", include_closed: bool = True,
     ) -> list[Ticket]:
         access_clause = await self._ticket_access_clause(actor_id=actor_id)
-        terms = query.split()
+        statement = select(Ticket).where(access_clause)
+        if not include_closed:
+            statement = statement.where(Ticket.status != "closed")
         result = await self.session.execute(
-            select(Ticket)
-            .where(access_clause, *(
+            statement.where(*(
                 or_(Ticket.title.icontains(term, autoescape=True), Ticket.ticket_code.icontains(term, autoescape=True))
-                for term in terms
+                for term in query.split()
             ))
             .order_by(desc(Ticket.created_at), desc(Ticket.ticket_id))
             .limit(max(1, min(int(limit or 100), 300)))

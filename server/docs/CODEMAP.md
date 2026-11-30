@@ -256,8 +256,10 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   `web_api/request_scenario_submit.py` submission as the web cabinet.
   `scenario_files.py` serves published materials from the current authorized
   step and stores uploads within the current Studio session scope. Existing
-  tickets and replies use canonical requester scope. `notifications.py` delivers
-  public updates from a transactional outbox governed by notification rules.
+  tickets and replies use canonical requester scope. The ticket list opens on
+  the first page, with closed tickets excluded before search and pagination.
+  `notifications.py` delivers public updates from a transactional outbox governed
+  by notification rules.
   A public support reply is sent as a separate VK Teams message with the current
   ticket status and direct actions for that ticket. Pending resolutions expose
   confirmation and reopen actions in chat history and notifications.

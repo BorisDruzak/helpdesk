@@ -46,7 +46,6 @@ HISTORY_PAGE_SIZE = 4
 HISTORY_PREVIEW_LENGTH = 850
 TICKET_PAGE_SIZE = 3
 TICKET_SEARCH_ACTIONS = (("Общий список", "/all-tickets"), ("Нет моего обращения", "/new"))
-TICKET_SEARCH_PROMPT = Prompt("Введите название обращения или несколько слов из него.", TICKET_SEARCH_ACTIONS)
 
 
 def _ticket_name(ticket) -> str:
@@ -212,10 +211,7 @@ class ConversationChat:
             return Prompt("Общий сценарий пока недоступен. Выберите тему из каталога.", (("Общий список", "/catalog"),))
         if command.startswith("/search "):
             return await catalog_page(self.session, self.state, page=0, query=command.removeprefix("/search "))
-        if command == "/tickets":
-            self.state.update(mode="tickets", ticket_page=0, ticket_query="")
-            return TICKET_SEARCH_PROMPT
-        if command == "/all-tickets":
+        if command in {"/tickets", "/all-tickets"}:
             self.state["ticket_query"] = ""
             return await self._tickets(0)
         if command == "/resume":
@@ -259,7 +255,7 @@ class ConversationChat:
             if command and not command.startswith("/"):
                 self.state["ticket_query"] = command[:120]
                 return await self._tickets(0)
-            return TICKET_SEARCH_PROMPT
+            return await self._tickets(self.state.get("ticket_page", 0))
         self.state["mode"] = "menu"
         return MAIN_MENU
 
@@ -268,7 +264,7 @@ class ConversationChat:
         page = max(0, page)
         size = TICKET_PAGE_SIZE
         tickets = await self.resolver.list_tickets(
-            actor_id=self.actor_id, limit=size + 1, offset=page * size, query=query,
+            actor_id=self.actor_id, limit=size + 1, offset=page * size, query=query, include_closed=False,
         )
         if not tickets and page:
             previous = self.state.get("ticket_page", 0)
@@ -276,13 +272,14 @@ class ConversationChat:
         items = tickets[:size]
         self.state.update(mode="tickets", ticket_page=page)
         if not tickets:
-            return Prompt("По запросу ничего не найдено." if query else "У вас пока нет обращений.", TICKET_SEARCH_ACTIONS)
+            return Prompt("По запросу ничего не найдено." if query else "У вас пока нет открытых обращений.",
+                          TICKET_SEARCH_ACTIONS)
         actions = [(_ticket_name(ticket), "/open " + ticket.ticket_id) for ticket in items]
         if page:
             actions.append(("Предыдущие", "/previous"))
         if len(tickets) > size:
             actions.append(("Следующие", "/more"))
-        return Prompt("Нажмите на нужное обращение или введите новый запрос.", tuple(actions) + TICKET_SEARCH_ACTIONS)
+        return Prompt("Выберите обращение или введите часть названия для поиска.", tuple(actions) + TICKET_SEARCH_ACTIONS)
 
     async def _open_ticket(self, identifier: str) -> Prompt:
         return await self._ticket_history(identifier)

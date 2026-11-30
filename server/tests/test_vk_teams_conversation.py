@@ -141,9 +141,10 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         second = await TicketEventsRepo(session).create_ticket(
             str(uuid4()), None, "Another owned conversation", "Test", status="new", requester_id="vk-a",
         )
-    search = await chat(alice, "/tickets")
-    assert "Введите название" in search.text and button_for(search, "Общий список")
-    assert button_for(search, "Главное меню")
+    menu = await chat(alice, "/menu")
+    listing = await chat(alice, callback=button_for(menu, "Мои обращения"))
+    assert button_for(listing, second.title)
+    assert button_for(listing, "Главное меню")
     matches = await chat(alice, "OWNED another")
     assert second.ticket_code in (await chat(alice, callback=button_for(matches, second.title))).text
     assert second.ticket_code in (await chat(alice, "/reply")).text
@@ -165,19 +166,24 @@ async def test_ticket_search_reaches_history_beyond_first_hundred(test_engine, m
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
     actor = PrivateChat("vk-history", "dm-history")
     now = datetime.now(timezone.utc)
-    archive_title = "Oldest personal request"
+    oldest_title = "Oldest personal request"
     own = [
         Ticket(ticket_id=str(uuid4()), title=f"Own request {index}", description="Fixture", status="new",
                requester_id="vk-history", created_at=now)
         for index in range(104)
     ]
-    own.append(Ticket(ticket_id=str(uuid4()), title=archive_title, description="Fixture", status="closed",
+    own.append(Ticket(ticket_id=str(uuid4()), title=oldest_title, description="Fixture", status="resolved",
                       requester_id="vk-history", created_at=now - timedelta(days=10)))
+    closed = [
+        Ticket(ticket_id=str(uuid4()), title=f"Own request closed {index}", description="Fixture", status="closed",
+               requester_id="vk-history", created_at=now + timedelta(days=1))
+        for index in range(5)
+    ]
     other = Ticket(ticket_id=str(uuid4()), title="Another user's request", description="Fixture", status="new",
                    requester_id="vk-other", created_at=now + timedelta(days=1))
     async with sessions.begin() as session:
         session.add(UiUser(user_login="vk-history", actor_role="user", password_hash="unused"))
-        session.add_all([*own, other])
+        session.add_all([*own, *closed, other])
         await session.flush()
         assert await VkTeamsAccounts(session, SETTINGS.bot_id).link_account(actor, "vk-history")
 
@@ -191,15 +197,17 @@ async def test_ticket_search_reaches_history_beyond_first_hundred(test_engine, m
     def labels(prompt):
         return [button["text"] for row in (prompt.keyboard or []) for button in row]
 
-    prompt = await chat("/tickets")
-    assert "Введите название" in prompt.text
-    listing = await chat(callback=button_for(prompt, "Общий список"))
-    assert any("Own request" in label for label in labels(listing))
+    listing = await chat("/tickets")
+    assert "для поиска" in listing.text
+    assert sum("Own request" in label for label in labels(listing)) == 3
     assert not any("Another user's request" in label for label in labels(listing))
+    assert not any("closed" in label for label in labels(listing))
+    assert "не найдено" in (await chat("request closed")).text
     assert "не найдено" in (await chat("Another user's request")).text
     assert "не найдено" in (await chat("%")).text
-    archived = await chat("oldest personal")
-    assert any(archive_title in label for label in labels(archived))
+    oldest = await chat("oldest personal")
+    assert any(oldest_title in label for label in labels(oldest))
+    assert labels(await chat(callback=button_for(oldest, "Общий список"))) == labels(listing)
     page = await chat("own request")
     first_page = labels(page)
     history = [first_page]
@@ -211,12 +219,14 @@ async def test_ticket_search_reaches_history_beyond_first_hundred(test_engine, m
     assert len(history) == 35
     assert all(f"{ticket.ticket_code} {ticket.title}" in combined for ticket in own[:-1])
     assert not any("Another user's request" in item for item in combined)
+    assert not any("closed" in item for item in combined)
     assert labels(await chat("/more")) == history[-1]
     assert labels(await chat("/previous")) == history[-2]
     last = await chat("/more")
     assert labels(last) == history[-1]
-    archived = await chat("oldest personal")
-    assert archive_title in (await chat(callback=button_for(archived, archive_title))).text
+    oldest = await chat("oldest personal")
+    history = await chat(callback=button_for(oldest, oldest_title))
+    assert oldest_title in history.text and "Проверьте решение" in history.text
     assert "недоступно" in (await chat("/open " + other.ticket_id)).text
 
 
