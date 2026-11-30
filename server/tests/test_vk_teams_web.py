@@ -20,7 +20,7 @@ from vk_teams.config import SETTINGS_KEY, VkTeamsSettings
 from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
 from vk_teams.login_links import private_confirmation_link
 from vk_teams.runner import VkTeamsRunner
-from web_api.vk_teams_handlers import BROWSER_COOKIE
+from web_api.vk_teams_handlers import BROWSER_COOKIE, HANDOFF_COOKIE
 
 
 pytestmark = pytest.mark.db_cleanup("full")
@@ -71,10 +71,13 @@ async def test_open_link_redirects_into_the_existing_confirmation_without_claimi
             assert res.status == 303
             assert res.headers["Cache-Control"] == "no-store"
             assert res.headers["Referrer-Policy"] == "no-referrer"
-            assert "Set-Cookie" not in res.headers
+            cookie = res.cookies[HANDOFF_COOKIE]
+            assert cookie["secure"] and cookie["httponly"] and cookie["samesite"] == "Lax"
+            assert cookie["path"] == "/" and cookie["max-age"] == "300"
+            assert cookie.value == fields["intent"] + "." + fields["proof"]
             target = urlsplit(res.headers["Location"])
             assert target.netloc == "helpdesk.example.test" and target.path == "/app/auth/vk-teams"
-            assert not target.query and parse_qs(target.fragment) == {key: [value] for key, value in fields.items()}
+            assert not target.query and not target.fragment
         invalid = await client.get(API + "/open", params={**fields, "next": "https://example.test"}, allow_redirects=False)
         assert invalid.status == 400
 
@@ -103,7 +106,7 @@ async def test_bound_chat_edits_one_message_after_worker_reload(test_engine):
 async def test_bound_exchange_requires_same_browser_and_authorizes_only_requester(test_engine, monkeypatch):
     reset_rate_limits()
     monkeypatch.setenv("HELPDESK_VK_TEAMS_ENABLED", "true")
-    settings = VkTeamsSettings("123", ORIGIN, "fixture-value")
+    settings = VkTeamsSettings("123", ORIGIN, "fixture-value", link_handoff_enabled=True)
     app = web.Application(middlewares=[auth_middleware])
     app["state"] = SimpleNamespace(users={})
     app[SETTINGS_KEY] = settings
@@ -137,16 +140,25 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
             return browser.value, {"fragment": "#" + urlsplit(private_confirmation_link(ORIGIN, proof)).fragment}
 
         browser, body = await begin()
-        response = await client.post(API + "/inspect", json=body, headers={"Origin": ORIGIN})
+        landing = await client.get(API + "/open?" + body["fragment"][1:], allow_redirects=False)
+        assert landing.status == 303
+        cookie = landing.cookies[HANDOFF_COOKIE].value
+        callback_headers = {"Origin": ORIGIN, "Cookie": f"{HANDOFF_COOKIE}={cookie}"}
+        response = await client.post(API + "/inspect", json={}, headers=callback_headers)
         assert response.status == 400
-        headers = {"Origin": ORIGIN, "Cookie": f"{BROWSER_COOKIE}={browser}"}
-        response = await client.post(API + "/inspect", json=body, headers=headers)
-        assert (await response.json())["data"]["mode"] == "existing_login_required"
+        headers = {**callback_headers, "Cookie": callback_headers["Cookie"] + f"; {BROWSER_COOKIE}={browser}"}
+        response = await client.post(API + "/inspect", json={}, headers=headers)
+        preview = (await response.json())["data"]
+        assert preview["mode"] == "existing_login_required"
+        body = {"confirmation_id": preview["confirmation_id"]}
+        assert (await client.post(API + "/complete", json={"confirmation_id": "f" * 32}, headers=headers)).status == 400
+        assert (await client.post(API + "/complete", json={}, headers=headers)).status == 400
         response = await client.post(API + "/complete", json=body, headers=headers)
         assert response.status == 401
         headers["Cookie"] += f"; {WEB_SESSION_COOKIE_NAME}=http-fixture-user"
         response = await client.post(API + "/complete", json=body, headers=headers)
         assert response.status == 200
+        assert response.cookies[HANDOFF_COOKIE]["max-age"] == "0"
         assert (await response.json())["data"] == {"connected": True, "signed_in": False}
         assert (await client.post(API + "/complete", json=body, headers=headers)).status == 400
 

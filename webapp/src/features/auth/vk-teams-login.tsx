@@ -22,10 +22,10 @@ async function vkRequest<T>(path: string, options?: RequestInit): Promise<T> {
   return payload.data;
 }
 
-function post<T>(name: string, fragment?: string): Promise<T> {
+function post<T>(name: string, proof?: { fragment: string } | { confirmation_id: string }): Promise<T> {
   return vkRequest<T>(`${AUTH_API}/${name}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(fragment === undefined ? {} : { fragment }),
+    body: JSON.stringify(proof ?? {}),
   });
 }
 
@@ -68,26 +68,35 @@ export function VkTeamsLoginButton({ label = "Войти через VK Teams" }:
   </div>;
 }
 
-type LoginPreview = { mode: "confirm" | "existing_login_required"; vk_user_id: string; user_login: string | null };
+type LoginPreview = {
+  mode: "confirm" | "existing_login_required";
+  confirmation_id: string;
+  vk_user_id: string;
+  user_login: string | null;
+};
 
 export function VkTeamsConfirmPage() {
   const [fragment, setFragment] = useState(() => window.location.hash);
   const [preview, setPreview] = useState<LoginPreview | null>(null);
-  const [phase, setPhase] = useState<"code" | "loading" | "ready" | "submitting" | "error">(() => fragment ? "loading" : "code");
+  const [phase, setPhase] = useState<"code" | "loading" | "ready" | "submitting" | "error">("loading");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
-    if (!fragment) return;
     let current = true;
-    void post<LoginPreview>("inspect", fragment).then(data => {
+    void post<LoginPreview>("inspect", fragment ? { fragment } : undefined).then(data => {
       if (!current) return;
       setPreview(data);
       setPhase("ready");
     }).catch((reason: unknown) => {
       if (!current) return;
-      setError(ERROR_TEXT[reason instanceof Error ? reason.message : ""] ?? "Не удалось проверить ссылку на вход.");
+      const code = reason instanceof Error ? reason.message : "";
+      if (!fragment && code === "VK_LOGIN_INVALID") {
+        setPhase("code");
+        return;
+      }
+      setError(ERROR_TEXT[code] ?? "Не удалось проверить ссылку на вход.");
       setPhase("error");
     });
     return () => { current = false; };
@@ -115,13 +124,14 @@ export function VkTeamsConfirmPage() {
   }
 
   async function confirm() {
+    if (!preview) return;
     setPhase("submitting");
     try {
-      await post("complete", fragment);
+      await post("complete", fragment ? { fragment } : { confirmation_id: preview.confirmation_id });
       window.location.replace("/app");
     } catch (reason) {
       const code = reason instanceof Error ? reason.message : "";
-      if (code === "VK_EXISTING_LOGIN_REQUIRED" && preview) {
+      if (code === "VK_EXISTING_LOGIN_REQUIRED") {
         setPreview({ ...preview, mode: "existing_login_required" });
         setPhase("ready");
         return;

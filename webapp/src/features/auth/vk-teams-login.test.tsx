@@ -33,14 +33,18 @@ test("failure to open the bot keeps the normal login page available", async () =
 test("a link without its fragment accepts the one-time code copied from the bot", async () => {
   const intent = "a".repeat(32);
   const proof = "Z".repeat(43);
-  const fetch = vi.fn().mockResolvedValue({
-    ok: true, json: async () => ({ status: "success", data: { mode: "confirm", vk_user_id: "42", user_login: "fixture" } }),
-  });
+  const fetch = vi.fn()
+    .mockResolvedValueOnce({ ok: false, json: async () => ({ status: "error", error_code: "VK_LOGIN_INVALID" }) })
+    .mockResolvedValue({
+      ok: true, json: async () => ({ status: "success", data: { mode: "confirm", vk_user_id: "42", user_login: "fixture" } }),
+    });
   vi.stubGlobal("fetch", fetch);
   window.history.replaceState(null, "", "/app/auth/vk-teams");
   render(<VkTeamsConfirmPage />);
 
-  const input = screen.getByLabelText("Одноразовый код");
+  const input = await screen.findByLabelText("Одноразовый код");
+  expect(fetch).toHaveBeenCalledWith("/api/web/session/vk-teams/inspect", expect.objectContaining({ body: "{}" }));
+  fetch.mockClear();
   fireEvent.change(input, { target: { value: "invalid" } });
   fireEvent.click(screen.getByRole("button", { name: "Проверить код" }));
   expect(screen.getByRole("alert")).toHaveTextContent("Скопируйте одноразовый код целиком");
@@ -53,5 +57,18 @@ test("a link without its fragment accepts the one-time code copied from the bot"
     method: "POST", body: JSON.stringify({ fragment: `#intent=${intent}&proof=${proof}` }),
   }));
   expect(window.location.href).not.toContain(proof);
+  expect(screen.queryByLabelText("Одноразовый код")).not.toBeInTheDocument();
+});
+
+test("a clean callback URL can restore its browser handoff without showing the code form", async () => {
+  const fetch = vi.fn().mockResolvedValue({
+    ok: true, json: async () => ({ status: "success", data: { mode: "confirm", vk_user_id: "42", user_login: "fixture" } }),
+  });
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/app/auth/vk-teams");
+  render(<VkTeamsConfirmPage />);
+
+  expect(await screen.findByRole("button", { name: "Подтвердить" })).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith("/api/web/session/vk-teams/inspect", expect.objectContaining({ body: "{}" }));
   expect(screen.queryByLabelText("Одноразовый код")).not.toBeInTheDocument();
 });

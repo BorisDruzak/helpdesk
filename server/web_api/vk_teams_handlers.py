@@ -15,10 +15,11 @@ from auth.rate_limit import check_rate_limit, client_ip, rate_limited_response
 from vk_teams.accounts import SESSION_TTL, VkTeamsAccounts
 from vk_teams.config import SETTINGS_KEY, VkTeamsSettings
 from vk_teams.identity import LOGIN_TTL, VkTeamsIdentityRepo
-from vk_teams.login_links import browser_link, parse_login_fragment, private_confirmation_link
+from vk_teams.login_links import CONFIRM_PATH, browser_link, parse_login_fragment
 
 
 BROWSER_COOKIE = "__Host-helpdesk_vk_login"
+HANDOFF_COOKIE = "__Host-helpdesk_vk_proof"
 DASHBOARD_PAGE_SIZE = 25
 
 
@@ -44,7 +45,7 @@ def _guard(request: web.Request, scope: str) -> VkTeamsSettings | web.Response:
     return settings
 
 
-async def _proof_from_body(request: web.Request):
+async def _request_proof(request: web.Request, *, complete: bool):
     if request.content_type != "application/json":
         return None
     # Bound the public request even when Content-Length is omitted.
@@ -60,6 +61,10 @@ async def _proof_from_body(request: web.Request):
         return None
     if isinstance(body, dict) and set(body) == {"fragment"}:
         return parse_login_fragment(body["fragment"])
+    if isinstance(body, dict) and set(body) == ({"confirmation_id"} if complete else set()):
+        intent, separator, secret = request.cookies.get(HANDOFF_COOKIE, "").partition(".")
+        if separator and (not complete or body["confirmation_id"] == intent):
+            return parse_login_fragment(f"intent={intent}&proof={secret}")
     return None
 
 
@@ -83,11 +88,15 @@ async def handle_vk_teams_open(request):
     proof = parse_login_fragment(request.rel_url.raw_query_string)
     if proof is None:
         return _reply(error="VK_LOGIN_INVALID", status=400)
-    return web.Response(status=303, headers={
-        "Location": private_confirmation_link(settings.origin, proof),
+    response = web.Response(status=303, headers={
+        "Location": settings.origin + CONFIRM_PATH,
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer",
     })
+    response.set_cookie(HANDOFF_COOKIE, f"{proof.intent_id}.{proof.secret}",
+                        secure=True, httponly=True, samesite="Lax", path="/",
+                        max_age=int(LOGIN_TTL.total_seconds()))
+    return response
 
 
 async def handle_vk_teams_begin(request):
@@ -106,7 +115,7 @@ async def _exchange(request: web.Request, *, complete: bool):
     settings = _guard(request, "complete" if complete else "inspect")
     if isinstance(settings, web.Response):
         return settings
-    proof = await _proof_from_body(request)
+    proof = await _request_proof(request, complete=complete)
     if proof is None:
         return _reply(error="VK_LOGIN_INVALID", status=400)
 
@@ -131,6 +140,7 @@ async def _exchange(request: web.Request, *, complete: bool):
 
         if not complete:
             return _reply({"mode": "confirm" if login or link else "existing_login_required",
+                           "confirmation_id": proof.intent_id,
                            "vk_user_id": actor.vk_user_id,
                            "user_login": login or (link.user_login if link else None)})
         if link is None and login is None:
@@ -152,7 +162,8 @@ async def _exchange(request: web.Request, *, complete: bool):
                 return _reply(error="VK_EXISTING_LOGIN_REQUIRED", status=401)
 
     response = _reply({"connected": True, "signed_in": session_token is not None})
-    response.set_cookie(BROWSER_COOKIE, "", secure=True, httponly=True, path="/", max_age=0, samesite="Lax")
+    for name in (BROWSER_COOKIE, HANDOFF_COOKIE):
+        response.set_cookie(name, "", secure=True, httponly=True, path="/", max_age=0, samesite="Lax")
     if session_token is not None:
         response.set_cookie(WEB_SESSION_COOKIE_NAME, session_token, secure=True, httponly=True,
                             path="/", max_age=int(SESSION_TTL.total_seconds()), samesite="Lax")
