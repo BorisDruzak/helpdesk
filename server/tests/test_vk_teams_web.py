@@ -29,7 +29,7 @@ API = "/api/web/session/vk-teams"
 
 
 async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_engine):
-    settings = VkTeamsSettings("123", ORIGIN, "fixture-value")
+    settings = VkTeamsSettings("123", ORIGIN, "fixture-value", link_handoff_enabled=True)
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
     runner = VkTeamsRunner(settings, test_engine, sessions)
     api = AsyncMock()
@@ -51,12 +51,32 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
     api.send_text.assert_awaited_once()
     assert api.send_text.await_args.args[0] == "345"
     button = api.send_text.await_args.kwargs["keyboard"][0][0]
-    fragment = parse_qs(urlsplit(button["url"]).fragment)
+    fragment = parse_qs(urlsplit(button["url"]).query)
     async with sessions() as session:
         intent = (await session.scalars(select(VkTeamsLoginIntent))).one()
         assert intent.id == fragment["intent"][0]
         assert intent.vk_user_id == intent.chat_id == "345"
         assert intent.proof_hash != fragment["proof"][0]
+
+
+@pytest.mark.no_db
+async def test_open_link_redirects_into_the_existing_confirmation_without_claiming_the_code():
+    app = web.Application(middlewares=[auth_middleware])
+    app[SETTINGS_KEY] = VkTeamsSettings("123", ORIGIN, "fixture-value", link_handoff_enabled=True)
+    setup_routes(app)
+    fields = {"intent": "a" * 32, "proof": "Z" * 43}
+    async with TestClient(TestServer(app)) as client:
+        for _ in range(2):
+            res = await client.get(API + "/open", params=fields, allow_redirects=False)
+            assert res.status == 303
+            assert res.headers["Cache-Control"] == "no-store"
+            assert res.headers["Referrer-Policy"] == "no-referrer"
+            assert "Set-Cookie" not in res.headers
+            target = urlsplit(res.headers["Location"])
+            assert target.netloc == "helpdesk.example.test" and target.path == "/app/auth/vk-teams"
+            assert not target.query and parse_qs(target.fragment) == {key: [value] for key, value in fields.items()}
+        invalid = await client.get(API + "/open", params={**fields, "next": "https://example.test"}, allow_redirects=False)
+        assert invalid.status == 400
 
 
 async def test_bound_chat_edits_one_message_after_worker_reload(test_engine):

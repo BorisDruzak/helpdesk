@@ -13,6 +13,7 @@ _INTENT_ID = re.compile(r"[0-9a-f]{32}")
 _PROOF = re.compile(r"[A-Za-z0-9_-]{43}")
 _START = re.compile(r"/start hl_([0-9a-f]{32})")
 CONFIRM_PATH = "/app/auth/vk-teams"
+HANDOFF_PATH = "/api/web/session/vk-teams/open"
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,11 @@ def private_confirmation_link(public_origin: str, proof: LoginProof) -> str:
         raise ValueError("invalid_helpdesk_public_origin")
     fragment = urlencode({"intent": proof.intent_id, "proof": proof.secret})
     return urlunsplit((origin.scheme, origin.netloc, CONFIRM_PATH, "", fragment))
+
+
+def private_handoff_link(public_origin: str, proof: LoginProof) -> str:
+    target = urlsplit(private_confirmation_link(public_origin, proof))
+    return urlunsplit((target.scheme, target.netloc, HANDOFF_PATH, target.fragment, ""))
 
 
 def parse_login_fragment(fragment: object) -> LoginProof | None:

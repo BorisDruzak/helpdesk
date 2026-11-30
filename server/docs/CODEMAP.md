@@ -235,7 +235,10 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
 - `vk_teams/` owns the opt-in cloud bot. `web_api/vk_teams_handlers.py` exposes
   the browser handoff at `/api/web/session/vk-teams` and the administrator
   snapshot at `/api/web/admin/vk-teams`. One-use proofs expire after five
-  minutes. A private-chat code can submit the same proof when the browser
+  minutes. The opt-in `/api/web/session/vk-teams/open` redirects into the
+  existing confirmation flow without claiming the proof. Its proxy and HTTP
+  error boundary omit credential-bearing request parameters. A private-chat
+  code can submit the same proof when the browser
   opens the confirmation page without its fragment. `auth/service.py`
   revalidates the linked requester on VK-issued
   browser sessions. The user manages the link from the requester profile.

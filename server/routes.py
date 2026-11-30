@@ -283,7 +283,7 @@ from web_api.session_handlers import (
 )
 from web_api.vk_teams_handlers import (
     handle_vk_teams_begin, handle_vk_teams_capability, handle_vk_teams_complete,
-    handle_vk_teams_dashboard, handle_vk_teams_inspect, handle_vk_teams_link,
+    handle_vk_teams_dashboard, handle_vk_teams_inspect, handle_vk_teams_link, handle_vk_teams_open,
 )
 from web_api.user_account_handlers import (
     handle_web_admin_user_accounts,
@@ -621,6 +621,7 @@ def setup_routes(app: web.Application) -> None:
         web.get('/api/web/session/capabilities', handle_web_session_capabilities),
         web.get('/api/web/session/vk-teams/capability', handle_vk_teams_capability),
         web.post('/api/web/session/vk-teams/start', handle_vk_teams_begin),
+        web.get('/api/web/session/vk-teams/open', handle_vk_teams_open, allow_head=False),
         web.post('/api/web/session/vk-teams/inspect', handle_vk_teams_inspect),
         web.post('/api/web/session/vk-teams/complete', handle_vk_teams_complete),
         web.get('/api/web/session/vk-teams/link', handle_vk_teams_link),

@@ -15,7 +15,7 @@ from auth.rate_limit import check_rate_limit, client_ip, rate_limited_response
 from vk_teams.accounts import SESSION_TTL, VkTeamsAccounts
 from vk_teams.config import SETTINGS_KEY, VkTeamsSettings
 from vk_teams.identity import LOGIN_TTL, VkTeamsIdentityRepo
-from vk_teams.login_links import browser_link, parse_login_fragment
+from vk_teams.login_links import browser_link, parse_login_fragment, private_confirmation_link
 
 
 BROWSER_COOKIE = "__Host-helpdesk_vk_login"
@@ -74,6 +74,20 @@ async def _browser_actor(request: web.Request) -> AuthContext | None:
 
 async def handle_vk_teams_capability(request):
     return _reply({"enabled": request.app.get(SETTINGS_KEY) is not None})
+
+
+async def handle_vk_teams_open(request):
+    settings = request.app.get(SETTINGS_KEY)
+    if settings is None or not settings.link_handoff_enabled:
+        return _reply(error="VK_TEAMS_DISABLED", status=404)
+    proof = parse_login_fragment(request.rel_url.raw_query_string)
+    if proof is None:
+        return _reply(error="VK_LOGIN_INVALID", status=400)
+    return web.Response(status=303, headers={
+        "Location": private_confirmation_link(settings.origin, proof),
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+    })
 
 
 async def handle_vk_teams_begin(request):

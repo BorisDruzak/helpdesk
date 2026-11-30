@@ -13,6 +13,7 @@ class VkTeamsSettings:
     bot_id: str
     origin: str
     token: str = field(repr=False)
+    link_handoff_enabled: bool = False
 
 
 SETTINGS_KEY = web.AppKey("vk_teams_settings", VkTeamsSettings)
@@ -45,4 +46,5 @@ def load_settings(public_base_url: str, *, secure_browser_session: bool) -> VkTe
         raise ValueError("vk_teams_token_unreadable") from None
     if not token or len(token) > 512 or not token.isprintable() or any(map(str.isspace, token)):
         raise ValueError("invalid_vk_teams_token")
-    return VkTeamsSettings(bot_id, f"https://{origin.netloc}", token)
+    handoff = os.getenv("HELPDESK_VK_TEAMS_LINK_HANDOFF_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+    return VkTeamsSettings(bot_id, f"https://{origin.netloc}", token, link_handoff_enabled=handoff)

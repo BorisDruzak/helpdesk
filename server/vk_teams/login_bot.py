@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from vk_teams.api import VkTeamsEvent, VkTeamsFile
 from vk_teams.config import VkTeamsSettings
 from vk_teams.identity import VkTeamsIdentityRepo
-from vk_teams.login_links import chat_login_request, private_confirmation_link
+from vk_teams.login_links import chat_login_request, private_confirmation_link, private_handoff_link
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,10 +34,11 @@ async def login_reply(event: VkTeamsEvent, repo: VkTeamsIdentityRepo, settings: 
     proof = await repo.issue_proof(actor, intent_id=request.intent_id)
     if proof is None:
         return VkReply(actor.chat_id, "Срок ссылки истёк или она уже использована. Начните вход снова.", login_button())
+    build_link = private_handoff_link if settings.link_handoff_enabled else private_confirmation_link
     return VkReply(
         actor.chat_id,
         "Подтвердите вход в Helpdesk. Ссылка и код действуют 5 минут.\n\n"
         "Если страница попросит одноразовый код, скопируйте эту строку целиком:\n"
         f"{proof.intent_id}.{proof.secret}",
-        [[{"text": "Подтвердить в Helpdesk", "url": private_confirmation_link(settings.origin, proof), "style": "primary"}]],
+        [[{"text": "Подтвердить в Helpdesk", "url": build_link(settings.origin, proof), "style": "primary"}]],
     )

@@ -44,6 +44,7 @@ AUTH_WHITELIST = {
     "/api/web/session/oidc/callback",
     "/api/web/session/vk-teams/capability",
     "/api/web/session/vk-teams/start",
+    "/api/web/session/vk-teams/open",
     "/api/web/session/vk-teams/inspect",
     "/api/web/session/vk-teams/complete",
     "/api/ui_login",  # UI login endpoint

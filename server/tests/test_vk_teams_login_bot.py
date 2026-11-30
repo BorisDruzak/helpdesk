@@ -13,7 +13,7 @@ pytestmark = pytest.mark.no_db
 
 
 async def test_login_reply_includes_browser_link_and_manual_code_for_the_same_private_proof():
-    settings = VkTeamsSettings("1011946761", "https://helpdesk.example.test", "fake-bot-token")
+    settings = VkTeamsSettings("1011946761", "https://helpdesk.example.test", "fake-bot-token", link_handoff_enabled=True)
     proof = LoginProof("a" * 32, "Z" * 43)
     repo = AsyncMock()
     repo.issue_proof.return_value = proof
@@ -28,7 +28,8 @@ async def test_login_reply_includes_browser_link_and_manual_code_for_the_same_pr
     assert proof.secret not in repr(reply)
     target = urlsplit(reply.keyboard[0][0]["url"])
     assert target.netloc == "helpdesk.example.test"
-    assert not target.query and target.fragment.endswith(proof.secret)
+    assert target.path == "/api/web/session/vk-teams/open"
+    assert not target.fragment and target.query.endswith(proof.secret)
 
 
 async def test_start_shows_login_action_and_ignored_events_do_not_touch_identity():
