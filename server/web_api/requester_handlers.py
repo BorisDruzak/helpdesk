@@ -1295,19 +1295,21 @@ async def handle_web_requester_ticket_message(request: web.Request) -> web.Respo
         return _error("JSON body must be an object", status=400)
 
     pushes = []
-    async with get_session() as session:
-        response = await requester_ticket_message_in_session(request, session, ticket_id, data, pushes=pushes)
-        if response.status >= 400:
-            await session.rollback()
-        else:
-            await session.commit()
+    response = await write_requester_ticket_message(request, ticket_id, data, pushes=pushes)
     for event in pushes:
         await _push_ticket_event(request, *event)
     return response
 
 
-async def requester_ticket_message_in_session(request, session, ticket_id, data, *, pushes):
-    auth_context, state = _requester_actor_and_state(request)
+@dataclass(frozen=True)
+class _RequesterChatMessage:
+    text: str
+    attachment_refs: list[str]
+    message_id: str
+    metadata: dict
+
+
+async def write_requester_ticket_message(request, ticket_id, data, *, pushes, session=None):
     text = _clean(data.get("text"), max_length=5000)
     try:
         attachment_refs = _normalize_attachment_refs(data.get("attachment_refs"))
@@ -1321,7 +1323,15 @@ async def requester_ticket_message_in_session(request, session, ticket_id, data,
     except ChatMessageIdError as exc:
         return _error(str(exc), status=400, error_code="INVALID_MESSAGE_ID")
     metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    message = _RequesterChatMessage(text, attachment_refs, message_id, metadata)
+    if session is not None:
+        return await _store_requester_ticket_message(request, session, ticket_id, message, pushes=pushes)
+    async with get_session() as session:
+        return await _store_requester_ticket_message(request, session, ticket_id, message, pushes=pushes)
 
+
+async def _store_requester_ticket_message(request, session, ticket_id, message: _RequesterChatMessage, *, pushes):
+    auth_context, state = _requester_actor_and_state(request)
     resolver = RequesterIdentityResolver(session, state=state)
     ticket = await _get_locked_requester_ticket(session, resolver, actor_id=auth_context.actor_id, ticket_id=ticket_id)
     if ticket is None:
@@ -1335,34 +1345,34 @@ async def requester_ticket_message_in_session(request, session, ticket_id, data,
         )
 
     attachments: list[dict[str, Any]] = []
-    if attachment_refs:
+    if message.attachment_refs:
         try:
             attachments = await _resolve_attachment_descriptors(
                 ArtifactsRepo(session),
                 ticket.ticket_id,
                 ticket.device_id,
-                attachment_refs,
+                message.attachment_refs,
             )
         except ValueError as exc:
             return _validation_error({"attachment_refs": [str(exc)]})
 
     payload: dict[str, Any] = {
-        "message_id": message_id,
+        "message_id": message.message_id,
         "sender_role": "user",
         "sender_actor_id": auth_context.actor_id,
         "sender_display_name": auth_context.actor_id,
         "from": "user",
-        "text": text,
+        "text": message.text,
         "visibility": "public",
         "requester_person_id": getattr(ticket, "requester_person_id", None),
         "requester_binding_id": getattr(ticket, "requester_binding_id", None),
         "requester_account_mode": getattr(ticket, "requester_account_mode", None),
     }
-    if metadata:
-        payload["metadata"] = metadata
+    if message.metadata:
+        payload["metadata"] = message.metadata
     payload = enrich_chat_payload_with_requester_name(ticket, payload)
-    if attachment_refs:
-        payload["attachment_refs"] = attachment_refs
+    if message.attachment_refs:
+        payload["attachment_refs"] = message.attachment_refs
         payload["attachments"] = attachments
 
     repo = TicketEventsRepo(session)
@@ -1373,14 +1383,14 @@ async def requester_ticket_message_in_session(request, session, ticket_id, data,
         event_type="chat_message",
         payload=payload,
         trace_id=str(uuid.uuid4()),
-        event_id=message_id,
+        event_id=message.message_id,
     )
 
     inserted_message = result is not None
     event_id = int(result[0]) if result and result[0] is not None else None
     attachments_count = len(attachments)
     if not inserted_message:
-        existing_message = await repo.get_chat_message_by_message_id(ticket.ticket_id, message_id)
+        existing_message = await repo.get_chat_message_by_message_id(ticket.ticket_id, message.message_id)
         if existing_message is None:
             return _error("message retry could not be resolved", status=409, error_code="MESSAGE_RETRY_NOT_FOUND")
         event_id = int(existing_message.id)
@@ -1428,7 +1438,7 @@ async def requester_ticket_message_in_session(request, session, ticket_id, data,
             ticket_id=ticket.ticket_id,
             device_id=ticket.device_id,
             person_id=getattr(ticket, "requester_person_id", None),
-            idempotency_key=message_id,
+            idempotency_key=message.message_id,
             payload=_requester_chat_message_observer_payload(
                 message_payload=payload,
                 attachments=attachments,
@@ -1439,7 +1449,7 @@ async def requester_ticket_message_in_session(request, session, ticket_id, data,
         pushes.append((ticket.ticket_id, result, "chat_message", payload))
     if inserted_message and status_result:
         pushes.append((ticket.ticket_id, status_result, "status_changed", status_payload or {}))
-    return _success({"message_id": message_id, "event_id": event_id, "attachments_count": attachments_count})
+    return _success({"message_id": message.message_id, "event_id": event_id, "attachments_count": attachments_count})
 
 
 @require_auth("user", "admin")

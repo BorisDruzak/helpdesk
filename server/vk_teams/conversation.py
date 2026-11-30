@@ -27,7 +27,7 @@ from vk_teams.login_bot import VkReply, login_button, login_reply
 from vk_teams.login_links import chat_login_request
 from vk_teams.scenario_chat import PAGE_SIZE, Prompt, ScenarioChat, SubmissionBlocked, catalog_page
 from vk_teams.scenario_input import AnswerFormatError
-from web_api.requester_handlers import RequesterChannelContext, requester_ticket_actions, requester_ticket_message_in_session
+from web_api.requester_handlers import RequesterChannelContext, requester_ticket_actions, write_requester_ticket_message
 
 
 MAIN_MENU = Prompt("Выберите действие.", (("Новое обращение", "/new"), ("Мои обращения", "/tickets"),
@@ -187,8 +187,8 @@ class ConversationChat:
         identifier = self.state["ticket_id"]
         raw = (f"vk-teams:{self.settings.bot_id}:{event_id}").encode()
         message_id = str(uuid.UUID(bytes=hashlib.sha256(raw).digest()[:16], version=4))
-        response = await requester_ticket_message_in_session(
-            self.request, self.session, identifier, {"text": body, "message_id": message_id}, pushes=self.pushes,
+        response = await write_requester_ticket_message(
+            self.request, identifier, {"text": body, "message_id": message_id}, pushes=self.pushes, session=self.session,
         )
         self.state["mode"] = "ticket"
         if response.status >= 400:
