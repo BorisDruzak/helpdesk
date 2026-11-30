@@ -18,7 +18,7 @@ from vk_teams.config import VkTeamsSettings
 from vk_teams.conversation import ConversationChat, conversation_reply
 from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
 from vk_teams.login_chat import clear_login_prompt, finish_login_menu, lock_login_chat, update_login_prompt
-from vk_teams.notifications import VkTeamsNotifications
+from vk_teams.notifications import VkTeamsNotifications, notification_ticket_command
 from vk_teams.screens import adopt_chat_screen, get_chat_screen, update_chat_screen
 from websocket.ui_handler import push_ticket_event_committed
 
@@ -86,6 +86,7 @@ class VkTeamsRunner:
                 while not (await asyncio.wait({polling}, timeout=3))[0]:
                     await self._check_owner(owner, owner_pid)
                     await self._deliver_login_menus(api)
+                    await self.notifications.send_due(api)
                 events = polling.result()
             finally:
                 if not polling.done():
@@ -195,9 +196,10 @@ class VkTeamsRunner:
                                     accounts.record("delivery", "error", error_code=str(exc), event_id=event.event_id)
                                     text += "\nНе удалось отправить вложение. Попробуйте ещё раз."
                                     break
+                            from_notification = event.callback_data and notification_ticket_command(event.callback_data)
                             await update_chat_screen(
                                 api, reply.chat_id, screen, text, keyboard=reply.keyboard,
-                                move_to_end=event.text is not None or bool(event.files or reply.files),
+                                move_to_end=event.text is not None or bool(event.files or reply.files or from_notification),
                             )
         except VkTeamsApiError as exc:
             await self._record_failure(str(exc), event_id=event.event_id)

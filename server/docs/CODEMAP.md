@@ -254,6 +254,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   step and stores uploads within the current Studio session scope. Existing
   tickets and replies use canonical requester scope. `notifications.py` delivers
   public updates from a transactional outbox governed by notification rules.
+  A public support reply is sent as a separate VK Teams message with the current
+  ticket status and direct actions for that ticket.
   See `docs/HELPDESK_VK_TEAMS.md` for runtime configuration and acceptance.
 
 - `server/observability/browser_runtime.py` validates the independent public

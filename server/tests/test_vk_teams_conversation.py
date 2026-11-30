@@ -13,6 +13,7 @@ from app.db.models import Ticket, TicketNotification, UiUser
 from app.db.vk_teams_models import VkTeamsNotification
 from app.repos.ticket_events_repo import TicketEventsRepo
 from tests.test_request_scenario_submit_api import setup
+from tickets.statuses import requester_status_label_for_internal
 from vk_teams.accounts import VkTeamsAccounts
 from vk_teams.api import VkTeamsEvent
 from vk_teams.config import VkTeamsSettings
@@ -80,6 +81,10 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
                 ticket_id=ticket.ticket_id, device_id=ticket.device_id, agent_seq=None, event_type="chat_message",
                 payload={"sender_role": "support", "visibility": visibility, "text": f"reply-{visibility}"},
             )
+        await TicketEventsRepo(session).add_event(
+            ticket_id=ticket.ticket_id, device_id=ticket.device_id, agent_seq=None, event_type="chat_message",
+            payload={"sender_role": "support", "visibility": "public", "text": "Длинный ответ. " * 200 + "Конец ответа."},
+        )
     assert "недоступно" in (await chat(bob, "/open " + ticket.ticket_id)).text
     opened = await chat(alice, "/open " + ticket.ticket_id)
     assert "reply-public" in opened.text and "reply-internal" not in opened.text
@@ -95,15 +100,29 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         assert all(notice.actor_id == "vk-a" for notice in notices)
         assert any(notice.event_type == "status_changed" for notice in notices)
     api = AsyncMock()
-    api.send_text.return_value = "screen-a"
-    await VkTeamsNotifications(SETTINGS, sessions).send_due(api, limit=20)
-    api.send_text.assert_awaited_once()
-    api.edit_text.assert_awaited()
-    calls = [(call.args[0], call.args[1], call.kwargs) for call in api.send_text.await_args_list]
-    calls += [(call.args[0], call.args[2], call.kwargs) for call in api.edit_text.await_args_list]
+    api.send_text.side_effect = ["screen-a", "reply-1", "reply-2"]
+    worker = VkTeamsNotifications(SETTINGS, sessions)
+    await worker.send_due(api, limit=20)
+    await worker.send_due(api, limit=20)
+    sent = [(call.args[0], call.args[1], call.kwargs) for call in api.send_text.await_args_list]
+    edits = [(call.args[0], call.args[2], call.kwargs) for call in api.edit_text.await_args_list]
+    calls = sent + edits
     assert all(chat_id == alice.chat_id and "reply-internal" not in text for chat_id, text, _ in calls)
-    public_reply, = (options for _, text, options in calls if "Поддержка: reply-public" in text)
-    keyboard = [button for row in public_reply["keyboard"] for button in row]
+    assert not any("reply-public" in text or "Длинный ответ" in text for _, text, _ in edits)
+    public_reply, = ((text, options) for _, text, options in sent if "Поддержка: reply-public" in text)
+    assert f"Новое сообщение по обращению {ticket.ticket_code}" in public_reply[0]
+    assert f"Статус: {requester_status_label_for_internal(ticket.status)}" in public_reply[0]
+    long_reply, = (options for _, text, options in sent if "Длинный ответ" in text)
+    full_reply = next(button["callbackData"] for row in long_reply["keyboard"] for button in row
+                      if button["text"] == "Открыть сообщение целиком")
+    page = await chat(alice, callback=full_reply)
+    assert "Длинный ответ" in page.text
+    for _ in range(10):
+        if "Конец ответа." in page.text:
+            break
+        page = await chat(alice, callback=button_for(page, "Далее по сообщению"))
+    assert "Конец ответа." in page.text
+    keyboard = [button for row in public_reply[1]["keyboard"] for button in row]
     buttons = {button["text"]: button["callbackData"] for button in keyboard}
     assert "недоступно" in (await chat(bob, callback=buttons["Ответить"])).text
     assert "reply-public" in (await chat(alice, callback=buttons["Открыть переписку"])).text
