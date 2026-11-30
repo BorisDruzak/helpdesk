@@ -112,9 +112,10 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         second = await TicketEventsRepo(session).create_ticket(
             str(uuid4()), None, "Another owned conversation", "Test", status="new", requester_id="vk-a",
         )
-    listed = await chat(alice, "/tickets")
-    assert button_for(listed, ticket.ticket_code)
-    assert second.ticket_code in (await chat(alice, callback=button_for(listed, second.ticket_code))).text
+    search = await chat(alice, "/tickets")
+    assert "Введите название" in search.text and not search.keyboard
+    matches = await chat(alice, "OWNED another")
+    assert second.ticket_code in (await chat(alice, callback=button_for(matches, second.title))).text
     assert second.ticket_code in (await chat(alice, "/reply")).text
     for text in ("First reply in second", "Second reply in second"):
         assert second.ticket_code in (await chat(alice, text)).text
@@ -129,7 +130,7 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         assert statuses.count("sent") == len(calls) and set(statuses) <= {"sent", "skipped"}
 
 
-async def test_ticket_pages_reach_history_beyond_first_hundred(test_engine, monkeypatch):
+async def test_ticket_search_reaches_history_beyond_first_hundred(test_engine, monkeypatch):
     monkeypatch.setenv("HELPDESK_VK_TEAMS_ENABLED", "1")
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
     actor = PrivateChat("vk-history", "dm-history")
@@ -160,7 +161,13 @@ async def test_ticket_pages_reach_history_beyond_first_hundred(test_engine, monk
     def labels(prompt):
         return [button["text"] for row in (prompt.keyboard or []) for button in row]
 
-    page = await chat("/tickets")
+    prompt = await chat("/tickets")
+    assert "Введите название" in prompt.text and not prompt.keyboard
+    assert "не найдено" in (await chat("Another user's request")).text
+    assert "не найдено" in (await chat("%")).text
+    archived = await chat("oldest personal")
+    assert any(archive_title in label for label in labels(archived))
+    page = await chat("own request")
     first_page = labels(page)
     history = [first_page]
     while any(button["text"] == "Следующие" for row in (page.keyboard or []) for button in row):
@@ -169,13 +176,14 @@ async def test_ticket_pages_reach_history_beyond_first_hundred(test_engine, monk
         history.append(labels(page))
     combined = [label for page_labels in history for label in page_labels]
     assert len(history) == 18
-    assert all(f"{ticket.ticket_code} {ticket.title}" in combined for ticket in own)
+    assert all(f"{ticket.ticket_code} {ticket.title}" in combined for ticket in own[:-1])
     assert not any("Another user's request" in item for item in combined)
     assert labels(await chat("/more")) == history[-1]
     assert labels(await chat("/previous")) == history[-2]
     last = await chat("/more")
     assert labels(last) == history[-1]
-    assert archive_title in (await chat(callback=button_for(last, archive_title))).text
+    archived = await chat("oldest personal")
+    assert archive_title in (await chat(callback=button_for(archived, archive_title))).text
     assert "недоступно" in (await chat("/open " + other.ticket_id)).text
 
 

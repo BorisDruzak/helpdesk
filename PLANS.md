@@ -25,9 +25,10 @@ Requester conversation: deliver the public reply written by support in
 Helpdesk, show the active ticket before and after each message, and let the
 requester switch tickets or read earlier messages in the private VK chat.
 Keep the canonical ticket scope and public timeline projection on every action.
-Keep one editable screen per requester link, including topic search, clickable
-ticket selection, and public updates. The existing conversation row stores
-the provider message ID. Support files are retrieved on request in the chat.
+Keep one editable screen per requester link, including search for published
+topics and ticket titles, clickable results, and public updates. The existing
+conversation row stores the provider message ID. Support files are retrieved
+on request in the chat.
 
 Verification: verify one-use and revocation semantics in PostgreSQL, role and
 requester isolation with two accounts, existing and new tickets, supported

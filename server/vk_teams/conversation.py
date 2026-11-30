@@ -35,6 +35,7 @@ MAIN_MENU = Prompt("Выберите действие.", (("Новое обра�
                                          ("Продолжить сценарий", "/resume"), ("Войти в Helpdesk", "/login")))
 HISTORY_PAGE_SIZE = 4
 HISTORY_PREVIEW_LENGTH = 850
+TICKET_SEARCH_PROMPT = Prompt("Введите название обращения или несколько слов из него.")
 
 
 def _ticket_name(ticket) -> str:
@@ -154,8 +155,8 @@ class ConversationChat:
         if command.startswith("/search "):
             return await catalog_page(self.session, self.state, page=0, query=command.removeprefix("/search "))
         if command == "/tickets":
-            self.state.update(mode="tickets", ticket_page=0)
-            return await self._tickets(0)
+            self.state.update(mode="tickets", ticket_page=0, ticket_query="")
+            return TICKET_SEARCH_PROMPT
         if command == "/resume":
             return await self.scenario.handle(command)
         if command.startswith("/open "):
@@ -189,14 +190,20 @@ class ConversationChat:
                 if command and not command.startswith("/"):
                     return await catalog_page(self.session, self.state, page=0, query=command)
                 return topic_search_prompt(self.state)
-            return await self._tickets(self.state.get("ticket_page", 0))
+            if command and not command.startswith("/"):
+                self.state["ticket_query"] = command[:120]
+                return await self._tickets(0)
+            return TICKET_SEARCH_PROMPT
         self.state["mode"] = "menu"
         return MAIN_MENU
 
     async def _tickets(self, page: int) -> Prompt:
+        query = self.state.get("ticket_query", "")
+        if not query:
+            return TICKET_SEARCH_PROMPT
         page = max(0, page)
         tickets = await self.resolver.list_tickets(
-            actor_id=self.actor_id, limit=CHOICE_PAGE_SIZE + 1, offset=page * CHOICE_PAGE_SIZE,
+            actor_id=self.actor_id, limit=CHOICE_PAGE_SIZE + 1, offset=page * CHOICE_PAGE_SIZE, query=query,
         )
         if not tickets and page:
             previous = self.state.get("ticket_page", 0)
@@ -204,13 +211,14 @@ class ConversationChat:
         items = tickets[:CHOICE_PAGE_SIZE]
         self.state.update(mode="tickets", ticket_page=page)
         if not tickets:
-            return Prompt("У вас пока нет обращений.", (("Новое обращение", "/new"),))
+            return Prompt("По запросу ничего не найдено. Попробуйте другие слова.",
+                          (("Новое обращение", "/new"),))
         actions = [(_ticket_name(ticket), "/open " + ticket.ticket_id) for ticket in items]
         if page:
             actions.append(("Предыдущие", "/previous"))
         if len(tickets) > CHOICE_PAGE_SIZE:
             actions.append(("Следующие", "/more"))
-        return Prompt("Ваши обращения. Нажмите на нужное.", tuple(actions))
+        return Prompt("Нажмите на нужное обращение или введите новый запрос.", tuple(actions))
 
     async def _open_ticket(self, identifier: str) -> Prompt:
         return await self._ticket_history(identifier)
@@ -260,7 +268,7 @@ class ConversationChat:
                 lines.append(_message_line(message, content))
         if requester_ticket_actions(ticket)["can_send_message"]:
             actions.append(("Написать ответ", "/reply"))
-        actions.append(("Все обращения", "/tickets"))
+        actions.append(("Найти обращение", "/tickets"))
         return Prompt("\n\n".join(lines), tuple(actions), files)
 
     async def _start_reply(self, identifier: str | None) -> Prompt:
