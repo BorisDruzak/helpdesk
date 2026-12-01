@@ -1,11 +1,15 @@
 from datetime import datetime, timezone
 
+import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import UiToken, UiUser
 from app.repos.auth_tokens_repo import AuthTokensRepo
 from vk_teams.accounts import VkTeamsAccounts, validate_vk_session
 from vk_teams.identity import PrivateChat
+
+
+pytestmark = pytest.mark.db_cleanup("full")
 
 
 NOW = datetime(2026, 11, 30, 14, tzinfo=timezone.utc)

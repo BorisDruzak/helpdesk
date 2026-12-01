@@ -8,6 +8,9 @@ from app.db.vk_teams_models import VkTeamsLoginIntent
 from vk_teams.identity import PrivateChat, VkTeamsIdentityRepo
 
 
+pytestmark = pytest.mark.db_cleanup("full")
+
+
 BOT_ID = "vk-test-bot"
 NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
 
