@@ -51,6 +51,8 @@ for (const flow of ["password", "registration", "authenticated", "linked"] as co
     let authenticated = flow === "authenticated";
     let registered = false;
     let confirmed = false;
+    const ticketPath = "/app/requester/tickets/T-009999";
+    const ticketTitle = "Печать в кабинете";
     const user = {
       user_login: "employee", actor_role: "user", auth_type: "ui_token",
       default_workspace: "requester", available_workspaces: ["requester"],
@@ -93,9 +95,20 @@ for (const flow of ["password", "registration", "authenticated", "linked"] as co
         confirmed = true;
         data = { signed_in: flow === "linked", connected: true };
       }
+      if (pathname === "/api/web/requester/tickets/T-009999") {
+        expect(authenticated).toBe(true);
+        data = {
+          ticket: { ticket_id: "ticket-fixture", ticket_code: "T-009999", title: ticketTitle, status: "new" },
+          messages: [], events: [],
+        };
+      }
       await route.fulfill({ json: { status: "success", data } });
     });
 
+    if (flow === "linked") {
+      await page.goto(ticketPath);
+      await expect(page).toHaveURL("/app/login?next=" + encodeURIComponent(ticketPath));
+    }
     await page.goto("/api/web/session/vk-teams/open");
     const login = /\/app\/login\?vk_teams=1$/;
     await expect(page).toHaveURL(login);
@@ -128,6 +141,11 @@ for (const flow of ["password", "registration", "authenticated", "linked"] as co
     await expect(page.getByText("employee", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
     await expect(page).toHaveURL(/\/app\/requester/);
+    if (flow === "linked") {
+      await page.goto(ticketPath);
+      await expect(page).toHaveURL(ticketPath);
+      await expect(page.getByRole("heading", { name: ticketTitle })).toBeVisible();
+    }
     expect(registered).toBe(flow === "registration");
     expect(confirmed).toBe(true);
     expect(errors).toEqual([]);

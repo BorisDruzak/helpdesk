@@ -25,7 +25,10 @@ from vk_teams.identity import VkTeamsIdentityRepo
 from vk_teams.login_bot import VkReply, login_button, login_reply
 from vk_teams.login_links import chat_login_request
 from vk_teams.notifications import notification_ticket_command, resolution_buttons
-from vk_teams.presentation import CANCEL_CREATION, CREATION_HINT, CREATION_MODES, MENU, MENU_HINT, navigation_button
+from vk_teams.presentation import (
+    CANCEL_CREATION, CREATION_HINT, CREATION_MODES, MENU, MENU_HINT, REQUESTER_TICKET_PATH,
+    navigation_button, ticket_web_action,
+)
 from vk_teams.scenario_chat import CATALOG_ACTIONS, Prompt, ScenarioChat, SubmissionBlocked, catalog_page, unlisted_topic
 from vk_teams.scenario_input import AnswerFormatError
 from vk_teams.ticket_files import public_message_files, save_reply_file
@@ -79,6 +82,7 @@ class ConversationChat:
         self.state = deepcopy(conversation.state)
         self.request = RequesterChannelContext(AuthContext(account.user_login, "user", AuthType.VK_TEAMS), request_state)
         self.actor_id = account.user_login
+        self.browser_login_enabled = account.password_login_enabled
         self.pushes = pushes
         self.scenario = ScenarioChat(self.request, session, conversation, self.state, origin=settings.origin)
         self.resolver = RequesterIdentityResolver(session, state=request_state)
@@ -156,12 +160,22 @@ class ConversationChat:
         navigation = None if is_home else CANCEL_CREATION if creating else MENU
         buttons = self._button_page(prompt, command if turn_buttons else None, navigation)
         self.state["action_numbers"] = {}
-        callbacks = {f"{nonce}:{index}": command for index, (_, command) in enumerate(buttons)}
+        callbacks = {}
+        keyboard = []
+        for index, (label, action) in enumerate(buttons):
+            if action.startswith(REQUESTER_TICKET_PATH):
+                button = {"text": label, "url": self.settings.origin + action}
+            else:
+                key = f"{nonce}:{index}"
+                callbacks[key] = action
+                button = {"text": label[:BUTTON_TEXT_LIMIT], "callbackData": key}
+            keyboard.append([button])
         self.state["callbacks"] = callbacks
         self.row.state = self.state
-        keyboard = [[{"text": label[:BUTTON_TEXT_LIMIT], "callbackData": key}] for (label, _), key in zip(buttons, callbacks)]
         if is_home:
             keyboard.append([{"text": "Открыть веб-версию", "url": self.settings.origin + "/app"}])
+            if self.browser_login_enabled:
+                keyboard.append([{"text": "Получить ссылку для входа", "callbackData": "login"}])
             text = f"Вы вошли в бот под аккаунтом Helpdesk {self.actor_id}.\n\n{prompt.text}"
         else:
             text = f"{prompt.text}\n\n{hint}"
@@ -331,6 +345,7 @@ class ConversationChat:
         status = requester_status_label_for_internal(ticket.status)
         lines = [_ticket_name(ticket), f"Статус: {status}"]
         actions = [(label, notification_ticket_command(callback)) for label, callback in resolution_buttons(ticket)]
+        actions.append(ticket_web_action(ticket))
         files = ()
         if detail:
             events = [anchor]

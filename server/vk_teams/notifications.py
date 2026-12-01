@@ -15,7 +15,9 @@ from tickets.requester_policy import requester_resolution_version, requester_tic
 from tickets.statuses import requester_status_label_for_internal
 from vk_teams.accounts import VkTeamsAccounts
 from vk_teams.api import VkTeamsApiError, chat_chunks
-from vk_teams.presentation import CANCEL_CREATION_CALLBACK, MENU_CALLBACK, MENU_HINT, navigation_button
+from vk_teams.presentation import (
+    CANCEL_CREATION_CALLBACK, MENU_CALLBACK, MENU_HINT, navigation_button, ticket_web_action,
+)
 from vk_teams.ticket_files import public_message_files
 
 
@@ -55,12 +57,14 @@ def resolution_buttons(ticket) -> list[tuple[str, str]]:
     return buttons
 
 
-def _ticket_buttons(ticket) -> list[list[dict[str, str]]]:
+def _ticket_buttons(ticket, origin: str) -> list[list[dict[str, str]]]:
     identifier = ticket.ticket_id
     open_action = f"ticket:open:{identifier}"
+    label, path = ticket_web_action(ticket)
+    web_row = [{"text": label, "url": origin + path}]
     if not notification_ticket_command(open_action):
-        return []
-    rows = [[{"text": "Открыть переписку", "callbackData": open_action}]]
+        return [web_row]
+    rows = [[{"text": "Открыть переписку", "callbackData": open_action}], web_row]
     rows.extend([{"text": label, "callbackData": callback}] for label, callback in resolution_buttons(ticket))
     if requester_ticket_actions(ticket)["can_send_message"]:
         rows.append([{"text": "Ответить", "callbackData": f"ticket:reply:{identifier}"}])
@@ -182,7 +186,7 @@ class VkTeamsNotifications:
             if account is None or ticket is None or not is_public_update(note.event_type, visibility, payload):
                 delivery.status = "skipped"
                 return
-            keyboard = _ticket_buttons(ticket)
+            keyboard = _ticket_buttons(ticket, self.settings.origin)
             if note.event_type == "chat_message":
                 message = await _support_message(session, ticket, payload)
                 if message is None:

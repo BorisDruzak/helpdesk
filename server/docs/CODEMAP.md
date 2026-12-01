@@ -256,8 +256,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   desktop app link. The requester cabinet checks the account link only when the
   authenticated session advertises VK Teams. The requester home and profile
   tests cover this through the session provider. The linked chat menu shows the
-  verified Helpdesk login and offers a direct web link. The `/login` command
-  starts a separate browser sign-in.
+  verified Helpdesk login, offers a direct web link and requests a fresh
+  browser sign-in link on demand. The `/login` command follows the same flow.
   Incoming chat messages move the interactive screen below the user's message
   and replace the old screen. Free-form messages outside search, creation or
   reply input show the main menu. Studio buttons use the current field options.
@@ -272,6 +272,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   step and stores uploads within the current Studio session scope. Existing
   tickets and replies use canonical requester scope. The ticket list opens on
   the first page, with closed tickets excluded before search and pagination.
+  Ticket history and notifications link to the authenticated requester detail
+  page through `presentation.py`.
   `notifications.py` delivers public updates from a transactional outbox governed
   by notification rules.
   Public support replies and requester-visible status changes are sent as

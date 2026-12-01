@@ -128,9 +128,15 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         )
     expired_menu = await chat(bob, "/menu")
     assert not draft_labels(expired_menu)
-    assert "недоступно" in (await chat(bob, "/open " + ticket.ticket_id)).text
+    denied = await chat(bob, "/open " + ticket.ticket_id)
+    assert "недоступно" in denied.text and not any("url" in button for row in denied.keyboard for button in row)
     opened = await chat(alice, "/open " + ticket.ticket_id)
     assert "reply-public" in opened.text and "reply-internal" not in opened.text
+    web_button = {
+        "text": "Открыть в Helpdesk",
+        "url": f"{SETTINGS.origin}/app/requester/tickets/{ticket.ticket_code}",
+    }
+    assert [web_button] in opened.keyboard
     assert "Напишите" in (await chat(alice, "/reply")).text
     assert "Ответ отправлен" in (await chat(alice, "Спасибо")).text
     async with sessions() as session:
@@ -152,6 +158,7 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
     api.delete_message.assert_not_awaited()
     assert len(sent) == 3
     assert all(chat_id == alice.chat_id and "reply-internal" not in text for chat_id, text, _ in sent)
+    assert all([web_button] in options["keyboard"] for _, _, options in sent)
     ticket_heading = f"Обращение {ticket.ticket_code} · {ticket.title}"
     (status_text, status_options), = ((text, options) for _, text, options in sent if "Стало:" in text)
     assert status_text.startswith(
@@ -174,7 +181,7 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         page = await chat(alice, callback=button_for(page, "Далее по сообщению"))
     assert "Конец ответа." in page.text
     keyboard = [button for row in public_reply[1]["keyboard"] for button in row]
-    buttons = {button["text"]: button["callbackData"] for button in keyboard}
+    buttons = {button["text"]: button["callbackData"] for button in keyboard if "callbackData" in button}
     assert buttons["Главное меню"] == "screen:menu"
     assert "недоступно" in (await chat(bob, callback=buttons["Ответить"])).text
     assert "reply-public" in (await chat(alice, callback=buttons["Открыть переписку"])).text
@@ -358,7 +365,8 @@ async def test_requester_can_close_or_reopen_the_current_resolution_in_vk_teams(
             call for call in api.send_text.await_args_list
             if call.args[0] == owner.chat_id and text in call.args[1]
         )
-        return {button["text"]: button["callbackData"] for row in sent.kwargs["keyboard"] for button in row}
+        return {button["text"]: button["callbackData"] for row in sent.kwargs["keyboard"]
+                for button in row if "callbackData" in button}
 
     notice_buttons = await buttons_from_notice("Проверьте решение.")
     confirm_from_notice = notice_buttons["Подтвердить и закрыть"]

@@ -140,10 +140,13 @@ async def test_bound_chat_stays_after_user_message_and_edits_on_click_after_relo
     await VkTeamsRunner(settings, test_engine, sessions)._handle(api, VkTeamsEvent(1, actor, text="/menu"))
     menu = {button["text"]: button for row in api.send_text.await_args.kwargs["keyboard"] for button in row}
     assert menu["Открыть веб-версию"] == {"text": "Открыть веб-версию", "url": ORIGIN + "/app"}
+    request_login = menu["Получить ссылку для входа"]
+    assert "url" not in request_login
     assert not any(label.startswith("Войти") for label in menu)
     assert "аккаунтом Helpdesk vk-screen." in api.send_text.await_args.args[1]
     restarted = VkTeamsRunner(settings, test_engine, sessions)
-    await restarted._handle(api, VkTeamsEvent(2, actor, text="/login"))
+    await restarted._handle(api, VkTeamsEvent(2, actor, callback_id="login-click",
+                                             callback_data=request_login["callbackData"]))
     confirmation = api.send_text.await_args.kwargs["keyboard"][0][0]
     assert confirmation["text"] == "Подтвердить в Helpdesk"
     assert urlsplit(confirmation["url"]).path == "/app/auth/vk-teams"
@@ -225,6 +228,9 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
             UiToken(token_hash=AuthTokensRepo.hash_token("http-fixture-user"), token_prefix="fixture", user_login="vk-http", actor_role="user"),
             UiToken(token_hash=AuthTokensRepo.hash_token("http-fixture-admin"), token_prefix="fixture", user_login="vk-http-admin", actor_role="admin"),
         ])
+        tickets = TicketEventsRepo(session)
+        own_ticket = await tickets.create_ticket(str(uuid4()), None, "Own ticket", "", requester_id="vk-http")
+        other_ticket = await tickets.create_ticket(str(uuid4()), None, "Other ticket", "", requester_id="vk-http-admin")
 
     async with TestClient(TestServer(app)) as client:
         assert (await client.post(API + "/start", headers={"Origin": "https://example.test"})).status == 403
@@ -276,8 +282,22 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
         api.send_text.assert_awaited_once()
 
         api.send_text.return_value = "login-repeat"
-        browser, body = await begin()
-        response = await client.post(API + "/complete", json=body, headers={"Origin": ORIGIN, "Cookie": f"{BROWSER_COOKIE}={browser}"})
+        menu = api.edit_text.await_args.kwargs["keyboard"]
+        login = next(button for row in menu for button in row if button["text"] == "Получить ссылку для входа")
+        event_id += 1
+        await restarted._handle(api, VkTeamsEvent(event_id, actor, callback_id="web-login",
+                                                  callback_data=login["callbackData"]))
+        handoff = urlsplit(api.send_text.await_args.kwargs["keyboard"][0][0]["url"])
+        landing = await client.get(handoff.path + "?" + handoff.query, allow_redirects=False)
+        assert landing.status == 303
+        cookie = landing.cookies[HANDOFF_COOKIE].value
+        headers = {"Origin": ORIGIN, "Cookie": f"{HANDOFF_COOKIE}={cookie}"}
+        preview = await client.post(API + "/inspect", json={}, headers=headers)
+        assert preview.status == 200
+        confirmation = (await preview.json())["data"]
+        assert confirmation["mode"] == "confirm"
+        body = {"confirmation_id": confirmation["confirmation_id"]}
+        response = await client.post(API + "/complete", json=body, headers=headers)
         assert response.status == 200
         api.delete_message.side_effect = VkTeamsApiError("network_error")
         await restarted._deliver_login_menus(api)
@@ -296,6 +316,11 @@ async def test_bound_exchange_requires_same_browser_and_authorizes_only_requeste
         assert (await response.json())["data"]["login_method"] == "vk_teams"
         response = await client.get(API + "/link", headers=user_headers)
         assert (await response.json())["data"]["connected"] is True
+        detail = "/api/web/requester/tickets/"
+        assert (await client.get(detail + own_ticket.ticket_code)).status == 401
+        response = await client.get(detail + own_ticket.ticket_code, headers=user_headers)
+        assert response.status == 200 and (await response.json())["data"]["ticket"]["title"] == "Own ticket"
+        assert (await client.get(detail + other_ticket.ticket_code, headers=user_headers)).status == 404
         assert (await client.get("/api/web/admin/vk-teams", headers=user_headers)).status == 403
         response = await client.get("/api/web/admin/vk-teams", headers={"Authorization": "Bearer http-fixture-admin"})
         report = (await response.json())["data"]
