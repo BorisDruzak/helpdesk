@@ -241,7 +241,7 @@ it("uses the selected invitation and asks for the code again after an uncertain 
   const requests = install({ failOnce: true, invitation: true });
   const initial = show();
   fireEvent.click(await screen.findByText("У меня есть приглашение"));
-  fireEvent.change(screen.getByLabelText("Код приглашения"), {target:{value:code}});
+  fireEvent.change(await screen.findByLabelText("Код приглашения"), {target:{value:code}});
   fireEvent.click(screen.getByRole("button", {name:"Проверить код"}));
   fireEvent.click(await screen.findByRole("button", {name:"Это моя запись"}));
   expect(screen.getByLabelText("Фамилия")).toHaveValue("Петров");
@@ -274,7 +274,7 @@ it("can explicitly start normal registration after a rejected invitation", async
   const requests = install({ invitation: true, rejectInvite: true });
   show();
   fireEvent.click(await screen.findByText("У меня есть приглашение"));
-  fireEvent.change(screen.getByLabelText("Код приглашения"), {target:{value:"a".repeat(43)}});
+  fireEvent.change(await screen.findByLabelText("Код приглашения"), {target:{value:"a".repeat(43)}});
   fireEvent.click(screen.getByRole("button", {name:"Проверить код"}));
   fireEvent.click(await screen.findByRole("button", {name:"Это моя запись"}));
   fireEvent.click(screen.getByRole("button", {name:"Продолжить"}));
