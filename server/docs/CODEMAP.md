@@ -252,7 +252,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   profile settings. `login_chat.py` tracks one confirmation message per private
   chat and schedules the main menu when the browser confirms a link or login.
   The web login screen reads VK Teams availability from the session capabilities
-  response. The requester cabinet checks the account link only when the
+  response. Its VK Teams button offers web messenger instructions and a separate
+  desktop app link. The requester cabinet checks the account link only when the
   authenticated session advertises VK Teams. The requester home and profile
   tests cover this through the session provider. The linked chat menu shows the
   verified Helpdesk login and offers a direct web link. The `/login` command

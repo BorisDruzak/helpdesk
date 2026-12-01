@@ -1,14 +1,11 @@
 import { expect, test } from "playwright/test";
 
-test("opens the bot from Helpdesk and confirms a private-chat handoff", async ({ page }) => {
+test("offers browser and app links and confirms a private-chat handoff", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   let confirmed = false;
-  let openedBot = false;
-  await page.route("https://teams.vk.com/profile/1011946761?start=hl_fixture", route => {
-    openedBot = true;
-    return route.fulfill({ body: "VK Teams fixture" });
-  });
+  const messenger = "https://app.workspace.vk.ru/messenger";
+  await page.context().route(messenger, route => route.fulfill({ body: "VK Teams fixture" }));
   await page.route("**/api/web/**", async route => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = {};
@@ -28,8 +25,17 @@ test("opens the bot from Helpdesk and confirms a private-chat handoff", async ({
   });
   await page.goto("/app/login");
   await page.getByRole("button", { name: "Войти через VK Teams" }).click();
-  await expect(page).toHaveURL(/teams\.vk\.com\/profile\/1011946761/);
-  expect(openedBot).toBe(true);
+  await expect(page).toHaveURL(/\/app\/login$/);
+  const browserLink = page.getByRole("link", { name: "Открыть VK Teams в браузере" });
+  await expect(page.getByText("1011946761", { exact: true })).toBeVisible();
+  await expect(page.getByText("/login", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Открыть приложение VK Teams" })).toHaveAttribute(
+    "href", "https://teams.vk.com/profile/1011946761?start=hl_fixture",
+  );
+  const [messengerTab] = await Promise.all([page.waitForEvent("popup"), browserLink.click()]);
+  await expect(messengerTab).toHaveURL(messenger);
+  await messengerTab.close();
+  await expect(page).toHaveURL(/\/app\/login$/);
   await page.goto("/app/auth/vk-teams#proof=fixture");
   await expect(page.getByText("employee", { exact: true })).toBeVisible();
   await expect(page).not.toHaveURL(/#proof/);

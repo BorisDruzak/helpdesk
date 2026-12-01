@@ -4,6 +4,8 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 
 const AUTH_API = "/api/web/session/vk-teams";
+const VK_TEAMS_WEB_MESSENGER = "https://app.workspace.vk.ru/messenger";
+const VK_TEAMS_LINK_CLASS = "block w-fit text-sm font-semibold text-brand-700 underline underline-offset-2";
 export const VK_TEAMS_LOGIN_PATH = "/app/login?vk_teams=1";
 const ERROR_TEXT: Record<string, string> = {
   VK_LOGIN_EXPIRED: "Ссылка истекла, уже использована или открыта в другом браузере. Запросите новую ссылку командой /login в боте.",
@@ -31,31 +33,51 @@ function post<T>(name: string, proof?: { fragment: string } | { confirmation_id:
 }
 
 export function VkTeamsLoginButton({ label = "Войти через VK Teams" }: { label?: string } = {}) {
-  const [launching, setLaunching] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [botUrl, setBotUrl] = useState<URL | null>(null);
   const [error, setError] = useState(false);
 
-  async function openBot() {
-    setLaunching(true);
+  async function toggleOptions() {
+    setExpanded(!expanded);
+    if (expanded) return;
+
+    setBotUrl(null);
     setError(false);
+    setLoading(true);
     try {
       const data = await post<{ bot_url: string }>("start");
       const url = new URL(data.bot_url);
       if (url.origin !== "https://teams.vk.com" || !/^\/profile\/\d+$/.test(url.pathname)) {
         throw new Error("invalid_bot_url");
       }
-      window.location.assign(url.href);
+      setBotUrl(url);
     } catch {
       setError(true);
     } finally {
-      setLaunching(false);
+      setLoading(false);
     }
   }
 
   return <div className="space-y-2">
-    <Button className="w-full" variant="outline" type="button" disabled={launching} onClick={() => void openBot()}>
-      {launching ? "Открываем VK Teams…" : label}
+    <Button className="w-full" variant="outline" type="button" aria-expanded={expanded} disabled={loading}
+      onClick={() => void toggleOptions()}>
+      {label}
     </Button>
-    {error ? <p role="alert" className="text-sm text-rose-700">Не удалось открыть бота VK Teams. Повторите попытку.</p> : null}
+    {expanded ? <div className="space-y-2 rounded-xl border border-border px-4 py-3 text-left">
+      <a className={VK_TEAMS_LINK_CLASS} href={VK_TEAMS_WEB_MESSENGER} target="_blank" rel="noopener noreferrer">
+        Открыть VK Teams в браузере
+      </a>
+      <p className="text-sm">
+        {botUrl ? <>Найдите бота по ID <strong>{botUrl.pathname.split("/").at(-1)}</strong></> : "Найдите бота Helpdesk"} и
+        отправьте <code>/login</code> в личном чате. Откройте ссылку из сообщения бота, чтобы подтвердить вход.
+      </p>
+      {loading ? <p role="status" className="text-sm">Готовим ссылку для приложения…</p> : null}
+      {error ? <p role="alert" className="text-sm text-rose-700">Не удалось подготовить ссылку для приложения VK Teams.</p> : null}
+      {botUrl ? <a className={VK_TEAMS_LINK_CLASS} href={botUrl.href} target="_blank" rel="noopener noreferrer">
+        Открыть приложение VK Teams
+      </a> : null}
+    </div> : null}
   </div>;
 }
 

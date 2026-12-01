@@ -9,13 +9,16 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-test("failure to open the bot keeps the normal login page available", async () => {
+test("failure to prepare an app link keeps the browser sign-in instructions available", async () => {
   const fetch = vi.fn().mockRejectedValueOnce(new Error("network failure"));
   vi.stubGlobal("fetch", fetch);
   render(<VkTeamsLoginButton />);
   fireEvent.click(await screen.findByRole("button", { name: "Войти через VK Teams" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось открыть бота VK Teams");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось подготовить ссылку для приложения");
+  expect(screen.getByRole("link", { name: "Открыть VK Teams в браузере" })).toHaveAttribute("href", "https://app.workspace.vk.ru/messenger");
+  expect(screen.getByText("/login", { exact: true })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Открыть приложение VK Teams" })).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: "Войти через VK Teams" })).toBeEnabled());
 });
 
