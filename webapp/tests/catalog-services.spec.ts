@@ -137,10 +137,24 @@ test("each service entrance opens its own map instead of another service map",as
  const firstMap={id:"s1",title:"Общая диагностика печати",service_code:"work",offering_full_code:"work.print",archived:false,status:"draft",entry_points:[{key:"paper",title:"Застряла бумага",target_block_id:"q"}]},secondMap={...secondDefinition,id:"s2",archived:false,status:"draft"};
  await page.route("**/api/web/admin/request-studio/catalog?**",route=>route.fulfill({json:{status:"success",data:{services:[{code:"work",public_title:"Рабочее место"}],categories:[],offerings:[state.offering,secondOffering],scenarios:[firstMap,secondMap],entries:[{offering:state.offering,scenarios:[firstMap],active_mode:"scenario",category_ids:[]},{offering:secondOffering,scenarios:[secondMap],active_mode:"scenario",category_ids:[]}],total:2,offset:0,limit:100}}}));
  await page.route("**/api/web/admin/request-studio/scenarios/s2",route=>route.fulfill({json:{status:"success",data:{scenario:secondMap,draft:{revision:1,definition:secondDefinition}}}}));
+ await page.route("**/api/web/admin/request-studio/scenarios/s2/publish-preview", route =>
+  route.fulfill({ json: { status: "success", data: {
+   revision: 1,
+   readiness: { can_publish: false, variants_checked: 0, issues: [] },
+   outcomes: [], diff: [],
+  } } }),
+ );
  page.on("request",request=>{if(/\/scenarios\/s[12]$/.test(new URL(request.url()).pathname))opened.push(new URL(request.url()).pathname.split("/").at(-1)!);});
  await page.goto("/app/admin/request-template-studio");const tree=page.getByRole("navigation",{name:"Категории услуг"});await tree.getByRole("button",{name:"↳ Не сканирует",exact:true}).click();
- await expect(page.locator('.react-flow__node[data-id="scan"] .studio-map-node')).toHaveClass(/is-selected/);await settings(page);await expect(page.getByLabel("Название услуги",{exact:true})).toHaveValue("Карта сканирования");await page.getByRole("button",{name:"Вернуться к карте"}).click();
- await page.getByRole("button",{name:"Каталог",exact:true}).click();await tree.getByRole("button",{name:"↳ Застряла бумага",exact:true}).click();await expect(page.locator('.react-flow__node[data-id="q"] .studio-map-node')).toHaveClass(/is-selected/);
+ await expect(page.locator('.react-flow__node[data-id="scan"] .studio-map-node')).toHaveClass(/is-selected/);
+ await settings(page);
+ const publication = page.getByRole("region", { name: "Публикация сценария" });
+ await expect(publication.getByLabel("Название услуги", { exact: true })).toHaveValue("Карта сканирования");
+ await expect(publication.getByText("Проверено исходов: 0.", { exact: true })).toBeVisible();
+ await publication.getByRole("button", { name: "Вернуться к карте", exact: true }).press("Enter");
+ const sections = page.getByRole("navigation", { name: "Разделы Студии" });
+ await sections.getByRole("button", { name: "Каталог", exact: true }).click();
+ await tree.getByRole("button",{name:"↳ Застряла бумага",exact:true}).click();await expect(page.locator('.react-flow__node[data-id="q"] .studio-map-node')).toHaveClass(/is-selected/);
  expect(opened).toEqual(["s2","s1"]);expect(state.writes).toHaveLength(0);expect(state.errors).toEqual([]);expect(state.failures).toEqual([]);
 });
 
