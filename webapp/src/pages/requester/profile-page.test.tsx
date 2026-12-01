@@ -1,8 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Link, RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SessionProvider, useSession } from "../../features/auth/session-provider";
 import { RequesterProfilePage } from "./profile-page";
 
 function jsonResponse(payload: unknown, status = 200) {
@@ -13,12 +13,6 @@ function jsonResponse(payload: unknown, status = 200) {
 }
 
 function renderProfilePage(initialEntry = "/app/requester/profile") {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, refetchOnWindowFocus: false },
-    },
-  });
-
   const page = (
     <>
       <Link to="/app/requester/devices">Устройства</Link>
@@ -35,10 +29,15 @@ function renderProfilePage(initialEntry = "/app/requester/profile") {
     { initialEntries: [initialEntry] },
   );
 
+  function AuthenticatedProfile() {
+    const { session } = useSession();
+    return session ? <RouterProvider router={router} /> : null;
+  }
+
   return render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+    <SessionProvider>
+      <AuthenticatedProfile />
+    </SessionProvider>,
   );
 }
 
@@ -48,6 +47,14 @@ afterEach(() => {
 });
 
 describe("RequesterProfilePage", () => {
+  it("offers to connect VK Teams when the session enables it", async () => {
+    installProfileMock({ vkTeamsEnabled: true });
+    renderProfilePage();
+
+    const integration = await screen.findByRole("region", { name: "VK Teams" });
+    expect(integration).toHaveTextContent("Подключить VK Teams");
+  });
+
   it("shows and preserves an existing archived department without offering it to new profiles", async () => {
     installProfileMock({archivedDepartment:true});
     renderProfilePage();
@@ -58,7 +65,7 @@ describe("RequesterProfilePage", () => {
     expect(screen.getByRole("option",{name:"Исторический отдел"})).toBeDisabled();
   });
   it("renders a safe read mode without provider, verified or Registry status details", async () => {
-    installProfileMock();
+    const fetchMock = installProfileMock();
     renderProfilePage();
 
     expect(await screen.findByRole("heading", { name: "Профиль" })).toBeInTheDocument();
@@ -70,6 +77,7 @@ describe("RequesterProfilePage", () => {
     expect(screen.queryByText(/verified/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/provider/i)).not.toBeInTheDocument();
     expect(screen.queryByText("active")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain("/api/web/session/vk-teams/link");
   });
 
   it("renders account login and active device links from requester profile detail", async () => {
@@ -158,9 +166,29 @@ describe("RequesterProfilePage", () => {
   });
 });
 
-function installProfileMock({ complete = true, archivedDepartment = false }: { complete?: boolean; archivedDepartment?: boolean } = {}) {
+function installProfileMock({
+  complete = true,
+  archivedDepartment = false,
+  vkTeamsEnabled = false,
+}: { complete?: boolean; archivedDepartment?: boolean; vkTeamsEnabled?: boolean } = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url === "/api/web/session/me") {
+      return jsonResponse({
+        status: "success",
+        data: {
+          user_login: "ivan.account@example.test",
+          actor_role: "user",
+          auth_type: "ui_token",
+          vk_teams_enabled: vkTeamsEnabled,
+          default_workspace: "requester",
+          available_workspaces: ["requester"],
+        },
+      });
+    }
+    if (vkTeamsEnabled && url === "/api/web/session/vk-teams/link") {
+      return jsonResponse({ status: "success", data: { enabled: true, connected: false } });
+    }
     if (url === "/api/web/requester/profile") {
       if (init?.method === "PUT") {
         return jsonResponse({

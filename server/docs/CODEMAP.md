@@ -247,9 +247,10 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   chat and schedules the main menu when the browser confirms a link or login.
   The web login screen reads VK Teams availability from the session capabilities
   response. The requester cabinet checks the account link only when the
-  authenticated session advertises VK Teams. The linked chat menu shows the
-  verified Helpdesk login and offers
-  a direct web link. The `/login` command starts a separate browser sign-in.
+  authenticated session advertises VK Teams. The requester home and profile
+  tests cover this through the session provider. The linked chat menu shows the
+  verified Helpdesk login and offers a direct web link. The `/login` command
+  starts a separate browser sign-in.
   Incoming chat messages move the interactive screen below the user's message
   and replace the old screen. Free-form messages outside search, creation or
   reply input show the main menu. Studio buttons use the current field options.
