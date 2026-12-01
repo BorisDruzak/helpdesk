@@ -179,7 +179,9 @@ async def test_bff_pkce_cookie_replay_revocation_migration_and_no_password_bypas
         return web.json_response({"actor": request["auth_context"].actor_id})
     app.router.add_get("/api/protected", protected)
     async with TestClient(TestServer(app)) as browser:
-        start = await browser.get("/api/web/session/oidc/login", allow_redirects=False)
+        return_path = "/app/login?vk_teams=1" if role == "user" else "/app"
+        next_path = return_path if role == "user" else "https://example.test/"
+        start = await browser.get("/api/web/session/oidc/login", params={"next": next_path}, allow_redirects=False)
         assert start.status == 302
         query = parse_qs(urlsplit(start.headers["Location"]).query)
         assert query["code_challenge_method"] == ["S256"]
@@ -188,7 +190,7 @@ async def test_bff_pkce_cookie_replay_revocation_migration_and_no_password_bypas
         callback = "/api/web/session/oidc/callback?" + "state=" + query["state"][0] + "&code=issued-code"
         cookies = {"Cookie": oidc.FLOW_COOKIE + "=" + start.cookies[oidc.FLOW_COOKIE].value}
         done = await browser.get(callback, headers=cookies, allow_redirects=False)
-        assert done.status == 302 and done.headers["Location"] == "/app"
+        assert done.status == 302 and done.headers["Location"] == return_path
         cookie = done.cookies[WEB_SESSION_COOKIE_NAME]
         assert cookie["httponly"] and cookie["secure"] and cookie["samesite"] == "Lax"
         assert "provider-access-secret" not in done.headers.get("Set-Cookie", "")

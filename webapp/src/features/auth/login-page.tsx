@@ -8,7 +8,7 @@ import { requestPasswordReset, WebSessionApiError } from "./api";
 import { useSession } from "./session-provider";
 import { resolveNextWorkspacePath } from "./workspace-access";
 import { useSessionCapabilities } from "./use-session-capabilities";
-import { VkTeamsLoginButton } from "./vk-teams-login";
+import { VK_TEAMS_LOGIN_PATH, VkTeamsConfirmation, VkTeamsConfirmPage, VkTeamsLoginButton } from "./vk-teams-login";
 import { safeWorktimeContinuation } from "./worktime-navigation";
 
 function resolveNextPath(nextParam: string | null, session: ReturnType<typeof useSession>["session"]) {
@@ -62,12 +62,18 @@ export function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPasswordResetSubmitting, setIsPasswordResetSubmitting] = useState(false);
 
-  const nextPath = resolveNextPath(searchParams.get("next"), session);
+  const vkTeamsHandoff = searchParams.get("vk_teams") === "1";
+  const nextParam = searchParams.get("next");
+  const nextPath = resolveNextPath(nextParam, session);
+  const continuation = vkTeamsHandoff ? VK_TEAMS_LOGIN_PATH : nextParam;
+  const oidcSearch = continuation && (vkTeamsHandoff || safeWorktimeContinuation(continuation))
+    ? "?" + new URLSearchParams({ next: continuation }).toString()
+    : "";
   const registrationComplete = searchParams.get("registered") === "1";
   const ssoError = ssoErrorMessage(searchParams.get("sso_error"));
 
   if (status === "authenticated") {
-    return <Navigate replace to={nextPath} />;
+    return vkTeamsHandoff ? <VkTeamsConfirmPage onLoginPage /> : <Navigate replace to={nextPath} />;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -81,7 +87,7 @@ export function LoginPage() {
         password: passwordValue
       });
 
-      navigate(resolveNextPath(searchParams.get("next"), nextSession), { replace: true });
+      navigate(vkTeamsHandoff ? VK_TEAMS_LOGIN_PATH : resolveNextPath(nextParam, nextSession), { replace: true });
     } catch (error) {
       if (error instanceof WebSessionApiError) {
         setErrorMessage(error.message);
@@ -185,15 +191,17 @@ export function LoginPage() {
 
             {ssoError ? <p role="alert" className="rounded-[1rem] bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-700">{ssoError}</p> : null}
 
+            {vkTeamsHandoff && status === "anonymous" ? <VkTeamsConfirmation context="login" /> : null}
+
             {capabilities?.sso_enabled ? <div className="space-y-3">
-              <a className="flex min-h-12 items-center justify-center rounded-pill bg-brand-700 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-brand-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700" href={'/api/web/session/oidc/login'+(safeWorktimeContinuation(searchParams.get('next')) ? '?'+new URLSearchParams({next:searchParams.get('next')!}).toString() : '')}>
+              <a className="flex min-h-12 items-center justify-center rounded-pill bg-brand-700 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-brand-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700" href={"/api/web/session/oidc/login" + oidcSearch}>
                 Войти через AD
               </a>
               <p className="text-center text-sm text-slate-600">Используйте свою доменную учётную запись.</p>
               <p className="text-center text-sm text-slate-500">Или используйте существующий логин и пароль</p>
             </div> : null}
 
-            {capabilities?.vk_teams_enabled ? <VkTeamsLoginButton /> : null}
+            {capabilities?.vk_teams_enabled && !vkTeamsHandoff ? <VkTeamsLoginButton /> : null}
 
             <form className="space-y-5" onSubmit={handleSubmit}>
               {registrationComplete ? (
@@ -275,7 +283,7 @@ export function LoginPage() {
               ) : null}
               {registrationEnabled === true ? <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
                 <span>Еще нет аккаунта?</span>
-                <Link className="font-semibold text-brand-700 hover:text-brand-900" to={registerPath(searchParams.get("next"))}>
+                <Link className="font-semibold text-brand-700 hover:text-brand-900" to={registerPath(continuation)}>
                   Создать аккаунт
                 </Link>
               </div> : <p role="status" className="border-t border-border pt-3">{registrationEnabled === null

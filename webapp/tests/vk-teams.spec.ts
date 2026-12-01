@@ -39,6 +39,95 @@ test("opens the bot from Helpdesk and confirms a private-chat handoff", async ({
   expect(errors).toEqual([]);
 });
 
+for (const flow of ["password", "registration", "authenticated", "linked"] as const) {
+  test(`VK Teams handoff uses the standard login page with ${flow}`, async ({ page }) => {
+    const errors: string[] = [];
+    let authenticated = flow === "authenticated";
+    let registered = false;
+    let confirmed = false;
+    const user = {
+      user_login: "employee", actor_role: "user", auth_type: "ui_token",
+      default_workspace: "requester", available_workspaces: ["requester"],
+      permissions: ["workspace.requester.view"],
+    };
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/api/web/**", async route => {
+      const { pathname } = new URL(route.request().url());
+      let data: unknown = {};
+      if (pathname === "/api/web/session/vk-teams/open") {
+        return route.fulfill({ status: 303, headers: { Location: "/app/login?vk_teams=1" } });
+      }
+      if (pathname === "/api/web/session/me") data = authenticated ? user : null;
+      if (pathname === "/api/web/session/capabilities") data = {
+        self_registration_enabled: true, sso_enabled: true, vk_teams_enabled: true,
+      };
+      if (pathname === "/api/web/session/registration-options") data = {
+        departments: [{ value: "it", label: "ИТ" }], profile_schema: { fields: [] },
+      };
+      if (pathname === "/api/web/session/register-requester") {
+        registered = true;
+        data = { user_login: user.user_login, actor_role: "user", profile_complete: true };
+      }
+      if (pathname === "/api/web/session/login") {
+        authenticated = true;
+        data = user;
+      }
+      if (pathname === "/api/web/session/vk-teams/inspect") {
+        expect(route.request().postDataJSON()).toEqual({});
+        const confirmable = authenticated || flow === "linked";
+        data = {
+          mode: confirmable ? "confirm" : "existing_login_required",
+          confirmation_id: "fixture-intent", vk_user_id: "1234", user_login: confirmable ? user.user_login : null,
+        };
+      }
+      if (pathname === "/api/web/session/vk-teams/complete") {
+        expect(route.request().postDataJSON()).toEqual({ confirmation_id: "fixture-intent" });
+        expect(authenticated || flow === "linked").toBe(true);
+        authenticated = true;
+        confirmed = true;
+        data = { signed_in: flow === "linked", connected: true };
+      }
+      await route.fulfill({ json: { status: "success", data } });
+    });
+
+    await page.goto("/api/web/session/vk-teams/open");
+    const login = /\/app\/login\?vk_teams=1$/;
+    await expect(page).toHaveURL(login);
+    if (flow === "password" || flow === "registration") {
+      await expect(page.getByRole("link", { name: "Создать аккаунт" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Войти через VK Teams" })).toHaveCount(0);
+      const sso = page.getByRole("link", { name: "Войти через AD" });
+      await expect(sso).toHaveAttribute("href", "/api/web/session/oidc/login?next=%2Fapp%2Flogin%3Fvk_teams%3D1");
+    }
+    if (flow === "password") {
+      await page.getByLabel("Логин", { exact: true }).fill("employee");
+      await page.getByLabel("Пароль", { exact: true }).fill("fixture-password");
+      await page.getByRole("button", { name: "Войти", exact: true }).click();
+    }
+    if (flow === "registration") {
+      await page.getByRole("link", { name: "Создать аккаунт" }).click();
+      await expect(page.getByRole("heading", { name: "Регистрация сотрудника" })).toBeVisible();
+      await page.getByLabel("Фамилия", { exact: true }).fill("Иванов");
+      await page.getByLabel("Имя", { exact: true }).fill("Иван");
+      await page.getByRole("button", { name: "Продолжить", exact: true }).click();
+      await page.getByRole("combobox", { name: "Отдел" }).click();
+      await page.getByRole("option", { name: "ИТ", exact: true }).click();
+      await page.getByLabel("Телефон или внутренний номер", { exact: true }).fill("1234");
+      await page.getByRole("button", { name: "Продолжить", exact: true }).click();
+      await page.getByLabel("Пароль", { exact: true }).fill("fixture-password-123");
+      await page.getByLabel("Повторите пароль", { exact: true }).fill("fixture-password-123");
+      await page.getByRole("button", { name: "Зарегистрироваться", exact: true }).click();
+    }
+    await expect(page).toHaveURL(login);
+    await expect(page.getByText("employee", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+    await expect(page).toHaveURL(/\/app\/requester/);
+    expect(registered).toBe(flow === "registration");
+    expect(confirmed).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
 test("administrator can inspect saved accounts and error history", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

@@ -16,7 +16,7 @@ from vk_teams.accounts import SESSION_TTL, VkTeamsAccounts
 from vk_teams.config import SETTINGS_KEY, VkTeamsSettings
 from vk_teams.identity import LOGIN_TTL, VkTeamsIdentityRepo
 from vk_teams.login_chat import queue_login_menu
-from vk_teams.login_links import CONFIRM_PATH, browser_link, parse_login_fragment
+from vk_teams.login_links import VK_TEAMS_LOGIN_PATH, browser_link, parse_login_fragment
 
 
 BROWSER_COOKIE = "__Host-helpdesk_vk_login"
@@ -90,7 +90,7 @@ async def handle_vk_teams_open(request):
     if proof is None:
         return _reply(error="VK_LOGIN_INVALID", status=400)
     response = web.Response(status=303, headers={
-        "Location": settings.origin + CONFIRM_PATH,
+        "Location": settings.origin + VK_TEAMS_LOGIN_PATH,
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer",
     })

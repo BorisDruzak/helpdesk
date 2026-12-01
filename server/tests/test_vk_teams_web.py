@@ -73,7 +73,7 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
 
 
 @pytest.mark.no_db
-async def test_open_link_redirects_into_the_existing_confirmation_without_claiming_the_code():
+async def test_open_link_redirects_into_standard_login_without_claiming_the_code():
     app = web.Application(middlewares=[auth_middleware])
     app[SETTINGS_KEY] = VkTeamsSettings("123", ORIGIN, "fixture-value", link_handoff_enabled=True)
     setup_routes(app)
@@ -89,8 +89,8 @@ async def test_open_link_redirects_into_the_existing_confirmation_without_claimi
             assert cookie["path"] == "/" and cookie["max-age"] == "300"
             assert cookie.value == fields["intent"] + "." + fields["proof"]
             target = urlsplit(res.headers["Location"])
-            assert target.netloc == "helpdesk.example.test" and target.path == "/app/auth/vk-teams"
-            assert not target.query and not target.fragment
+            assert target.netloc == "helpdesk.example.test" and target.path == "/app/login"
+            assert target.query == "vk_teams=1" and not target.fragment
         invalid = await client.get(API + "/open", params={**fields, "next": "https://example.test"}, allow_redirects=False)
         assert invalid.status == 400
 

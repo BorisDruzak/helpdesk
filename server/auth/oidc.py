@@ -24,6 +24,7 @@ from app.db.models import ConfirmedIdentityBinding, OidcFlow, OidcSession, UiTok
 from auth.identity import IdentityError, IdentityService, parse_identity
 from auth.middleware import WEB_SESSION_COOKIE_NAME
 from auth.rate_limit import check_rate_limit, client_ip
+from vk_teams.login_links import VK_TEAMS_LOGIN_PATH
 
 FLOW_COOKIE = "__Host-helpdesk_oidc_flow"
 FLOW_TTL = 300
@@ -183,7 +184,13 @@ async def validate_oidc_session(session, token_record, user, *, raise_unavailabl
         return False
 
 
-def _error(code, status, *, request=None):
+def _oidc_return_path(value: str | None) -> str:
+    from auth.worktime_handoff import safe_worktime_continuation
+
+    return VK_TEAMS_LOGIN_PATH if value == VK_TEAMS_LOGIN_PATH else safe_worktime_continuation(value)
+
+
+def _error(code, status, *, request=None, return_path=None):
     if request is not None and "text/html" in request.headers.get("Accept", "").lower():
         # Browser navigation needs a document. Only local constants may enter
         # this fixed URL; provider messages and return targets never do.
@@ -198,7 +205,10 @@ def _error(code, status, *, request=None):
             "oidc_disabled": "oidc_disabled",
             "oidc_unavailable": "oidc_unavailable",
         }.get(code, "oidc_authentication_failed")
-        response = web.HTTPFound("/app/login?" + urlencode({"sso_error": browser_code}),
+        params = {"sso_error": browser_code}
+        if return_path == VK_TEAMS_LOGIN_PATH:
+            params["vk_teams"] = "1"
+        response = web.HTTPFound("/app/login?" + urlencode(params),
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         response.del_cookie(FLOW_COOKIE, path="/", secure=True, httponly=True, samesite="Lax")
         return response
@@ -206,10 +216,11 @@ def _error(code, status, *, request=None):
 
 
 async def handle_oidc_login(request):
+    next_path = _oidc_return_path(request.query.get("next"))
     if not config.OIDC_ENABLED:
-        return _error("oidc_disabled", 404, request=request)
+        return _error("oidc_disabled", 404, request=request, return_path=next_path)
     if not check_rate_limit("oidc_login", client_ip(request), limit=10, window_seconds=60):
-        return _error("rate_limited", 429, request=request)
+        return _error("rate_limited", 429, request=request, return_path=next_path)
     try:
         meta = await metadata()
         nonce, verifier, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(48), secrets.token_urlsafe(32)
@@ -218,8 +229,6 @@ async def handle_oidc_login(request):
             url, state = client.create_authorization_url(meta["authorization_endpoint"], code_verifier=verifier, **options)
         async with get_session() as session:
             now = datetime.now(timezone.utc)
-            from auth.worktime_handoff import safe_worktime_continuation
-            next_path=safe_worktime_continuation(request.query.get('next'))
             await session.execute(delete(OidcFlow).where(OidcFlow.expires_at <= now))
             session.add(OidcFlow(state_hash=digest(state), browser_hash=digest(browser), nonce=nonce,
                 verifier_encrypted=_cipher().encrypt(verifier.encode()).decode(), expires_at=now + timedelta(seconds=FLOW_TTL),return_path=next_path))
@@ -228,7 +237,7 @@ async def handle_oidc_login(request):
         response.set_cookie(FLOW_COOKIE, browser, secure=True, httponly=True, samesite="Lax", path="/", max_age=FLOW_TTL)
         return response
     except Exception:
-        return _error("oidc_unavailable", 503, request=request)
+        return _error("oidc_unavailable", 503, request=request, return_path=next_path)
 
 
 async def handle_oidc_callback(request):
@@ -242,6 +251,7 @@ async def handle_oidc_callback(request):
     state, code, browser = request.query["state"], request.query["code"], request.cookies.get(FLOW_COOKIE, "")
     if not state or len(state) > 256 or not code or len(code) > 4096 or not browser or len(browser) > 256:
         return _error("invalid_oidc_callback", 400, request=request)
+    return_path = None
     try:
         _configured()
         async with get_session() as session:
@@ -251,6 +261,7 @@ async def handle_oidc_callback(request):
             await session.commit()
         if flow is None:
             return _error("invalid_or_replayed_oidc_state", 400, request=request)
+        return_path = _oidc_return_path(getattr(flow, "return_path", None))
         meta = await metadata()
         async with oauth_client(state=state) as client:
             token = await client.fetch_token(meta["token_endpoint"], authorization_response=config.OIDC_REDIRECT_URI + "?" + urlencode({"state": state, "code": code}),
@@ -259,7 +270,7 @@ async def handle_oidc_callback(request):
         claims = validate_id_token(token["id_token"], await _json(meta["jwks_uri"]), flow.nonce, access_token)
         expires_at = min(float(claims["exp"]), float(token["expires_at"]), time.time() + SESSION_TTL)
         if not math.isfinite(expires_at) or expires_at <= time.time():
-            return _error("oidc_token_expired", 401, request=request)
+            return _error("oidc_token_expired", 401, request=request, return_path=return_path)
         async with get_session() as session:
             service = IdentityService(session)
             binding = await service.resolve_binding(claims["iss"], claims["sub"], claims[config.OIDC_AD_GUID_CLAIM])
@@ -268,9 +279,9 @@ async def handle_oidc_callback(request):
             acr = claims.get("acr")
             sid = claims.get("sid")
             if sid is not None and (not isinstance(sid, str) or len(sid) > 255):
-                return _error("invalid_oidc_sid", 401, request=request)
+                return _error("invalid_oidc_sid", 401, request=request, return_path=return_path)
             if not await _introspect(meta, access_token, binding, sid):
-                return _error("oidc_session_inactive", 401, request=request)
+                return _error("oidc_session_inactive", 401, request=request, return_path=return_path)
             # Persist both records in one transaction: bypass every dev/memory fallback.
             raw = secrets.token_hex(32)
             expiry = datetime.fromtimestamp(expires_at, timezone.utc)
@@ -284,15 +295,14 @@ async def handle_oidc_callback(request):
                 nonce=flow.nonce, expires_at=expiry, max_expires_at=max_expiry, acr=acr))
             service._audit(binding, "sso_login_succeeded", user.user_login)
             await session.commit()
-        from auth.worktime_handoff import safe_worktime_continuation
-        response = web.HTTPFound(safe_worktime_continuation(getattr(flow,"return_path","/app")), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        response = web.HTTPFound(return_path, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         response.set_cookie(WEB_SESSION_COOKIE_NAME, raw, secure=True, httponly=True, samesite="Lax", path="/", max_age=max(1, int(max_expiry.timestamp() - time.time())))
         response.del_cookie(FLOW_COOKIE, path="/", secure=True, httponly=True, samesite="Lax")
         return response
     except IdentityError as exc:
-        return _error(exc.code, exc.status, request=request)
+        return _error(exc.code, exc.status, request=request, return_path=return_path)
     except Exception:
-        return _error("oidc_authentication_failed", 503, request=request)
+        return _error("oidc_authentication_failed", 503, request=request, return_path=return_path)
 
 
 async def handle_oidc_logout(request):

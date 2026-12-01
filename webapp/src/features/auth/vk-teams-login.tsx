@@ -4,8 +4,9 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 
 const AUTH_API = "/api/web/session/vk-teams";
+export const VK_TEAMS_LOGIN_PATH = "/app/login?vk_teams=1";
 const ERROR_TEXT: Record<string, string> = {
-  VK_LOGIN_EXPIRED: "Ссылка истекла, уже использована или открыта в другом браузере. Начните вход заново.",
+  VK_LOGIN_EXPIRED: "Ссылка истекла, уже использована или открыта в другом браузере. Запросите новую ссылку командой /login в боте.",
   VK_ACCOUNT_MISMATCH: "Этот профиль VK Teams связан с другой учётной записью Helpdesk.",
   VK_LINK_UNAVAILABLE: "Не удалось привязать этот профиль. Проверьте текущую привязку или обратитесь в поддержку.",
   VK_ROLE_UNAVAILABLE: "Этот способ доступен в кабинете сотрудника.",
@@ -65,15 +66,22 @@ type LoginPreview = {
   user_login: string | null;
 };
 
-export function VkTeamsConfirmPage() {
-  const [fragment, setFragment] = useState(() => window.location.hash);
+export function VkTeamsConfirmPage({ onLoginPage = false }: { onLoginPage?: boolean } = {}) {
+  return <main className="flex min-h-screen items-center justify-center bg-app px-4 py-8">
+    <VkTeamsConfirmation context={onLoginPage ? "authenticated" : "legacy"} />
+  </main>;
+}
+
+export function VkTeamsConfirmation({ context }: { context: "legacy" | "login" | "authenticated" }) {
+  const legacy = context === "legacy";
+  const [fragment, setFragment] = useState(() => legacy ? window.location.hash : "");
   const [preview, setPreview] = useState<LoginPreview | null>(null);
   const [phase, setPhase] = useState<"code" | "loading" | "ready" | "submitting" | "error">("loading");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
+    if (legacy && window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
     let current = true;
     void post<LoginPreview>("inspect", fragment ? { fragment } : undefined).then(data => {
       if (!current) return;
@@ -82,15 +90,17 @@ export function VkTeamsConfirmPage() {
     }).catch((reason: unknown) => {
       if (!current) return;
       const code = reason instanceof Error ? reason.message : "";
-      if (!fragment && code === "VK_LOGIN_INVALID") {
+      if (legacy && !fragment && code === "VK_LOGIN_INVALID") {
         setPhase("code");
         return;
       }
-      setError(ERROR_TEXT[code] ?? "Не удалось проверить ссылку на вход.");
+      setError(!legacy && code === "VK_LOGIN_INVALID"
+        ? "Откройте свежую ссылку из личного чата с ботом VK Teams."
+        : ERROR_TEXT[code] ?? "Не удалось проверить ссылку на вход.");
       setPhase("error");
     });
     return () => { current = false; };
-  }, [attempt, fragment]);
+  }, [attempt, fragment, legacy]);
 
   function checkCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -131,12 +141,13 @@ export function VkTeamsConfirmPage() {
     }
   }
 
-  return <main className="flex min-h-screen items-center justify-center bg-app px-4 py-8">
+  const Heading = context === "login" ? "h3" : "h1";
+  return (
     <section className="surface-panel w-full max-w-md space-y-4 px-6 py-8" aria-labelledby="vk-login-title">
-      <h1 id="vk-login-title" className="text-2xl font-semibold">Вход через VK Teams</h1>
+      <Heading id="vk-login-title" className="text-2xl font-semibold">Вход через VK Teams</Heading>
       {phase === "loading" ? <p role="status">Проверяем ссылку…</p> : null}
       {error ? <p role="alert" className="text-sm text-rose-700">{error}</p> : null}
-      {phase === "code" || phase === "error" ? <form method="post" className="space-y-3" onSubmit={checkCode}>
+      {legacy && (phase === "code" || phase === "error") ? <form method="post" className="space-y-3" onSubmit={checkCode}>
         <p id="vk-code-help" className="text-sm">Скопируйте одноразовый код из личного чата с ботом. Чтобы получить новый код, отправьте боту /login.</p>
         <label htmlFor="vk-login-code" className="block text-sm font-medium">Одноразовый код</label>
         <Input id="vk-login-code" name="code" type="password" autoComplete="off" maxLength={76} required
@@ -146,19 +157,24 @@ export function VkTeamsConfirmPage() {
       {preview && !error ? <>
         <p className="text-sm">Профиль VK Teams <strong className="break-all">{preview.vk_user_id}</strong></p>
         {preview.user_login ? <p className="text-sm">Учётная запись Helpdesk <strong>{preview.user_login}</strong></p> : null}
-        {preview.mode === "existing_login_required" ? <>
+        {preview.mode === "existing_login_required" && legacy ? <>
           <p className="text-sm">Войдите в Helpdesk в новой вкладке, затем вернитесь сюда.</p>
           <div className="flex flex-wrap items-center gap-3">
             <a href="/app/login" target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-brand-700 underline">Открыть страницу входа</a>
             <Button type="button" variant="outline" disabled={phase !== "ready"} onClick={retry}>Я вошёл</Button>
           </div>
-        </> : <Button type="button" disabled={phase !== "ready"} onClick={() => void confirm()}>
+        </> : null}
+        {preview.mode === "existing_login_required" && !legacy ? <p className="text-sm">
+          Войдите в Helpdesk, чтобы подтвердить привязку VK Teams в этой вкладке.
+        </p> : null}
+        {preview.mode === "confirm" ? <Button type="button" disabled={phase !== "ready"} onClick={() => void confirm()}>
           {phase === "submitting" ? "Подтверждаем…" : "Подтвердить"}
-        </Button>}
+        </Button> : null}
       </> : null}
-      <a href="/app/login" className="block text-sm text-brand-700">Вернуться ко входу</a>
+      {legacy ? <a href="/app/login" className="block text-sm text-brand-700">Вернуться ко входу</a> : null}
+      {context === "authenticated" ? <a href="/app" className="block text-sm text-brand-700">Перейти в кабинет</a> : null}
     </section>
-  </main>;
+  );
 }
 
 export type VkTeamsDashboard = {

@@ -14,6 +14,7 @@ _PROOF = re.compile(r"[A-Za-z0-9_-]{43}")
 _START = re.compile(r"/start hl_([0-9a-f]{32})")
 CONFIRM_PATH = "/app/auth/vk-teams"
 HANDOFF_PATH = "/api/web/session/vk-teams/open"
+VK_TEAMS_LOGIN_PATH = "/app/login?vk_teams=1"
 
 
 @dataclass(frozen=True, slots=True)

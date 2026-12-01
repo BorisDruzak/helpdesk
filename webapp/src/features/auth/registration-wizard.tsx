@@ -15,7 +15,7 @@ import { clearRegistrationAttempt, clearPendingRegistrationSubmission, confirmRe
 
 const INVITATION_CONFIRMATION_ERROR = "Подтвердите запись сотрудника или сверните блок приглашения.";
 
-export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
+export function RegistrationWizard({switchAccount, returnPath = "/app/requester"}: {switchAccount:boolean; returnPath?:string}) {
   const navigate = useNavigate();
   const {login,logout,status} = useSession();
   const [attempt,setAttempt] = useState<RegistrationAttempt | null>(() => {try {return registrationAttempt();} catch {return null;}});
@@ -104,7 +104,7 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
       }
       await login({login:actual,password});
       clearRegistrationAttempt();
-      navigate("/app/requester",{replace:true,state:{registrationCompleted:true}});
+      navigate(returnPath,{replace:true,state:{registrationCompleted:true}});
     } catch(cause) {
       const retry = !(cause instanceof WebSessionApiError) || cause.status >= 500;
       setUncertain(retry);

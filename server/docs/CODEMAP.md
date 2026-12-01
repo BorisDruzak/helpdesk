@@ -235,9 +235,12 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
 - `vk_teams/` owns the opt-in cloud bot. `web_api/vk_teams_handlers.py` exposes
   the browser handoff at `/api/web/session/vk-teams` and the administrator
   snapshot at `/api/web/admin/vk-teams`. One-use proofs expire after five
-  minutes. The opt-in `/api/web/session/vk-teams/open` redirects into the
-  existing confirmation flow without claiming the proof. A short-lived
-  HttpOnly cookie carries the proof across confirmation page reloads. The proxy
+  minutes. The opt-in `/api/web/session/vk-teams/open` redirects to
+  `/app/login?vk_teams=1` without claiming the proof. A short-lived HttpOnly
+  cookie carries the proof through requester registration, password sign-in,
+  or a successful domain sign-in. Registration and OIDC accept this fixed
+  return path so the employee can confirm the link on the login page. An
+  already signed-in employee sees confirmation before opening the cabinet. The proxy
   and HTTP error boundary omit credential-bearing request parameters. A
   private-chat code can submit the same proof when neither the cookie nor a
   legacy fragment is available. `auth/service.py`
