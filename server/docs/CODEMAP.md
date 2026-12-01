@@ -859,6 +859,10 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   profile/device readiness, preserving consent decisions and no-device form policies.
   `components/shell/requester-sidebar.tsx` and `requester-shell.css` scope the light
   navigation to requesters; the shared shell keeps staff workspace switching available.
+- The КООРДИНАТА requester brand is defined by the white/gold sign-in emblem in
+  `webapp/src/assets` and the compact green/gold mark in `webapp/public/favicon.svg`.
+  The login styles are in `webapp/src/features/auth/login-page.css`; the requester
+  sidebar and mobile topbar link back to the requester dashboard.
 - Requester preview/create carry explicit `device_scope: none` through
   `TicketContextBuilder`; optional device selection cannot silently fall back to
   the primary computer. Ticket Endpoint snapshots require an exact Registry

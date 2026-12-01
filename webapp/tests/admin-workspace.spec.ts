@@ -22,10 +22,10 @@ test("администратор видит отдельные пункты admi
   await mockEndpointFleet(page);
   await page.goto("/app/admin");
 
-  await expect(page.getByRole("heading", { name: "Добро пожаловать" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Вход в систему" })).toBeVisible();
 
   await page.getByLabel("Логин").fill("admin");
-  await page.getByLabel("Пароль").fill("secret");
+  await page.getByLabel("Пароль", { exact: true }).fill("secret");
   await page.getByRole("button", { name: "Войти" }).click();
 
   await expect(page).toHaveURL(/\/app\/admin$/);

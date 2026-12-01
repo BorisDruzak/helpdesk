@@ -78,7 +78,7 @@ test(`employee navigation links to ${new URL(target).hostname} and SSO logout po
   await expect(page.getByRole("heading", { name: "Мои обращения" })).toBeVisible();
   await page.getByLabel("Меню профиля", { exact: true }).click();
   await page.getByRole("button", { name: "Выйти", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Добро пожаловать" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Вход в систему" })).toBeVisible();
   expect(logoutMethod).toBe("POST");
   expect(logoutDocument).toBe(true);
   expect(errors).toEqual([]);

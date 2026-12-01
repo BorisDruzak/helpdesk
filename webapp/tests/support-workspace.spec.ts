@@ -10,10 +10,10 @@ async function loginSupport(page: Page) {
   await page.goto("/app/support");
 
   await expect(page).toHaveURL(/\/app\/login/);
-  await expect(page.getByRole("heading", { name: "Добро пожаловать" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Вход в систему" })).toBeVisible();
 
   await page.getByLabel("Логин").fill("support");
-  await page.getByLabel("Пароль").fill("secret");
+  await page.getByLabel("Пароль", { exact: true }).fill("secret");
   await page.getByRole("button", { name: "Войти" }).click();
 }
 

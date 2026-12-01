@@ -11,7 +11,7 @@ const DEFAULT_BASE_URL =
   process.env.REMOTE_SMOKE_BASE_URL ??
   "https://example.test:9443";
 const DEFAULT_OUT_DIR = path.resolve("..", "artifacts", "browser_live_validation", "live-behavior-suite");
-const RUSSIAN_TITLE = "pc_client — рабочие места";
+const RUSSIAN_TITLE = "КООРДИНАТА — служба поддержки";
 
 const ROLE_CONFIGS = {
   requester: {
@@ -280,7 +280,7 @@ async function runProbe(browser, options, probe, index) {
   if (expectedTextAny.length > 0 && matchedExpectedText.length === 0) {
     errors.push(`none of expected text markers were visible: ${expectedTextAny.join(", ")}`);
   }
-  if (bodyText.includes("Вход в рабочие места") || bodyText.includes("Добро пожаловать")) {
+  if (bodyText.includes("Вход в систему")) {
     errors.push("login page is still visible after authentication attempt");
   }
   if (consoleErrors.length > 0) {

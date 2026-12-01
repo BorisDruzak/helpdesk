@@ -1,6 +1,7 @@
 import { ChevronDown, CircleUserRound, LogOut } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { Link } from "react-router-dom";
+import { REQUESTER_HOME_PATH } from "../../app/navigation";
 import { NotificationBell } from "../../features/notifications/notification-bell";
 
 import { SearchField } from "../ui/search-field";
@@ -33,9 +34,15 @@ export function AppTopbar({
 }: AppTopbarProps) {
   if (workspaceValue === "requester") return (
     <header className="requester-topbar">
-      {workspaceOptions.length > 1 ? <Select aria-label="Рабочая зона" className="h-10 max-w-full bg-transparent text-sm text-slate-600" onChange={onWorkspaceChange} value={workspaceValue}>
-        {workspaceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </Select> : <span className="text-sm text-slate-500">Кабинет сотрудника</span>}
+      <div className="requester-topbar__heading">
+        <Link className="requester-topbar__brand" to={REQUESTER_HOME_PATH}>
+          <img className="requester-brand-logo" src="/favicon.svg" width={36} height={30} alt="" />
+          <strong>КООРДИНАТА</strong>
+        </Link>
+        {workspaceOptions.length > 1 ? <Select aria-label="Рабочая зона" className="h-10 max-w-full bg-transparent text-sm text-slate-600" onChange={onWorkspaceChange} value={workspaceValue}>
+          {workspaceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </Select> : <span className="hidden text-sm text-slate-600 lg:inline">Кабинет сотрудника</span>}
+      </div>
       <div className="requester-topbar__account">
         <NotificationBell requester userLogin={userLogin} />
         <details className="relative">

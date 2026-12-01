@@ -18,9 +18,9 @@ export function RequesterSidebar({ items, currentPath, onNavigate, worktimePorta
     </Link>;
   }
   return <aside className="requester-sidebar">
-    <Link aria-label="pc_client HelpDesk workspace" className="requester-sidebar__brand" to={REQUESTER_HOME_PATH} onClick={onNavigate}>
-      <span aria-hidden="true" className="requester-sidebar__logo">PC</span>
-      <span><strong>Служба поддержки</strong><small>Кабинет сотрудника</small></span>
+    <Link className="requester-sidebar__brand" to={REQUESTER_HOME_PATH} onClick={onNavigate}>
+      <img className="requester-brand-logo" src="/favicon.svg" width={52} height={42} alt="" />
+      <span><strong>КООРДИНАТА</strong><small>Кабинет сотрудника</small></span>
     </Link>
     <nav aria-label="Боковая навигация заявителя" className="requester-sidebar__nav">
       {items.filter((item) => item.to !== REQUESTER_NEW_PATH && item.to !== REQUESTER_PROFILE_PATH).map(navLink)}

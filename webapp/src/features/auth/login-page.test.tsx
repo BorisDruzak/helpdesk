@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginPage } from "./login-page";
@@ -9,9 +9,25 @@ vi.mock("./session-provider", () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("brands the login form and lets users verify their password without submitting", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+  render(<MemoryRouter><LoginPage /></MemoryRouter>);
+
+  expect(screen.getByText("КООРДИНАТА")).toBeVisible();
+  expect(screen.getByRole("heading", { level: 1, name: "Вход в систему" })).toBeVisible();
+  const password = screen.getByLabelText("Пароль", { exact: true });
+  fireEvent.change(password, { target: { value: "sample-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Показать пароль" }));
+  expect(password).toHaveAttribute("type", "text");
+  expect(password).toHaveValue("sample-password");
+  fireEvent.click(screen.getByRole("button", { name: "Скрыть пароль" }));
+  expect(password).toHaveAttribute("type", "password");
+  await screen.findByText("Самостоятельная регистрация недоступна. Обратитесь к администратору.");
+});
+
 describe("domain login entry", () => {
   it.each([
-    ["identity_unlinked", "Доменная учётная запись пока не связана с профилем Helpdesk. Обратитесь к администратору для проверки связи с вашим существующим профилем."],
+    ["identity_unlinked", "Доменная учётная запись пока не связана с профилем в системе «КООРДИНАТА». Обратитесь к администратору для проверки связи с вашим существующим профилем."],
     ["identity_unavailable", "Вход с этой доменной учётной записью недоступен. Обратитесь к администратору."],
     ["oidc_unavailable", "Сервис доменного входа временно недоступен. Повторите попытку позже или войдите по логину и паролю."],
     ["oidc_authentication_failed", "Не удалось завершить доменный вход. Повторите попытку или войдите по логину и паролю."],

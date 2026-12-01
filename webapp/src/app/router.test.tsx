@@ -394,7 +394,7 @@ describe("appRoutes", () => {
 
     renderApp(["/app/tickets"], fetchMock as typeof fetch);
 
-    expect(await screen.findByRole("heading", { name: "Добро пожаловать" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Вход в систему" })).toBeInTheDocument();
     expect(screen.getByLabelText("Логин")).toBeInTheDocument();
     expect(screen.getByLabelText("Пароль")).toBeInTheDocument();
     expect(screen.queryByText(/admin \/ admin123/)).not.toBeInTheDocument();

@@ -37,6 +37,10 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 1440, height: 900
     await page.route("**/public_api/ticket_forms/current**", (route) => route.fulfill({ json: { status: "ok", pack: { key: "request_forms", version: "synthetic", forms: [{ key: "device_owner_change", title: "Проверка владельца устройства", availability_policy: { available_without_agent_binding: true, contact_required: true }, fields: [{ key: "owner_context", label: "Что нужно проверить", type: "textarea", required: true }] }] } } }));
     await page.goto("/app/requester");
     await expect(page.getByRole("heading", { name: "Чем можем помочь?" })).toBeVisible();
+    const brand = page.getByRole("link", { name: /^КООРДИНАТА/ });
+    await expect(brand).toBeVisible();
+    await expect(brand).toHaveAttribute("href", "/app/requester");
+    await expect.poll(() => brand.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     const create = page.getByRole("link", { name: "Создать обращение", exact: true });
     await expect(create.first()).toBeInViewport();
     await expect(page.getByRole("link", { name: "Открыть список" })).toHaveAttribute("href", "/app/requester/tickets");

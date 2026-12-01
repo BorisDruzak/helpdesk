@@ -4,7 +4,7 @@ async function login(page:Page) {
  const ticket = "/app/tickets/ticket-1?advanced=1";
  await page.goto("/app/login?next=" + encodeURIComponent(ticket));
  await page.getByLabel("Логин").fill("support");
- await page.getByLabel("Пароль").fill("secret");
+ await page.getByLabel("Пароль", { exact: true }).fill("secret");
  await page.getByRole("button", { name: "Войти", exact: true }).click();
  await expect(page).toHaveURL(url => url.pathname === "/app/tickets/ticket-1");
  const workspace = page.getByTestId("support-workspace-root");

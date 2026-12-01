@@ -72,7 +72,7 @@ for (const width of [1366, 1920]) {
 async function login(page: Page) {
   await page.goto("/app/login?next=/app/tickets");
   await page.getByLabel("Логин").fill("support");
-  await page.getByLabel("Пароль").fill("secret");
+  await page.getByLabel("Пароль", { exact: true }).fill("secret");
   await page.getByRole("button", { name: "Войти", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Очередь обращений", exact: true })).toBeVisible();
 }

@@ -6,7 +6,7 @@ async function prepareSupport(page: Page) {
   await page.route("**/api/web/support/tickets/*/read", route => route.fulfill({ json: { status: "success", data: { ticket_id: "ticket-1", last_read_event_id: 1 } } }));
   await page.goto("/app/login");
   await page.getByLabel("Логин").fill("admin");
-  await page.getByLabel("Пароль").fill("secret");
+  await page.getByLabel("Пароль", { exact: true }).fill("secret");
   await page.getByRole("button", { name: "Войти" }).click();
   await expect(page).not.toHaveURL(/\/app\/login/);
 }
