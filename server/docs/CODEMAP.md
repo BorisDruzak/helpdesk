@@ -242,8 +242,11 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   return path so the employee can confirm the link on the login page. An
   already signed-in employee sees confirmation before opening the cabinet. The proxy
   and HTTP error boundary omit credential-bearing request parameters. A
-  private-chat code can submit the same proof when neither the cookie nor a
-  legacy fragment is available. `auth/service.py`
+  private-chat code remains available in the legacy fragment flow.
+  With the browser handoff enabled, the unlinked menu's «Войти в Helpdesk»
+  button opens the fresh private link directly. Old callback buttons and
+  `/login` replace the tracked prompt at the bottom of the chat.
+  `auth/service.py`
   revalidates the linked requester on VK-issued
   browser sessions. The requester home shows the link alongside computer status and leads to
   profile settings. `login_chat.py` tracks one confirmation message per private

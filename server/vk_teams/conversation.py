@@ -431,6 +431,8 @@ async def conversation_reply(event, session, settings, request_state, pushes, ap
     link = await accounts.active_link(actor, lock=True)
     account = await accounts.resolve_link(link) if link is not None else None
     if link is None or account is None:
+        if settings.link_handoff_enabled:
+            return await login_reply(event, identities, settings)
         return VkReply(actor.chat_id, "Для работы с обращениями подключите аккаунт Helpdesk.\n\n"
                        "Нажмите «Войти в Helpdesk» и подтвердите вход по ссылке.", login_button())
     await session.execute(insert(VkTeamsConversation).values(link_id=link.id).on_conflict_do_nothing())

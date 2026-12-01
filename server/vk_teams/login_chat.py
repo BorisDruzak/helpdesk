@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 
+from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -27,12 +28,13 @@ def finish_login_menu(chat: VkTeamsLoginChat) -> None:
     chat.menu_delivered = False
 
 
-async def update_login_prompt(api, chat: VkTeamsLoginChat, reply) -> None:
+async def update_login_prompt(api, chat: VkTeamsLoginChat, reply, *, move_to_end: bool = False) -> None:
     if chat.menu_delivered:
         finish_login_menu(chat)
-    if chat.prompt_message_id:
+    previous_id = chat.prompt_message_id
+    if previous_id and not move_to_end:
         try:
-            await api.edit_text(chat.chat_id, chat.prompt_message_id, reply.text, keyboard=reply.keyboard)
+            await api.edit_text(chat.chat_id, previous_id, reply.text, keyboard=reply.keyboard)
         except VkTeamsApiError as exc:
             if str(exc) != "message_not_found":
                 raise
@@ -42,6 +44,12 @@ async def update_login_prompt(api, chat: VkTeamsLoginChat, reply) -> None:
     if not message_id:
         raise VkTeamsApiError("invalid_response")
     chat.prompt_message_id = message_id
+    if move_to_end and previous_id and previous_id != message_id:
+        try:
+            await api.delete_message(chat.chat_id, previous_id)
+        except VkTeamsApiError as exc:
+            if str(exc) != "message_not_found":
+                logger.warning("VK Teams previous login prompt removal failed: {}", str(exc))
 
 
 async def clear_login_prompt(api, chat: VkTeamsLoginChat) -> None:

@@ -178,7 +178,7 @@ class VkTeamsRunner:
                 if reply.login_prompt:
                     async with self.sessions.begin() as session:
                         chat = await lock_login_chat(session, bot_id, event.actor)
-                        await update_login_prompt(api, chat, reply)
+                        await update_login_prompt(api, chat, reply, move_to_end=self.settings.link_handoff_enabled)
                 elif reply.screen_link_id is None:
                     chunks = list(chat_chunks(reply.text))
                     for chunk in chunks[:-1]:

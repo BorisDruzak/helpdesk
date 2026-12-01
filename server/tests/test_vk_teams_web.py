@@ -34,7 +34,7 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
     runner = VkTeamsRunner(settings, test_engine, sessions)
     api = AsyncMock()
-    api.send_text.return_value = "login-1"
+    api.send_text.side_effect = ["login-1", "login-2", "login-3"]
     event = decode_event({
         "eventId": 40,
         "type": "callbackQuery",
@@ -54,6 +54,7 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
     api.edit_text.assert_not_awaited()
     assert api.send_text.await_args.args[0] == "345"
     button = api.send_text.await_args.kwargs["keyboard"][0][0]
+    assert button["text"] == "Войти в Helpdesk"
     fragment = parse_qs(urlsplit(button["url"]).query)
     async with sessions() as session:
         intent = (await session.scalars(select(VkTeamsLoginIntent))).one()
@@ -62,14 +63,45 @@ async def test_cloud_chat_login_button_sends_and_acknowledges_one_proof(test_eng
         assert intent.proof_hash != fragment["proof"][0]
 
     restarted = VkTeamsRunner(settings, test_engine, sessions)
-    await restarted._handle(api, VkTeamsEvent(41, event.actor, text="/login"))
-    api.send_text.assert_awaited_once()
-    assert api.edit_text.await_args.args[:2] == ("345", "login-1")
-    assert api.edit_text.await_args.kwargs["keyboard"][0][0]["url"] != button["url"]
+    await restarted._handle(api, VkTeamsEvent(41, event.actor, callback_id="second-query", callback_data="login"))
+    assert api.send_text.await_count == 2
+    api.delete_message.assert_awaited_once_with("345", "login-1")
+    assert api.send_text.await_args.kwargs["keyboard"][0][0]["url"] != button["url"]
+    assert api.answer_callback.await_count == 2
+    api.answer_callback.assert_awaited_with("second-query")
 
     await restarted._handle(api, VkTeamsEvent(42, PrivateChat("346", "346"), text="/login"))
     assert api.send_text.await_args.args[0] == "346"
-    api.edit_text.assert_awaited_once()
+    api.edit_text.assert_not_awaited()
+
+
+async def test_unlinked_menu_opens_standard_helpdesk_login_in_one_click(test_engine):
+    settings = VkTeamsSettings("123", ORIGIN, "fixture-value", link_handoff_enabled=True)
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    actor = PrivateChat("fixture-vk-user", "fixture-vk-chat")
+    api = AsyncMock()
+    api.send_text.return_value = "first-prompt"
+
+    await VkTeamsRunner(settings, test_engine, sessions)._handle(api, VkTeamsEvent(1, actor, text="/menu"))
+
+    button = api.send_text.await_args.kwargs["keyboard"][0][0]
+    assert button["text"] == "Войти в Helpdesk"
+    assert "callbackData" not in button
+    target = urlsplit(button["url"])
+    assert target.netloc == "helpdesk.example.test" and target.path == API + "/open"
+    params = parse_qs(target.query)
+    async with sessions() as session:
+        intent = (await session.scalars(select(VkTeamsLoginIntent))).one()
+        assert intent.id == params["intent"][0] and intent.browser_hash is None
+        assert intent.vk_user_id == actor.vk_user_id and intent.chat_id == actor.chat_id
+
+    app = web.Application(middlewares=[auth_middleware])
+    app[SETTINGS_KEY] = settings
+    setup_routes(app)
+    async with TestClient(TestServer(app)) as client:
+        result = await client.get(target.path + "?" + target.query, allow_redirects=False)
+        assert result.status == 303
+        assert result.headers["Location"] == ORIGIN + "/app/login?vk_teams=1"
 
 
 @pytest.mark.no_db

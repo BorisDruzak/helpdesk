@@ -12,8 +12,9 @@ from vk_teams.login_bot import login_reply
 pytestmark = pytest.mark.no_db
 
 
-async def test_login_reply_includes_browser_link_and_manual_code_for_the_same_private_proof():
-    settings = VkTeamsSettings("1011946761", "https://helpdesk.example.test", "fake-bot-token", link_handoff_enabled=True)
+@pytest.mark.parametrize("handoff_enabled", [True, False])
+async def test_login_reply_uses_the_same_private_proof_for_the_selected_handoff(handoff_enabled):
+    settings = VkTeamsSettings("1011946761", "https://helpdesk.example.test", "fake-bot-token", link_handoff_enabled=handoff_enabled)
     proof = LoginProof("a" * 32, "Z" * 43)
     repo = AsyncMock()
     repo.issue_proof.return_value = proof
@@ -24,12 +25,19 @@ async def test_login_reply_includes_browser_link_and_manual_code_for_the_same_pr
     repo.issue_proof.assert_awaited_once_with(actor, intent_id=proof.intent_id)
     assert reply.chat_id == "dm-1"
     code = proof.intent_id + "." + proof.secret
-    assert code in reply.text.splitlines()
     assert proof.secret not in repr(reply)
-    target = urlsplit(reply.keyboard[0][0]["url"])
+    button = reply.keyboard[0][0]
+    target = urlsplit(button["url"])
     assert target.netloc == "helpdesk.example.test"
-    assert target.path == "/api/web/session/vk-teams/open"
-    assert not target.fragment and target.query.endswith(proof.secret)
+    if handoff_enabled:
+        assert button["text"] == "Войти в Helpdesk" and "callbackData" not in button
+        assert target.path == "/api/web/session/vk-teams/open"
+        assert not target.fragment and target.query.endswith(proof.secret)
+        assert code not in reply.text
+    else:
+        assert code in reply.text.splitlines()
+        assert target.path == "/app/auth/vk-teams"
+        assert not target.query and target.fragment.endswith(proof.secret)
 
 
 async def test_start_shows_login_action_and_ignored_events_do_not_touch_identity():

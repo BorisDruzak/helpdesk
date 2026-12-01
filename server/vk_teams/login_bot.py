@@ -27,21 +27,32 @@ async def login_reply(event: VkTeamsEvent, repo: VkTeamsIdentityRepo, settings: 
     actor = event.actor
     if actor is None:
         return None
-    request = chat_login_request(event)
-    if request is None:
+    request = chat_login_request(event) if not event.files else None
+    if request is None and not settings.link_handoff_enabled:
         if event.text and event.text.strip() == "/start":
             return VkReply(actor.chat_id, "Нажмите «Войти в Helpdesk», чтобы открыть свои обращения.", login_button())
         return None
 
-    proof = await repo.issue_proof(actor, intent_id=request.intent_id)
+    proof = await repo.issue_proof(actor, intent_id=request.intent_id if request is not None else None)
     if proof is None:
+        if settings.link_handoff_enabled:
+            return VkReply(actor.chat_id, "Срок ссылки истёк или она уже использована. Отправьте /login, чтобы получить новую.", navigation_button())
         return VkReply(actor.chat_id, "Срок ссылки истёк или она уже использована. Начните вход снова.", login_button())
-    build_link = private_handoff_link if settings.link_handoff_enabled else private_confirmation_link
+    if settings.link_handoff_enabled:
+        return VkReply(
+            actor.chat_id,
+            "Откройте Helpdesk, чтобы войти или зарегистрироваться и подтвердить привязку VK Teams. "
+            "Ссылка действует 5 минут. Если срок истёк, отправьте /login.",
+            [[{"text": "Войти в Helpdesk", "url": private_handoff_link(settings.origin, proof), "style": "primary"}]]
+            + navigation_button(),
+            login_prompt=True,
+        )
     return VkReply(
         actor.chat_id,
         "Нажмите «Подтвердить в Helpdesk» и завершите вход. Ссылка и код действуют 5 минут.\n\n"
         "Если страница попросит одноразовый код, скопируйте эту строку целиком:\n"
         f"{proof.intent_id}.{proof.secret}",
-        [[{"text": "Подтвердить в Helpdesk", "url": build_link(settings.origin, proof), "style": "primary"}]] + navigation_button(),
+        [[{"text": "Подтвердить в Helpdesk", "url": private_confirmation_link(settings.origin, proof), "style": "primary"}]]
+        + navigation_button(),
         login_prompt=True,
     )
