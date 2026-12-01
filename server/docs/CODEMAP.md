@@ -274,8 +274,9 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   the first page, with closed tickets excluded before search and pagination.
   `notifications.py` delivers public updates from a transactional outbox governed
   by notification rules.
-  A public support reply is sent as a separate VK Teams message with the current
-  ticket status and direct actions for that ticket. Pending resolutions expose
+  Public support replies and requester-visible status changes are sent as
+  separate VK Teams messages with ticket actions, without replacing the open
+  chat screen. Pending resolutions expose
   confirmation and reopen actions in chat history and notifications.
   `web_api/requester_handlers.py` shares the requester closure and reopen
   workflow with the web cabinet. The chat action checks the resolution version

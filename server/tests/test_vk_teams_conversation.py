@@ -21,6 +21,7 @@ from vk_teams.config import VkTeamsSettings
 from vk_teams.conversation import conversation_reply
 from vk_teams.identity import PrivateChat
 from vk_teams.notifications import VkTeamsNotifications
+from vk_teams.screens import get_chat_screen
 
 
 pytestmark = pytest.mark.db_cleanup("full")
@@ -109,6 +110,13 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         tickets = list(await session.scalars(select(Ticket).where(Ticket.requester_id.in_(("vk-a", "vk-b")))))
         assert len(tickets) == 1
         ticket = tickets[0]
+        link = await VkTeamsAccounts(session, SETTINGS.bot_id).active_link(alice)
+        screen = await get_chat_screen(session, link.id)
+        screen.state = {**screen.state, "screen_message_id": "existing-screen"}
+        await TicketEventsRepo(session).add_event(
+            ticket_id=ticket.ticket_id, device_id=ticket.device_id, agent_seq=None, event_type="status_changed",
+            payload={"from_status": "new", "to_status": "waiting_on_user"},
+        )
         for visibility in ("internal", "public"):
             await TicketEventsRepo(session).add_event(
                 ticket_id=ticket.ticket_id, device_id=ticket.device_id, agent_seq=None, event_type="chat_message",
@@ -135,17 +143,25 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         assert all(notice.actor_id == "vk-a" for notice in notices)
         assert any(notice.event_type == "status_changed" for notice in notices)
     api = AsyncMock()
-    api.send_text.side_effect = ["screen-a", "reply-1", "reply-2"]
+    api.send_text.return_value = "outgoing-notice"
     worker = VkTeamsNotifications(SETTINGS, sessions)
     await worker.send_due(api, limit=20)
     await worker.send_due(api, limit=20)
     sent = [(call.args[0], call.args[1], call.kwargs) for call in api.send_text.await_args_list]
-    edits = [(call.args[0], call.args[2], call.kwargs) for call in api.edit_text.await_args_list]
-    calls = sent + edits
-    assert all(chat_id == alice.chat_id and "reply-internal" not in text for chat_id, text, _ in calls)
-    assert not any("reply-public" in text or "Длинный ответ" in text for _, text, _ in edits)
-    public_reply, = ((text, options) for _, text, options in sent if "Поддержка: reply-public" in text)
-    assert f"Новое сообщение по обращению {ticket.ticket_code}" in public_reply[0]
+    api.edit_text.assert_not_awaited()
+    api.delete_message.assert_not_awaited()
+    assert len(sent) == 3
+    assert all(chat_id == alice.chat_id and "reply-internal" not in text for chat_id, text, _ in sent)
+    ticket_heading = f"Обращение {ticket.ticket_code} · {ticket.title}"
+    (status_text, status_options), = ((text, options) for _, text, options in sent if "Стало:" in text)
+    assert status_text.startswith(
+        f"🔄 Статус обращения изменён\n{ticket_heading}\n\n"
+        f"Было: {requester_status_label_for_internal('new')}\n"
+        f"Стало: {requester_status_label_for_internal('waiting_on_user')}"
+    )
+    assert status_options["keyboard"][0][0]["text"] == "Открыть переписку"
+    public_reply, = ((text, options) for _, text, options in sent if "\n\nreply-public" in text)
+    assert public_reply[0].startswith(f"💬 Новый ответ поддержки\n{ticket_heading}\n")
     assert f"Статус: {requester_status_label_for_internal(ticket.status)}" in public_reply[0]
     long_reply, = (options for _, text, options in sent if "Длинный ответ" in text)
     full_reply = next(button["callbackData"] for row in long_reply["keyboard"] for button in row
@@ -164,8 +180,8 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
     assert "reply-public" in (await chat(alice, callback=buttons["Открыть переписку"])).text
     entry = await chat(alice, callback=buttons["Ответить"])
     assert "Напишите" in entry.text and ticket.ticket_code in entry.text and ticket.title in entry.text
-    sent = await chat(alice, "Ответ из уведомления")
-    assert "Ответ отправлен" in sent.text and ticket.ticket_code in sent.text
+    sent_reply = await chat(alice, "Ответ из уведомления")
+    assert "Ответ отправлен" in sent_reply.text and ticket.ticket_code in sent_reply.text
     async with sessions.begin() as session:
         second = await TicketEventsRepo(session).create_ticket(
             str(uuid4()), None, "Another owned conversation", "Test", status="new", requester_id="vk-a",
@@ -187,7 +203,7 @@ async def test_bound_users_run_separate_studio_sessions_and_receive_only_public_
         assert [item.payload.get("text") for item in second_messages] == ["First reply in second", "Second reply in second"]
     async with sessions() as session:
         statuses = list(await session.scalars(select(VkTeamsNotification.status)))
-        assert statuses.count("sent") == len(calls) and set(statuses) <= {"sent", "skipped"}
+        assert statuses.count("sent") == len(sent) and set(statuses) <= {"sent", "skipped"}
 
 
 async def test_ticket_search_reaches_history_beyond_first_hundred(test_engine, monkeypatch):
