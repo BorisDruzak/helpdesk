@@ -6,4 +6,6 @@ vi.mock("../../features/auth/session-provider", () => ({useSession: () => ({sess
 describe("AdminCenterPage", () => { it("shows the canonical admin center without a legacy device workspace", () => {
   render(<MemoryRouter><AdminCenterPage/></MemoryRouter>);
   expect(screen.getByRole("heading", {name: "Центр администрирования"})).toBeInTheDocument();
+  expect(screen.getByText("Для этой роли нет доступных разделов администрирования.")).toBeVisible();
+  expect(screen.queryByText("Admin", { exact: true })).not.toBeInTheDocument();
 }); });

@@ -1,4 +1,5 @@
 .support-navigation-reserve { display:none; }
+.admin-navigation { background: linear-gradient(160deg, #073e2e 0%, #0c5c3c 100%); }
 .support-navigation__controls { display:flex; align-items:center; gap:4px; flex-shrink:0; }
 .support-navigation__controls > button:first-child { flex:1; min-width:0; }
 .support-navigation__pin { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:32px; height:40px; margin-top:16px; border:1px solid #ffffff26; border-radius:8px; background:#ffffff14; color:white; }

@@ -18,7 +18,7 @@ async function loginAsAdmin(page: Page) {
   await expect(page).toHaveURL(/\/app\/admin$/);
 }
 
-test("администратор видит отдельные пункты admin-меню и открывает ключевые страницы", async ({ page }) => {
+test("администратор видит отдельные пункты admin-меню и открывает ключевые страницы", async ({ page }, info) => {
   await mockEndpointFleet(page);
   await page.goto("/app/admin");
 
@@ -30,7 +30,23 @@ test("администратор видит отдельные пункты admi
 
   await expect(page).toHaveURL(/\/app\/admin$/);
   await expect(page.getByRole("heading", { name: "Центр администрирования" })).toBeVisible();
-  await page.goto("/app/admin/inventory");
+  for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    const brand = page.getByRole("link", { name: /^КООРДИНАТА/ }).filter({ visible: true });
+    await expect(brand).toBeVisible();
+    await expect(brand).toHaveAttribute("href", "/app/admin");
+    await expect.poll(() => brand.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(page.getByRole("list", { name: "Разделы администрирования" }).getByRole("link").first()).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`admin-${viewport.width}.png`), fullPage: true });
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const firstDomain = page.getByRole("list", { name: "Разделы администрирования" }).getByRole("link").first();
+  await expect(firstDomain).toHaveAttribute("href", "/app/admin/inventory");
+  await firstDomain.focus();
+  await expect(firstDomain).toBeFocused();
+  await firstDomain.press("Enter");
+  await expect(page).toHaveURL(/\/app\/admin\/inventory$/);
   const adminNav = page.getByRole("navigation", { name: "Навигация администрирования" });
   await expect(page.getByRole("heading", { name: "Устройства", exact: true })).toBeVisible();
   await expect(adminNav.getByRole("link", { name: /Устройства/ })).toBeVisible();

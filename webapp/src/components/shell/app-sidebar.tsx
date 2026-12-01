@@ -357,6 +357,8 @@ export function AppSidebar({
 
   if (workspace === "requester") return <RequesterSidebar items={requesterItems} currentPath={currentPath} onNavigate={onNavigate} worktimePortalUrl={worktimePortalUrl} worktimeHandoffEnabled={worktimeHandoffEnabled} />;
 
+  const isAdmin = workspace === "admin";
+  const brandLabel = isAdmin ? "КООРДИНАТА — администрирование" : "pc_client HelpDesk workspace";
   const sidebar = (
     <aside
       data-testid={autoHide ? "support-navigation" : undefined}
@@ -375,24 +377,31 @@ export function AppSidebar({
         "hidden shrink-0 border-r border-white/10 bg-brand-700 px-3 py-4 text-white transition-[width] duration-200 lg:flex lg:flex-col",
         collapsed ? "w-16" : "w-[260px]",
         autoHide ? "support-navigation" : "",
+        isAdmin && "admin-navigation",
       )}
     >
       <Link
-        aria-label="pc_client HelpDesk workspace"
+        aria-label={brandLabel}
         className={cn(
           "mb-5 flex items-center gap-3 rounded-panel border border-white/10 bg-white/8 px-3 py-3 transition-colors hover:bg-white/12 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-brand-700",
           collapsed ? "justify-center px-2" : "",
         )}
-        title={collapsed ? "pc_client HelpDesk workspace" : undefined}
+        title={collapsed ? brandLabel : undefined}
         to={workspace === "admin" ? ADMIN_HOME_PATH : "/app/support"}
       >
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-white text-brand-700 shadow-soft">
-          <span className={cn("text-base font-black", collapsed ? "tracking-normal" : "tracking-[0.18em]")}>PC</span>
+          {isAdmin ? (
+            <img src="/favicon.svg" width={34} height={28} alt="" />
+          ) : (
+            <span className={cn("text-base font-black", collapsed ? "tracking-normal" : "tracking-[0.18em]")}>PC</span>
+          )}
         </div>
         <div className={cn("min-w-0", collapsed ? "sr-only" : "")}>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-100/70">pc_client</p>
+          <p className={isAdmin ? "text-sm font-bold tracking-wide text-white" : "text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-100/70"}>
+            {isAdmin ? "КООРДИНАТА" : "pc_client"}
+          </p>
           <p className="text-sm font-semibold leading-tight">
-            {workspace === "admin" ? "Администрирование" : "Поддержка"}
+            {isAdmin ? "Администрирование" : "Поддержка"}
           </p>
         </div>
       </Link>

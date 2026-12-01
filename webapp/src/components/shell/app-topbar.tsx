@@ -1,7 +1,7 @@
 import { ChevronDown, CircleUserRound, LogOut } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { Link } from "react-router-dom";
-import { REQUESTER_HOME_PATH } from "../../app/navigation";
+import { ADMIN_HOME_PATH, REQUESTER_HOME_PATH } from "../../app/navigation";
 import { NotificationBell } from "../../features/notifications/notification-bell";
 
 import { SearchField } from "../ui/search-field";
@@ -58,6 +58,12 @@ export function AppTopbar({
       <div className="flex flex-col gap-3 px-4 py-3 md:px-6 xl:px-8">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-col gap-3 md:flex-row md:items-center">
+            {workspaceValue === "admin" ? (
+              <Link className="inline-flex w-fit items-center gap-2 rounded-panel text-sm font-bold tracking-wide text-brand-900 focus-visible:ring-2 focus-visible:ring-brand-600 lg:hidden" to={ADMIN_HOME_PATH}>
+                <img src="/favicon.svg" width={36} height={30} alt="" />
+                КООРДИНАТА
+              </Link>
+            ) : null}
             {workspaceOptions.length > 1 ? (
               <div className="relative">
                 <Select

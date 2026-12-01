@@ -1,3 +1,10 @@
+# 2026-12-02 — Координата admin and staging recovery
+
+- Restored the existing Helpdesk staging service after its post-validation stop.
+- Extended the Координата visual identity to the admin landing page and navigation.
+- Workspace verification, the production build, 42 frontend tests and four Chromium
+  checks passed. Browser checks cover keyboard navigation and 1366, 1920 and 390 px.
+
 # 2026-11-30 Helpdesk and VK Teams
 
 Goal: sign in to Helpdesk from its VK Teams login button, administer bot
