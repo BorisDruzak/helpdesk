@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $(id -u) != 0 || $# != 5 ]]; then
-    echo "Usage (root): install.sh ALLOWED_PEER LISTEN_ADDRESS PORT CREDENTIAL_DIRECTORY EXPECTED_HOSTNAME" >&2
+if [[ $(id -u) != 0 || $# != 6 ]]; then
+    echo "Usage (root): install.sh ALLOWED_PEER LISTEN_ADDRESS PORT CREDENTIAL_DIRECTORY EXPECTED_HOSTNAME WHEELHOUSE" >&2
     exit 2
 fi
 
@@ -11,6 +11,7 @@ listen=$2
 port=$3
 credentials=$4
 expected_host=$5
+wheelhouse=$6
 source_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 identity=helpdesk-ui-vpn-observations
 runtime="/opt/$identity"
@@ -29,6 +30,7 @@ port = int(sys.argv[3])
 assert str(port) == sys.argv[3] and 1024 <= port <= 65535
 PY
 [[ -x /opt/openvpn-web/.venv/bin/python ]]
+[[ -d "$wheelhouse" && ! -L "$wheelhouse" ]]
 [[ -z $(ss -Hln "sport = :$port") ]]
 for path in "$runtime" "$configuration" "$units/$identity.service" "$units/$identity.service.d" \
             "$units/$identity-export.service" "$units/$identity-export.timer"; do
@@ -46,6 +48,12 @@ if ! getent group "$identity" >/dev/null; then
     groupadd --system "$identity"
 fi
 install -d -o root -g root -m 0755 "$runtime"
+(
+    umask 022
+    /usr/bin/python3 -m venv "$runtime/venv"
+    "$runtime/venv/bin/python" -m pip install --no-index --disable-pip-version-check --require-hashes --no-deps \
+        --find-links "$wheelhouse" --requirement "$source_dir/requirements.txt"
+)
 install -d -o root -g "$identity" -m 0750 "$configuration"
 install -m 0644 "$source_dir/ui_vpn_observations.py" "$runtime/"
 install -o root -g "$identity" -m 0640 "$source_dir/profiles.json" "$configuration/"
