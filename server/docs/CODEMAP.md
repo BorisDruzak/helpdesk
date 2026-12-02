@@ -27,6 +27,13 @@
 
 ## UI_VPN playbook checks
 
+- `playbooks/catalog_diagnostics.py` selects fixed plans by the confirmed Studio
+  offering and entry, while `playbooks/form_triggers.py` queues the reserved
+  deferred run. `diagnostics/providers/catalog_diagnostics.py` verifies the
+  Registry binding and creates Endpoint tool intents independently of UI_VPN
+  monitor reads. `diagnostics/catalog_endpoint_evidence.py` projects terminal
+  automatic Endpoint results onto the operating ticket.
+
 - `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
   fixed IPv4 destination over HTTPS. It projects the route status and timestamp
   as internal ticket evidence. See [UI_VPN playbook actions](../../docs/UI_VPN_PLAYBOOK_ACTIONS.md).

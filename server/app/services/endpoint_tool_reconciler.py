@@ -1,11 +1,13 @@
 """Resume immutable Endpoint runs without resubmitting accepted remote intents."""
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from pydantic import ValidationError
-from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo, ToolRunProjection, remote_tool_key
+from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo, TERMINAL, ToolRunProjection, remote_tool_key
+from diagnostics.catalog_endpoint_evidence import project_automatic_tool_evidence
+from playbooks.catalog_diagnostics import ACTOR_ID as CATALOG_DIAGNOSTIC_ACTOR
 from domain_ports.endpoint import (
     EndpointDeviceRef, EndpointOperationRef, EndpointNotFound, EndpointUnavailable,
     EndpointUnauthorized, EndpointForbidden, EndpointOperationProjection,
@@ -32,7 +34,10 @@ class EndpointToolReconciler:
             if not claims: break
             claim = claims[0]
             try:
-                projection = await self.project(claim.run)
+                if claim.run.actor_id == CATALOG_DIAGNOSTIC_ACTOR and clock - claim.run.created_at > timedelta(minutes=10):
+                    projection = ToolRunProjection("expired", error_code="endpoint_automatic_check_expired")
+                else:
+                    projection = await self.project(claim.run)
             except (ValueError, ValidationError):
                 projection = ToolRunProjection("failed", error_code="endpoint_invalid_projection")
             except Exception:
@@ -41,7 +46,10 @@ class EndpointToolReconciler:
                 projection = ToolRunProjection(claim.run.status, error_code="endpoint_unavailable", retry_seconds=min(300, 5 * 2 ** min(claim.run.attempt_count, 6)))
             async with self.sessions() as session:
                 async with session.begin():
-                    await EndpointToolRunsRepo(session).commit_projection(claim, projection, now=now or datetime.now(timezone.utc))
+                    checked_at = now or datetime.now(timezone.utc)
+                    committed = await EndpointToolRunsRepo(session).commit_projection(claim, projection, now=checked_at)
+                    if committed and claim.run.actor_id == CATALOG_DIAGNOSTIC_ACTOR and projection.status in TERMINAL:
+                        await project_automatic_tool_evidence(session, claim.run, projection, checked_at)
             processed += 1
         return processed
 
@@ -52,6 +60,11 @@ class EndpointToolReconciler:
         return ToolRunProjection("failed", error_code=code)
 
     async def project(self, run):
+        if getattr(run, "actor_id", None) == CATALOG_DIAGNOSTIC_ACTOR and not run.remote_ref:
+            from diagnostics.providers.catalog_diagnostics import verify_automatic_tool_target
+
+            if not await verify_automatic_tool_target(run, self.sessions):
+                return ToolRunProjection("failed", error_code="endpoint_device_changed")
         device = EndpointDeviceRef(external_id=run.device_ref)
         request = run.request
         key = remote_tool_key(request.kind, run.run_id)

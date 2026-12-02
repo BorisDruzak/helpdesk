@@ -14,6 +14,10 @@ from app.repos import TicketEventsRepo
 from app.repos.playbook_repo import PlaybookRepo
 from app.services.playbook_engine import start_run
 import config
+from playbooks.catalog_diagnostics import (
+    ACTOR_ID as CATALOG_DIAGNOSTIC_ACTOR, PLAYBOOK_KEY as CATALOG_DIAGNOSTIC_PLAYBOOK,
+    PLAYBOOK_VERSION as CATALOG_DIAGNOSTIC_VERSION, matches_catalog_diagnostic_steps, scenario_check_plan,
+)
 from playbooks.vpn_diagnostics import VPN_PLAYBOOK_KEY, VPN_WORKFLOW_VERSION, matches_vpn_playbook_steps, vpn_autorun_key
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
 from tickets.diagnostic_policy import (
@@ -157,6 +161,38 @@ def _requires_high_risk_consent(trigger: dict[str, Any]) -> bool:
     return isinstance(consent, dict) and bool(consent.get("required_for_high_risk_tools"))
 
 
+async def _schedule_catalog_diagnostics(session, state, ticket, custom_fields):
+    if not (config.REQUEST_SCENARIO_DIAGNOSTICS_ENABLED and config.PLAYBOOK_SCHEDULER_ENABLED):
+        return None
+    if scenario_check_plan(ticket, custom_fields) is None:
+        return None
+    ticket_id = str(ticket.ticket_id)
+    try:
+        async with session.begin_nested():
+            version = await _published_playbook_version(
+                session, CATALOG_DIAGNOSTIC_PLAYBOOK, version=CATALOG_DIAGNOSTIC_VERSION,
+            )
+            if version is None:
+                logger.warning("catalog_diagnostics_playbook_not_published")
+                return None
+            persisted = await PlaybookRepo(session).get_version_with_steps(int(version.id))
+            if persisted is None or not matches_catalog_diagnostic_steps(persisted[1]):
+                logger.warning("catalog_diagnostics_playbook_invalid")
+                return None
+            run_id, _ = await start_run(
+                session, state, playbook_version_id=int(version.id), device_id="",
+                trigger_type="request_scenario_diagnostics",
+                context_json={"ticket_id": ticket_id, "triggered_by": CATALOG_DIAGNOSTIC_ACTOR,
+                              "actor_role": "system", "permissions": ["ticket.playbook.run"]},
+                idempotency_key=f"ticket:{ticket_id}:scenario-diagnostics",
+                defer=True,
+            )
+            return int(run_id)
+    except Exception:
+        logger.warning("catalog_diagnostics_enqueue_failed ticket_id={}", ticket_id)
+        return None
+
+
 async def start_ticket_created_playbooks(
     *,
     session: Any,
@@ -173,6 +209,9 @@ async def start_ticket_created_playbooks(
     if not ticket_id:
         return []
     started: list[int] = []
+    catalog_run = await _schedule_catalog_diagnostics(session, state, ticket, custom_fields)
+    if catalog_run is not None:
+        started.append(catalog_run)
     ticket_repo = TicketEventsRepo(session)
     triggers = collect_ticket_created_playbook_triggers(custom_fields)
     policy_triggers, policy_skips = collect_diagnostic_policy_auto_run_triggers(
@@ -221,6 +260,8 @@ async def start_ticket_created_playbooks(
         server_only = trigger.get("source") == "diagnostic_policy" and trigger.get("server_only") is True
         # This reserved playbook can only be scheduled by the validated VPN policy.
         if playbook_key == VPN_PLAYBOOK_KEY and not server_only:
+            continue
+        if playbook_key == CATALOG_DIAGNOSTIC_PLAYBOOK:
             continue
         trigger_target = trigger.get("diagnostic_target") if isinstance(trigger.get("diagnostic_target"), dict) else target.payload()
         trigger_device_id = "" if server_only else str(trigger_target.get("target_device_id") or device_id)

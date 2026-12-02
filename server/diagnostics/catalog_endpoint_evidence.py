@@ -1,0 +1,73 @@
+"""Short, internal operator evidence for automatic Endpoint tool results."""
+
+from app.repos.diagnostics_repo import DiagnosticRepo
+from playbooks.catalog_diagnostics import ACTOR_ID
+
+
+_LABELS = {
+    "network_v1": "Сетевой контекст",
+    "health_v1": "Состояние компьютера",
+    "dns.resolve": "DNS",
+    "tcp.connect": "TCP",
+    "route.get": "Маршрут",
+    "printer.list": "Принтеры",
+    "printer.status": "Состояние принтера",
+    "printer.queue.summary": "Очередь печати",
+}
+_FAILURES = {
+    "endpoint_device_changed": "Привязка рабочего места изменилась.",
+    "endpoint_unavailable": "Endpoint Platform недоступен.",
+    "endpoint_result_expired": "Срок хранения результата Endpoint истёк.",
+    "device_offline": "Агент вне сети.",
+    "endpoint_automatic_check_expired": "Время ожидания результата агента истекло.",
+}
+
+
+def _summarize(run, projection):
+    result = projection.safe_result or {}
+    if run.request.kind == "context_collection" and projection.status == "succeeded":
+        sections = result["sections"]
+        if run.request.profile == "network_v1":
+            route = "маршрут по умолчанию получен" if sections["default_route"]["gateway"] else "адрес шлюза не получен"
+            return "ok", f"Интерфейсов: {len(sections['interfaces'])}. {route.capitalize()}."
+        if run.request.profile == "health_v1":
+            free = sections["resources"]["free_bytes"] / 2**30
+            return "ok", f"Свободно на системном диске: {free:.1f} ГиБ."
+    if run.request.kind == "module" and result.get("steps"):
+        lines = []
+        attention = False
+        for step in result["steps"]:
+            fact = step.get("safe_result") or {}
+            capability = step["capability"]
+            status = step["status"]
+            if status != "succeeded" or fact.get("status") != "succeeded":
+                attention = True
+                text = "проверка не завершена"
+            elif capability == "tcp.connect":
+                attention |= not fact["reachable"]
+                text = "соединение установлено" if fact["reachable"] else "соединение недоступно"
+            elif capability == "dns.resolve":
+                attention |= not fact["address_count"]
+                text = "имя разрешается" if fact["address_count"] else "адрес не найден"
+            elif capability == "printer.list":
+                text = f"обнаружено {len(fact['printers'])}"
+            elif capability == "printer.queue.summary":
+                attention |= bool(fact["error_count"])
+                text = f"заданий {fact['job_count']}, ошибок {fact['error_count']}"
+            else:
+                text = "получен результат"
+            lines.append(f"{_LABELS.get(capability, 'Проверка')} — {text}.")
+        return "warning" if attention or projection.status != "succeeded" else "ok", " ".join(lines)
+    return "warning", _FAILURES.get(projection.error_code, "Агент не вернул подтверждённый результат проверки.")
+
+
+async def project_automatic_tool_evidence(session, run, projection, now):
+    status, summary = _summarize(run, projection)
+    label = _LABELS.get(run.request.profile, "Проверка зарегистрированного профиля")
+    await DiagnosticRepo(session).upsert_evidence(
+        ticket_id=run.ticket_id, source_type="operation", source_id=run.run_id, provider_id="endpoint_platform",
+        capability_id="catalog.scenario_diagnostics", kind="catalog.endpoint_result", domain="support",
+        perspective="device", title=f"Endpoint Agent — {label}", summary=summary, status=status,
+        observed_at=now, normalized_payload={"operation_id": run.run_id, "status": projection.status},
+        created_by=ACTOR_ID,
+    )

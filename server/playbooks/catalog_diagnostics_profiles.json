@@ -1,0 +1,274 @@
+{
+  "section_0a4ff0f2b90f.map_07b32e23b30a9aafb0c0bb2d073c34d3": {
+    "login": [["WEB", "SIGN"], "budget"],
+    "signature": [["SIGN"], "budget"],
+    "error": [["WEB"], "budget"]
+  },
+  "section_0a4ff0f2b90f.map_304c1332c5a7305cba45ee43a05b10ae": {
+    "login": [["WEB", "SIGN"], "esed"],
+    "search": [["WEB"], "esed"],
+    "file": [["FILE", "WEB"], "esed"],
+    "route": [["WEB"], "esed"],
+    "sign": [["SIGN", "WEB"], "esed"],
+    "send": [["WEB", "SIGN"], "esed"],
+    "attach_scan": [["FILE", "WEB"], "esed"],
+    "notify": [["WEB"], "esed"],
+    "session": [["WEB", "NET"], "esed"]
+  },
+  "section_0a4ff0f2b90f.map_3b56d162ee5b17a7610f29e6f69ffcfe": {
+    "login": [["WEB", "AUTH"], "directum"],
+    "card": [["WEB"], "directum"],
+    "editor": [["APP", "FILE"], "directum"],
+    "version": [["FILE", "WEB"], "directum"],
+    "task": [["WEB"], "directum"],
+    "sign": [["SIGN", "WEB"], "directum"],
+    "template": [["APP", "FILE"], "directum"],
+    "attach": [["FILE", "WEB"], "directum"],
+    "notify": [["WEB"], "directum"]
+  },
+  "section_0a4ff0f2b90f.map_7aef2b904acf11f2b062a2b4fd8e2907": {
+    "entry_81dce8d3560e49d1be7a5b67c214413c": [["NONE"], "none"],
+    "entry_0e72abae95f54bc9b6bd38f2f9e18053": [["NONE"], "none"]
+  },
+  "section_0a4ff0f2b90f.map_7f79d7a679af3aae6faf7be9a2e8893a": {
+    "login": [["WEB", "SIGN"], "frgu"],
+    "card": [["WEB"], "frgu"],
+    "passport": [["WEB", "FILE"], "frgu"],
+    "regulation": [["WEB", "PRINT"], "frgu"],
+    "publish": [["WEB"], "frgu"],
+    "directory": [["WEB"], "frgu"],
+    "validation_return": [["NONE"], "frgu"],
+    "locked": [["WEB"], "frgu"],
+    "duplicate": [["NONE"], "frgu"]
+  },
+  "section_0a4ff0f2b90f.map_ac3375b76939743527471c8d48e87d25": {
+    "login": [["WEB"], "max"],
+    "chat": [["WEB", "NET"], "max"],
+    "file": [["WEB", "FILE"], "max"],
+    "call": [["MEDIA", "NET"], "max"],
+    "notify": [["WEB", "APP"], "max"],
+    "screen": [["MEDIA", "NET"], "max"],
+    "group_rights": [["NONE"], "max"],
+    "invite": [["WEB"], "max"],
+    "contacts": [["NONE"], "max"]
+  },
+  "section_0a4ff0f2b90f.map_d4a0b94d4f5350c6c5bb0190e472d083": {
+    "login": [["WEB"], "gos"],
+    "org": [["NONE"], "gos"],
+    "form": [["WEB"], "gos"],
+    "files": [["WEB", "FILE"], "gos"],
+    "sign": [["SIGN", "WEB"], "gos"],
+    "status": [["NONE"], "gos"],
+    "missing_application": [["NONE"], "gos"],
+    "result_download": [["WEB", "FILE"], "gos"],
+    "notification": [["NONE"], "gos"]
+  },
+  "section_0a4ff0f2b90f.map_f24ae49e850731c28b2da4d2d6034548": {
+    "login": [["WEB"], "gis"],
+    "map": [["WEB", "NET"], "gis"],
+    "search": [["WEB"], "gis"],
+    "upload": [["WEB", "FILE"], "gis"],
+    "export": [["WEB", "FILE", "PRINT"], "gis"],
+    "data": [["NONE"], "gis"],
+    "offset": [["NONE"], "gis"],
+    "object_card": [["WEB"], "gis"],
+    "map_print": [["WEB", "PRINT"], "gis"]
+  },
+  "section_0a4ff0f2b90f.map_fcdd2a657d29ab5824fd3d1b33413104": {
+    "login": [["WEB", "SIGN"], "eis"],
+    "signature": [["SIGN", "WEB"], "eis"],
+    "error": [["WEB"], "eis"]
+  },
+  "workplace.map_16997ef09ff8c1847bf72e7b6f1501ca": {
+    "install": [["APP", "FILE"], "none"],
+    "update": [["APP", "FILE"], "none"],
+    "remove": [["APP"], "none"],
+    "license": [["APP"], "none"],
+    "error": [["APP", "HEALTH"], "none"]
+  },
+  "workplace.map_17503c10ed5c93241a4f746ee47270cd": {
+    "no_print": [["PRINT"], "cups"],
+    "jam": [["PRINT"], "cups"],
+    "faded": [["PRINT"], "cups"],
+    "offline": [["PRINT", "NET"], "cups"],
+    "wrong_printer": [["PRINT"], "cups"],
+    "double_sided": [["PRINT"], "cups"],
+    "consumables": [["PRINT"], "cups"],
+    "queue": [["PRINT"], "cups"]
+  },
+  "workplace.map_2e17fedf0678ad2a1d8e9916b370a140": {
+    "boot": [["HEALTH"], "endpoint"],
+    "login": [["AUTH", "NET"], "endpoint"],
+    "update": [["HEALTH", "APP"], "endpoint"],
+    "desktop": [["HEALTH", "APP"], "endpoint"],
+    "profile": [["AUTH", "HEALTH"], "endpoint"],
+    "clock": [["CLOCK"], "endpoint"],
+    "sleep": [["HEALTH", "NET"], "endpoint"],
+    "keyboard_layout": [["NONE"], "endpoint"]
+  },
+  "workplace.map_37e149857377b49e3b0fa04d68f71463": {
+    "start": [["APP", "HEALTH"], "webselect"],
+    "site": [["WEB", "NET"], "webselect"],
+    "tls": [["WEB", "CLOCK"], "webselect"],
+    "download": [["WEB", "FILE"], "webselect"],
+    "form": [["WEB", "APP"], "webselect"],
+    "print": [["PRINT", "APP"], "webselect"],
+    "profile": [["APP"], "webselect"],
+    "signin_loop": [["WEB", "CLOCK"], "webselect"],
+    "media_permissions": [["MEDIA", "APP"], "webselect"],
+    "page_layout": [["APP"], "webselect"],
+    "proxy_auth": [["NET", "WEB"], "webselect"]
+  },
+  "workplace.map_4c2b84244b7744c708e6daf82aa65c54": {
+    "camera": [["MEDIA"], "webselect"],
+    "microphone": [["MEDIA"], "webselect"],
+    "speaker": [["MEDIA"], "webselect"],
+    "projector": [["MEDIA"], "webselect"],
+    "join": [["WEB", "NET"], "webselect"]
+  },
+  "workplace.map_5516ad9bc1704104fad4c5e01abd4244": {
+    "driver": [["PRINT"], "cups"],
+    "layout": [["PRINT"], "cups"],
+    "scan_setup": [["SCAN", "NET"], "cups"],
+    "labels": [["PRINT"], "cups"],
+    "secure_print": [["PRINT"], "cups"]
+  },
+  "workplace.map_58cac1275515000d23146d6f2caed0b2": {
+    "sign": [["SIGN", "WEB"], "webselect"],
+    "certificate": [["SIGN"], "webselect"],
+    "expired": [["SIGN", "CLOCK"], "webselect"],
+    "token": [["SIGN"], "webselect"],
+    "browser": [["SIGN", "APP"], "webselect"],
+    "verify": [["SIGN"], "webselect"]
+  },
+  "workplace.map_5e96bc1ac37fd8e3e23525cbdf523717": {
+    "scan_no": [["SCAN"], "files"],
+    "scan_folder": [["SCAN", "NET"], "files"],
+    "scan_quality": [["NONE"], "files"],
+    "ocr_error": [["APP", "FILE"], "files"],
+    "scan_format": [["SCAN"], "files"],
+    "multipage": [["SCAN"], "files"],
+    "size": [["FILE", "WEB"], "files"]
+  },
+  "workplace.map_8c93598c3cd95a9701316f35df10e179": {
+    "cant_open": [["WEB"], "endpoint"],
+    "agent_offline": [["PRESENCE"], "endpoint"],
+    "device_link": [["PRESENCE"], "endpoint"],
+    "ticket_missing": [["NONE"], "endpoint"],
+    "remote_help": [["PRESENCE", "NET"], "endpoint"]
+  },
+  "workplace.map_8eff232166472b34e46aa56c244725e1": {
+    "word": [["APP", "HEALTH"], "office"],
+    "excel": [["APP", "HEALTH"], "office"],
+    "onlyoffice": [["WEB", "NET"], "office"],
+    "pdf": [["APP", "FILE"], "office"],
+    "format": [["APP"], "office"],
+    "save": [["FILE", "NET"], "office"],
+    "presentation": [["APP", "MEDIA"], "office"],
+    "license": [["APP"], "office"],
+    "recover": [["FILE"], "office"],
+    "coedit": [["WEB", "NET"], "office"],
+    "word_numbering": [["APP"], "office"],
+    "word_review": [["APP"], "office"],
+    "word_merge": [["APP", "NET"], "office"],
+    "office_readonly": [["FILE", "NET"], "office"],
+    "excel_csv": [["APP"], "office"],
+    "excel_refresh": [["NET", "APP"], "office"],
+    "excel_print": [["PRINT", "APP"], "office"],
+    "onlyoffice_export": [["WEB", "FILE"], "office"]
+  },
+  "workplace.map_92b4a05fe982eb42571f058ba3305cf0": {
+    "equipment_replacement": [["PRESENCE", "HEALTH"], "none"]
+  },
+  "workplace.map_a61d103643bb126e7d7a082feee73c56": {
+    "power": [["PRESENCE"], "endpoint"],
+    "slow": [["HEALTH"], "endpoint"],
+    "freeze": [["HEALTH", "PRESENCE"], "endpoint"],
+    "heat": [["HEALTH"], "endpoint"],
+    "usb": [["MEDIA", "HEALTH"], "endpoint"],
+    "restart": [["HEALTH", "CLOCK"], "endpoint"],
+    "laptop": [["PRESENCE", "HEALTH"], "endpoint"]
+  },
+  "workplace.map_b29cc631be0e149937d0e8e1aaf6d99a": {
+    "access": [["NET", "WEB"], "files"],
+    "missing": [["NONE"], "files"],
+    "save": [["FILE", "NET"], "files"],
+    "sync": [["APP", "WEB"], "files"],
+    "space": [["FILE"], "files"],
+    "link": [["WEB"], "files"]
+  },
+  "access.map_7ea01aa08f6d58f379f0dc8af3adab53": {
+    "file_share": [["NET"], "access"],
+    "nextcloud": [["WEB"], "access"],
+    "directum": [["WEB"], "access"],
+    "vpn": [["NET"], "access"],
+    "account": [["AUTH"], "access"],
+    "role": [["NONE"], "access"]
+  },
+  "access.map_d272d6029651513bdb70501f5637e456": {
+    "password_recovery": [["AUTH", "WEB"], "access"]
+  },
+  "access.map_d4d8bf49428b027742acaf42f79a6892": {
+    "new_account": [["NONE"], "none"]
+  },
+  "network.map_7c17672456fe04e96119ec2bd59c7cc9": {
+    "phishing": [["NONE"], "none"],
+    "login": [["PRESENCE"], "none"],
+    "malware": [["PRESENCE"], "none"],
+    "lost": [["PRESENCE"], "none"]
+  },
+  "network.map_d1b7c07d183bf69006d2d57abe2800ec": {
+    "cant_call": [["NET", "MEDIA"], "sip"],
+    "no_ring": [["NET", "MEDIA"], "sip"],
+    "audio": [["MEDIA", "NET"], "sip"],
+    "mobile": [["NONE"], "sip"],
+    "forward": [["NONE"], "sip"],
+    "softphone": [["APP", "NET", "MEDIA"], "sip"]
+  },
+  "network.map_ffd1970874d5741c19061d2dea08c023": {
+    "no_internet": [["NET", "WEB"], "wan"],
+    "slow": [["NET", "WEB"], "wan"],
+    "vpn": [["NET", "APP"], "wan"],
+    "local": [["NET", "WEB"], "wan"],
+    "wifi": [["NET"], "wan"],
+    "disconnect": [["NET", "PRESENCE"], "wan"],
+    "moved_desk": [["NET"], "wan"],
+    "name_resolution": [["NET"], "wan"]
+  },
+  "mail.map_a1546c8a372a0a53a9435b7e5cfb6412": {
+    "send": [["WEB", "NET"], "mail"],
+    "receive": [["WEB"], "mail"],
+    "login": [["WEB", "AUTH"], "mail"],
+    "calendar": [["WEB", "APP"], "mail"],
+    "attachment": [["WEB", "FILE"], "mail"],
+    "spam": [["NONE"], "mail"]
+  },
+  "mail.map_d976e93b8fd395e62f5d81422e610354": {
+    "login": [["WEB"], "mail"],
+    "send": [["WEB"], "mail"],
+    "receive": [["WEB"], "mail"],
+    "files": [["WEB", "FILE"], "mail"],
+    "search": [["WEB"], "mail"],
+    "ui": [["WEB", "APP"], "mail"],
+    "quota": [["NONE"], "mail"],
+    "rules": [["NONE"], "mail"],
+    "signature": [["NONE"], "mail"],
+    "client_connect": [["NET", "APP"], "mail"]
+  },
+  "requester_setup.profile_completion_help": {
+    "entry_608172b40d7c3d522f177feeb944362f": [["NONE"], "helpdesk"]
+  },
+  "requester_setup.agent_binding_help": {
+    "entry_f76ae0b0a03b997b5db0be7e02c827cd": [["PRESENCE"], "endpoint"]
+  },
+  "other.map_9e162c1c7d796c67c9d64cdfe256a394": {
+    "undetermined": [["CONDITIONAL"], "webselect"]
+  },
+  "other.map_ddc2f7fc64d8089319e2e41525142990": {
+    "business_system": [["WEB", "NET"], "webselect"]
+  },
+  "other.map_e5be59fac3e02af87cde815b2750e947": {
+    "not_found": [["CONDITIONAL"], "webselect"],
+    "consultation": [["NONE"], "webselect"]
+  }
+}

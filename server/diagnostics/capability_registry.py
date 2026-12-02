@@ -8,6 +8,7 @@ from diagnostics.providers.server_connector import list_server_connector_capabil
 from diagnostics.providers.static_providers import list_static_capabilities
 from diagnostics.providers.endpoint_platform import list_endpoint_platform_capabilities
 from diagnostics.providers.ui_vpn import ROUTE_CAPABILITY
+from playbooks.catalog_diagnostics import CAPABILITY as SCENARIO_DIAGNOSTICS_CAPABILITY
 
 
 def _merge_tool_blocks(raw_tool: Dict[str, Any]) -> Dict[str, Any]:
@@ -89,7 +90,7 @@ class CapabilityRegistry:
         capabilities.extend(list_server_builtin_capabilities())
         capabilities.extend(list_server_connector_capabilities())
         if self.include_playbook_connectors:
-            capabilities.append(ROUTE_CAPABILITY)
+            capabilities.extend((ROUTE_CAPABILITY, SCENARIO_DIAGNOSTICS_CAPABILITY))
         capabilities.extend(list_static_capabilities())
         capabilities.extend(list_endpoint_platform_capabilities(execution_mode=endpoint_mode))
         return self._dedupe(capabilities)

@@ -5,6 +5,7 @@ from typing import Any, Dict, List
 from diagnostics.capability_models import CapabilityDescriptor
 from diagnostics.evidence import normalize_tool_result_to_evidence_stub
 from diagnostics.providers.ui_vpn import CAPABILITY_ID as UI_VPN_ROUTE_CAPABILITY_ID, run_route_check
+from playbooks.catalog_diagnostics import CAPABILITY_ID as SCENARIO_DIAGNOSTICS_CAPABILITY_ID
 from diagnostics.providers.zabbix_provider import ZabbixProvider, list_zabbix_capabilities
 
 
@@ -40,6 +41,10 @@ class ServerConnectorProvider:
         params = kwargs.get("params") if isinstance(kwargs.get("params"), dict) else {}
         if capability.id == UI_VPN_ROUTE_CAPABILITY_ID:
             return await run_route_check(params)
+        if capability.id == SCENARIO_DIAGNOSTICS_CAPABILITY_ID:
+            from diagnostics.providers.catalog_diagnostics import run_catalog_diagnostics
+
+            return await run_catalog_diagnostics(**kwargs)
         integration_key = capability.integration_key
         config = params.get("integration_config") or params.get("_integration_config")
         if capability.requires_integration and not config:

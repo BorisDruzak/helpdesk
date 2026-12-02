@@ -1,0 +1,186 @@
+"""Queue scenario-specific checks after the ticket is committed."""
+
+import asyncio
+import json
+import logging
+import os
+import re
+from datetime import datetime, timezone
+from functools import partial
+from pathlib import Path
+
+from app.db.engine import get_session_maker
+from app.db.models import Ticket
+from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo
+from app.services.endpoint_device_reference_service import EndpointDeviceSnapshotV1
+from diagnostics.capability_models import DiagnosticEvidencePreview
+from diagnostics.providers.ui_vpn_monitor import read_ui_vpn_monitor
+from domain_ports.container import DomainPortContainer
+from domain_ports.endpoint import EndpointDevicePresenceProjection, EndpointDeviceRef
+from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
+from domain_ports.endpoint_tools import ToolRunRequestV1
+from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
+from playbooks.catalog_diagnostics import ACTOR_ID, CAPABILITY, scenario_check_plan
+from tickets.diagnostic_target import resolve_ticket_diagnostic_target
+
+
+_LOG = logging.getLogger(__name__)
+_UNAVAILABLE = ("unavailable", "Источник диагностики недоступен.")
+_BINDING_SOURCES = {"creator_primary_agent", "affected_user_primary_agent", "requester_selected_device"}
+_MISSING = ("skipped", "Для обращения нет действующей подтверждённой привязки агента.")
+_NETWORK_STEPS = {"dns.resolve", "tcp.connect", "route.get"}
+_PRINTER_STEPS = {"printer.list", "printer.status", "printer.queue.summary"}
+
+
+async def _run_source(check):
+    try:
+        return await asyncio.wait_for(check(), timeout=12)
+    except Exception:
+        _LOG.warning("catalog_diagnostic_source_unavailable")
+        return _UNAVAILABLE
+
+
+async def run_sources(endpoint, vpn):
+    return tuple(await asyncio.gather(_run_source(endpoint), _run_source(vpn)))
+
+
+async def _registry_device(ticket, registry):
+    target = resolve_ticket_diagnostic_target(ticket)
+    if target.source not in _BINDING_SOURCES or not target.dispatch_device_id or not target.affected_person_id:
+        return None
+    device = DeviceRef(external_id=target.dispatch_device_id)
+    binding = await registry.active_binding(device)
+    if isinstance(binding, RegistryNotFound):
+        return None
+    if not isinstance(binding, ActiveBindingProjection):
+        raise ValueError("registry binding unavailable")
+    context = ticket.custom_fields["ticket_context"]
+    original = context["target_device"].get("binding_id")
+    if (binding.device != device or binding.requester.external_id != target.affected_person_id
+            or not original or binding.binding.external_id != original):
+        return None
+    mapping = await registry.device_context(device)
+    if isinstance(mapping, RegistryNotFound):
+        return None
+    if not isinstance(mapping, DeviceContextProjection):
+        raise ValueError("registry mapping unavailable")
+    if mapping.device != device or not mapping.endpoint_device_ref:
+        return None
+    return EndpointDeviceRef(external_id=mapping.endpoint_device_ref)
+
+
+async def _recipe(modules, profile):
+    path = os.getenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", "").strip()
+    if not profile or not path:
+        return None
+    with Path(path).open(encoding="utf-8") as file:
+        raw = file.read(32769)
+    if len(raw) > 32768:
+        raise ValueError("catalog recipes too large")
+    config = json.loads(raw).get(profile)
+    if config is None:
+        return None
+    module_key, version = config["module_key"], config["version"]
+    if not re.fullmatch(r"helpdesk\.[a-z][a-z0-9.]{0,80}", module_key) or not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2}", version):
+        raise ValueError("invalid catalog recipe identity")
+    manifest = await modules.read_module_version(module_key, version)
+    if not isinstance(manifest, ModuleVersionViewV1):
+        raise ValueError("catalog recipe unavailable")
+    allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
+    if (manifest.state != "published" or manifest.module_key != module_key or manifest.version != version
+            or manifest.recipe.inputs or any(step.capability not in allowed for step in manifest.recipe.steps)):
+        raise ValueError("unexpected catalog recipe")
+    return ToolRunRequestV1(kind="module", module_key=module_key, version=version, recipe=manifest.recipe)
+
+
+async def verify_automatic_tool_target(run, session_factory):
+    async with session_factory() as session:
+        ticket = await session.get(Ticket, run.ticket_id)
+        if ticket is None or ticket.endpoint_device_ref != run.device_ref or scenario_check_plan(ticket) is None:
+            return False
+        registry = DomainPortContainer.from_config(registry_session=session).registry
+        device = await _registry_device(ticket, registry)
+        return device is not None and device.external_id == run.device_ref
+
+
+async def _queue_endpoint(ticket_id, plan, sessions):
+    if plan.signals == ("NONE",):
+        return ("skipped", "Для этого входа предусмотрена проверка оператором.")
+    async with sessions() as session:
+        ticket = await session.get(Ticket, ticket_id)
+        ports = DomainPortContainer.from_config(registry_session=session)
+        device = await _registry_device(ticket, ports.registry)
+    if device is None:
+        return _MISSING
+
+    presence = await ports.endpoint.read_device_presence(device)
+    if not isinstance(presence, EndpointDevicePresenceProjection) or presence.device != device:
+        return _UNAVAILABLE
+    if presence.retired or not presence.online:
+        return ("offline", "Привязанный Endpoint Agent сейчас вне сети.")
+
+    intents = [ToolRunRequestV1(kind="context_collection", profile=p) for p in plan.context_profiles]
+    try:
+        recipe = await _recipe(ports.endpoint_modules, plan.recipe_profile)
+    except (OSError, KeyError, ValueError, TypeError):
+        recipe = None
+    if recipe:
+        intents.append(recipe)
+    if not intents:
+        if plan.signals == ("PRESENCE",):
+            return ("ok", "Привязанный Endpoint Agent в сети.")
+        return ("not_configured", "Агент в сети. Для выбранного входа пока нет настроенной операции.")
+
+    snapshot = EndpointDeviceSnapshotV1(device_ref=device.external_id, display_name=presence.display_name,
+        retired=False, last_seen_at=presence.last_seen_at, captured_at=datetime.now(timezone.utc))
+    async with sessions() as session:
+        async with session.begin():
+            ticket = await session.get(Ticket, ticket_id, with_for_update=True)
+            if ticket.endpoint_device_ref and ticket.endpoint_device_ref != device.external_id:
+                return ("skipped", "Устройство обращения изменилось до постановки проверки.")
+            ticket.endpoint_device_ref = device.external_id
+            ticket.endpoint_device_snapshot_json = snapshot.model_dump(mode="json")
+            await session.flush()
+            repo = EndpointToolRunsRepo(session)
+            for request in intents:
+                await repo.create_pending(request, actor_id=ACTOR_ID, actor_role="system", ticket_id=ticket_id,
+                                          device_ref=device.external_id, caller_key=f"scenario:{request.profile or request.module_key}")
+    message = "Проверки агента поставлены в очередь. Результаты появятся в истории инструментов Endpoint."
+    if plan.recipe_profile and recipe is None:
+        message += " Дополнительный профиль проверки цели не настроен или недоступен."
+    return ("queued", message)
+
+
+async def run_catalog_diagnostics(**kwargs):
+    import config
+
+    actor = kwargs.get("actor")
+    if (not config.REQUEST_SCENARIO_DIAGNOSTICS_ENABLED or kwargs.get("params")
+            or getattr(actor, "actor_id", None) != ACTOR_ID or getattr(actor, "actor_role", None) != "system"):
+        return {"status": "error", "error_code": "SCENARIO_DIAGNOSTIC_NOT_AUTHORIZED"}
+    ticket_id = kwargs.get("ticket_id")
+    sessions = get_session_maker()
+    async with sessions() as session:
+        ticket = await session.get(Ticket, ticket_id)
+        plan = scenario_check_plan(ticket)
+    if plan is None:
+        return {"status": "error", "error_code": "SCENARIO_DIAGNOSTIC_NOT_APPLICABLE"}
+    endpoint, vpn = await run_sources(partial(_queue_endpoint, ticket_id, plan, sessions),
+                                      partial(read_ui_vpn_monitor, plan.monitor))
+    details = {"endpoint": {"status": endpoint[0], "summary": endpoint[1]},
+               "ui_vpn": {"status": vpn[0], "summary": vpn[1]}}
+    summary = f"Endpoint Agent — {endpoint[1]} {vpn[1]}"
+    source_id = f"{CAPABILITY.id}:{ticket_id}"
+    return {
+        "status": "success",
+        "diagnostic_status": "warning" if any(status in {"failed", "unavailable", "stale", "offline"}
+                                                for status, _ in (endpoint, vpn)) else "info",
+        "summary": summary,
+        "source_id": source_id,
+        "output": details,
+        "evidence_preview": DiagnosticEvidencePreview(
+            kind="catalog.diagnostics", domain="support", perspective="ticket",
+            title=CAPABILITY.title, summary=summary, status="info", source_type="server_connector",
+            source_id=source_id, artifact_refs=[],
+        ).to_dict(),
+    }

@@ -381,6 +381,7 @@ PLAYBOOK_MAX_ACTIVE_RUNS_PER_DEVICE = int(os.getenv("PLAYBOOK_MAX_ACTIVE_RUNS_PE
 PLAYBOOK_MAX_PARALLEL_STEPS_PER_RUN = int(os.getenv("PLAYBOOK_MAX_PARALLEL_STEPS_PER_RUN", "10"))
 # Feature flags: откат без смены транспорта (канарейка 10% -> 50% -> 100%)
 PLAYBOOK_SCHEDULER_ENABLED = os.getenv("PLAYBOOK_SCHEDULER_ENABLED", "true").lower() == "true"
+REQUEST_SCENARIO_DIAGNOSTICS_ENABLED = os.getenv("REQUEST_SCENARIO_DIAGNOSTICS_ENABLED", "false").strip().lower() == "true"
 PLAYBOOK_PARALLEL_ENABLED = os.getenv("PLAYBOOK_PARALLEL_ENABLED", "true").lower() == "true"
 CAPABILITY_GATE_STRICT = os.getenv("CAPABILITY_GATE_STRICT", "true").lower() == "true"
 

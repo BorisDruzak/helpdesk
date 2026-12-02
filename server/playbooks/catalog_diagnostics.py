@@ -1,0 +1,156 @@
+"""Fixed diagnostics profiles for confirmed Request Studio entries."""
+
+import json
+from hashlib import sha256
+from dataclasses import dataclass
+from pathlib import Path
+
+from diagnostics.capability_models import CapabilityDescriptor
+from playbooks.vpn_diagnostics import VPN_ENTRY_POINT_KEY, VPN_OFFERING_CODE
+
+PLAYBOOK_KEY = "request_scenario_diagnostics"
+PLAYBOOK_VERSION = "1.0.0"
+ACTOR_ID = "request-scenario-diagnostics"
+CAPABILITY_ID = "catalog.scenario_diagnostics"
+CAPABILITY = CapabilityDescriptor(
+    id=CAPABILITY_ID,
+    title="Автоматическая проверка по сценарию обращения",
+    provider_id="request_studio",
+    provider_type="server_connector",
+    execution_target="server_connector",
+    required_permission="ticket.playbook.run",
+    params_schema={"type": "object", "additionalProperties": False},
+    evidence={"produces_evidence": True, "kind": "catalog.diagnostics", "domain": "support", "perspective": "ticket"},
+    source="server_connector",
+)
+
+_PROFILES = json.loads(Path(__file__).with_name("catalog_diagnostics_profiles.json").read_text(encoding="utf-8"))
+_SYSTEMS = "section_0a4ff0f2b90f"
+NEW_SERVICE_ENTRIES = (
+    ("monitored_acti", _SYSTEMS, "ACTI", (
+        ("unreachable", "Портал не открывается", ["акти недоступен", "не работает ACTI"], ["WEB"], "acti"),
+        ("document", "Не открывается карточка или документ", ["карточка ACTI", "документ ACTI"], ["WEB", "APP"], "acti"),
+    )),
+    ("monitored_registry_engine", _SYSTEMS, "Реестровая система", (
+        ("unreachable", "Реестр не открывается", ["Registry Engine", "реестровая система недоступна"], ["WEB"], "registry"),
+        ("record", "Ошибка при работе с записью", ["карточка реестра", "ошибка реестра"], ["WEB"], "registry"),
+    )),
+    ("monitored_vipnet", "network", "ViPNet", (
+        ("connection", "Нет защищённого подключения", ["ViPNet не подключается", "защищённая сеть"], ["NET"], "vipnet"),
+        ("resource", "Недоступен ресурс в защищённой сети", ["ViPNet ресурс", "ГИСОГД через ViPNet"], ["NET"], "vipnet"),
+    )),
+    ("monitored_pos", _SYSTEMS, "Платформа обратной связи (ПОС)", (
+        ("unreachable", "Портал не открывается", ["ПОС недоступен", "платформа обратной связи"], ["WEB"], "pos"),
+        ("submission", "Ошибка при работе с обращением", ["ПОС ошибка", "обращение ПОС"], ["WEB"], "pos"),
+    )),
+    ("monitored_vkteams", "section_710598056869", "VK Teams", (
+        ("unreachable", "Приложение или сайт не открывается", ["не работает VK Teams", "ВК Тимс"], ["WEB", "APP"], "vkteams"),
+        ("login", "Не удаётся войти", ["вход VK Teams", "ВК Тимс логин"], ["WEB", "AUTH"], "vkteams"),
+        ("call", "Проблема со звонком, звуком или камерой", ["звонок VK Teams", "камера VK Teams"], ["NET", "MEDIA"], "vkteams"),
+    )),
+)
+for _key, _service, _title, _entries in NEW_SERVICE_ENTRIES:
+    _offering = f"{_service}.map_{sha256(_key.encode()).hexdigest()[:32]}"
+    _PROFILES[_offering] = {point[0]: [point[3], point[4]] for point in _entries}
+_NETWORK = frozenset({"NET", "WEB", "AUTH"})
+_CONTEXTS = {
+    "NET": "network_v1", "WEB": "network_v1", "AUTH": "network_v1",
+    "HEALTH": "health_v1", "FILE": "health_v1",
+}
+_MONITORS = {
+    "directum": ("services", "role:directum"),
+    "endpoint": ("services", "endpoint-platform-health"),
+    "helpdesk": ("services", "helpdesk-production-health"),
+    "files": ("services", "role:file_server"),
+    "cups": ("services", "dopamine-cups-web"),
+    "office": ("services", "role:onlyoffice"),
+    "sip": ("services", "ucm6302-pbx-sip"),
+    "acti": ("services", "role:acti"),
+    "registry": ("services", "registry-engine-health"),
+    "vipnet": ("services", "vipnet-routing"),
+    "pos": ("websites", "pos.gosuslugi.ru"),
+    "hiwatch": ("services", "hiwatch-web"),
+    "frgu": ("websites", "frgu3.gosuslugi.ru"),
+    "gos": ("websites", "www.gosuslugi.ru"),
+    "gis": ("websites", "gisogd.gov74.ru"),
+    "mail": ("websites", "e.mail.ru"),
+}
+_WAN = {
+    "local": "transit:opnsense-to-openvpn-vlan50", "name_resolution": "internal-dns-entrypoint",
+}
+
+
+@dataclass(frozen=True)
+class ScenarioCheckPlan:
+    signals: tuple[str, ...]
+    context_profiles: tuple[str, ...]
+    network: bool
+    recipe_profile: str | None
+    monitor: tuple[str, str] | None
+
+
+def scenario_check_plan(ticket, fields=None):
+    if fields is None:
+        fields = getattr(ticket, "custom_fields", None)
+    scenario = fields.get("request_scenario") if isinstance(fields, dict) else None
+    if not isinstance(scenario, dict) or not scenario.get("session_id") or not scenario.get("version_id"):
+        return None
+    context = scenario.get("reported_context")
+    entry = context.get("key") if isinstance(context, dict) else None
+    offering = getattr(ticket, "offering_code", None)
+    if not isinstance(entry, str) or not isinstance(offering, str):
+        return None
+    configured = _PROFILES.get(offering, {}).get(entry)
+    if configured is None:
+        return None
+    signals, source = configured
+    profiles = tuple(dict.fromkeys(_CONTEXTS[s] for s in signals if s in _CONTEXTS))
+    network = bool(set(signals) & _NETWORK)
+    monitor = _MONITORS.get(source) if network or source in {"cups", "endpoint", "helpdesk"} else None
+    recipe = None
+    if source == "wan":
+        profile = _WAN.get(entry)
+        monitor = ("services", profile) if profile else None
+        if entry in {"no_internet", "slow"}:
+            monitor = ("wan", "central")
+        if entry in {"no_internet", "slow", "local", "name_resolution", "vpn"}:
+            recipe = "network_" + entry
+    elif network and source not in {"none", "webselect", "access", "files"}:
+        recipe = source
+    elif "PRINT" in signals:
+        recipe = "printer"
+    elif network:
+        recipe = "network_control"
+    if (offering, entry) == (VPN_OFFERING_CODE, VPN_ENTRY_POINT_KEY):
+        # The existing VPN route playbook runs independently.
+        monitor = None
+    if signals == ["NONE"]:
+        monitor = None
+    return ScenarioCheckPlan(tuple(signals), profiles, network, recipe, monitor)
+
+
+def catalog_diagnostic_playbook():
+    from playbooks.catalog import normalize_playbook_draft
+
+    return normalize_playbook_draft({
+        "key": PLAYBOOK_KEY,
+        "version": PLAYBOOK_VERSION,
+        "name": CAPABILITY.title,
+        "domain": "support",
+        "owner": "helpdesk",
+        "blocks": [{
+            "id": "scenario_diagnostics",
+            "label": CAPABILITY.title,
+            "tool": CAPABILITY_ID,
+            "tool_manifest": CAPABILITY.to_dict(),
+            "params": {},
+            "timeout_sec": 16,
+        }],
+    })
+
+
+def matches_catalog_diagnostic_steps(steps):
+    if len(steps) != 1:
+        return False
+    expected, = catalog_diagnostic_playbook()["steps"]
+    return all(getattr(steps[0], field, None) == value for field, value in expected.items())

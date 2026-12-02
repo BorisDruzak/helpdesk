@@ -10,6 +10,7 @@ from aiohttp import web
 from loguru import logger
 from sqlalchemy import or_, update
 
+import config
 from auth.context import AuthContext
 
 from app.api.serializers import ticket_to_dict
@@ -43,6 +44,7 @@ from requester.create_idempotency import (
 from domain_ports.endpoint import EndpointBindingVerified, EndpointNotFound, EndpointDeviceRef, EndpointDeviceProjection
 from domain_ports.registry_contracts import DeviceRef, DeviceContextProjection
 from app.services.endpoint_device_reference_service import EndpointDeviceSnapshotV1
+from playbooks.catalog_diagnostics import scenario_check_plan
 from domain_ports.registry_contracts import EndpointPossessionBindingRequest
 from registry.endpoint_possession_service import EndpointMappingUnavailable
 from registry.inventory_binding_refresh import refresh_inventory_for_login
@@ -2339,8 +2341,18 @@ async def create_requester_ticket_in_session(request, data, session, *, request_
             status=503, error_code="TICKET_INITIALIZATION_UNAVAILABLE",
         )
     ticket_row = created["ticket"]
-    if ticket_row.device_id:
-        await _attach_registry_endpoint_mapping(ticket_row, DomainPortContainer.from_config(registry_session=session))
+    background_diagnostics = (
+        config.REQUEST_SCENARIO_DIAGNOSTICS_ENABLED
+        and config.PLAYBOOK_SCHEDULER_ENABLED
+        and scenario_check_plan(ticket_row) is not None
+    )
+    if ticket_row.device_id and not background_diagnostics:
+        try:
+            async with session.begin_nested():
+                await _attach_registry_endpoint_mapping(ticket_row, DomainPortContainer.from_config(registry_session=session))
+        except Exception:
+            logger.warning("requester_endpoint_mapping_unavailable")
+            await session.refresh(ticket_row)
     ticket_custom_fields = ticket_row.custom_fields if isinstance(ticket_row.custom_fields, dict) else {}
     await _write_requester_web_observer_event(
         session,
