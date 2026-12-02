@@ -262,8 +262,9 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   `/login` replace the tracked prompt at the bottom of the chat.
   `auth/service.py`
   revalidates the linked requester on VK-issued
-  browser sessions. The requester home shows the link alongside computer status and leads to
-  profile settings. `login_chat.py` tracks one confirmation message per private
+  browser sessions. The requester home shows the connected or disconnected
+  VK Teams status alongside computer status and links to the profile settings.
+  `login_chat.py` tracks one confirmation message per private
   chat and schedules the main menu when the browser confirms a link or login.
   The web login screen reads VK Teams availability from the session capabilities
   response. Its VK Teams button offers web messenger instructions and a separate

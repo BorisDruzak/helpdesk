@@ -15,12 +15,15 @@ function jsonResponse(payload: unknown, status = 200) {
   });
 }
 
-it("displays the VK Teams connection with the profile and computer statuses", async () => {
-  installDashboardMock({ vkTeamsEnabled: true, vkTeamsConnected: true });
+it.each([
+  { connected: true, status: "VK Teams подключён", action: "Настройки VK Teams" },
+  { connected: false, status: "VK Teams не подключён", action: "Подключить VK Teams" },
+])("displays the VK Teams status $status with the profile and computer statuses", async ({ connected, status, action }) => {
+  installDashboardMock({ vkTeamsEnabled: true, vkTeamsConnected: connected });
   renderHomePage();
   const readiness = within(await screen.findByRole("region", { name: "Профиль и компьютер" }));
-  expect(await readiness.findByText("VK Teams подключён")).toBeVisible();
-  expect(readiness.getByRole("link", { name: "Настройки VK Teams" })).toHaveAttribute("href", "/app/requester/profile");
+  expect(await readiness.findByText(status)).toBeVisible();
+  expect(readiness.getByRole("link", { name: action })).toHaveAttribute("href", "/app/requester/profile");
 });
 
 function renderHomePage() {

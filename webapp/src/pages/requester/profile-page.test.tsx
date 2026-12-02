@@ -47,8 +47,8 @@ afterEach(() => {
 });
 
 describe("RequesterProfilePage", () => {
-  it("offers to connect VK Teams when the session enables it", async () => {
-    installProfileMock({ vkTeamsEnabled: true });
+  it.each([true, false])("offers to connect VK Teams in the profile with completion %s", async (complete) => {
+    installProfileMock({ complete, vkTeamsEnabled: true });
     renderProfilePage();
 
     const integration = await screen.findByRole("region", { name: "VK Teams" });
