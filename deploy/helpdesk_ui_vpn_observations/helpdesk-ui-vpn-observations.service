@@ -4,8 +4,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=exec
 DynamicUser=yes
+User=helpdesk-ui-vpn-observer
 SupplementaryGroups=helpdesk-ui-vpn-observations
 WorkingDirectory=/opt/helpdesk-ui-vpn-observations
 EnvironmentFile=/etc/openvpn-web/helpdesk-observations/listener.env

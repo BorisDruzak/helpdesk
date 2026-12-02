@@ -62,5 +62,15 @@ printf '[Service]\nIPAddressAllow=%s/32\n' "$peer" | install -m 0644 /dev/stdin 
 systemd-analyze verify "$units/$identity.service" "$units/$identity-export.service" "$units/$identity-export.timer"
 systemctl daemon-reload
 systemctl start "$identity-export.service"
-systemctl start "$identity.service" "$identity-export.timer"
-systemctl is-active "$identity.service" "$identity-export.timer"
+systemctl start "$identity.service"
+for _ in {1..20}; do
+    if systemctl is-active --quiet "$identity.service" && [[ -n $(ss -Hln "sport = :$port") ]]; then
+        systemctl start "$identity-export.timer"
+        systemctl is-active "$identity.service" "$identity-export.timer"
+        exit 0
+    fi
+    sleep 0.25
+done
+systemctl stop "$identity.service"
+echo "The observation listener did not bind the expected port" >&2
+exit 1
