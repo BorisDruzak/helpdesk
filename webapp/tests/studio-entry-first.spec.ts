@@ -1,4 +1,5 @@
 import {expect,test,type Page} from 'playwright/test';
+import {dragStudioHandles} from './fixtures/studio-map-gestures';
 import {installStudioV3Fixture} from './fixtures/studio-v3';
 
 async function setup(page:Page,width:number,navigation=false){
@@ -23,7 +24,7 @@ for(const width of [1366,1920]){
   await expect.poll(()=>state.definition().editor_layout?.pending_entrances?.length).toBe(1);const entry=state.definition().editor_layout!.pending_entrances![0];
   const collapse=page.getByRole('button',{name:'Свернуть редактор',exact:true});if(await collapse.count())await collapse.click();await page.getByRole('button',{name:'Вся карта',exact:true}).click();
   const from=page.locator(`.react-flow__handle[data-nodeid="studio:link:entry:named:${entry.key}"][data-handleid="out"]`),to=page.locator('.react-flow__handle[data-nodeid="q2"].target');
-  const a=(await from.boundingBox())!,b=(await to.boundingBox())!;expect(a).not.toBeNull();expect(b).not.toBeNull();await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:16});await page.mouse.up();
+  await dragStudioHandles(page,from,to);
   await expect.poll(()=>state.definition().entry_points?.find(e=>e.key===entry.key)?.target_block_id).toBe('q2');
   await page.getByRole('button',{name:'+ Вход из каталога',exact:true}).press('Enter');
   await expect.poll(()=>state.definition().editor_layout?.pending_entrances?.length).toBe(1);const keyboardEntry=state.definition().editor_layout!.pending_entrances![0];
