@@ -17,6 +17,7 @@ from app.repos.request_scenario_session_repo import RequestScenarioSessionRepo, 
 from auth.middleware import require_auth
 from config import UPLOAD_DIR, ARTIFACT_MAX_BYTES
 from tickets.request_scenario_assets import RASTER_MIMES, answer_asset_scope, asset_metadata, asset_mime_type, material_references, safe_asset_name
+from tickets.request_scenario_catalog import category_path_is_public
 from tickets.request_scenario_runtime import ScenarioConflict, ScenarioInputError
 from uploads.handlers import _content_disposition_attachment
 from web_api.dto.request_scenario import ScenarioAnswerRequest
@@ -170,7 +171,7 @@ async def handle_scenario_asset_download(request):
             elif auth.actor_role != "admin":
                 repo = RequestScenarioSessionRepo(session, auth)
                 scenario = await session.get(RequestStudioScenario, asset.scenario_id)
-                await repo._visible(scenario)
+                await repo._visible(scenario, None)
                 pinned = select(RequestStudioSession.version_id).where(
                     RequestStudioSession.owner_actor_id == auth.actor_id, RequestStudioSession.state == "active",
                     RequestStudioSession.expires_at > datetime.now(timezone.utc))
@@ -184,10 +185,15 @@ async def handle_scenario_asset_download(request):
                         continue
                     if version.id == scenario.published_version_id and version.state == "published":
                         entries = version.definition.get("entry_points", [])
-                        from tickets.request_scenario_catalog import category_path_is_public
-                        categories = {item.id: item for item in (await session.scalars(select(RequestStudioCategory))).all()} if entries else {}
-                        if not entries or any(item.get("enabled", True) and item.get("visibility", "public") == "public"
-                            and category_path_is_public(item.get("category_id"), categories) for item in entries):
+                        category_id = version.definition.get("category_id")
+                        categories = {}
+                        if category_id or entries:
+                            categories = {item.id: item for item in (await session.scalars(select(RequestStudioCategory))).all()}
+                        has_public_entry = not entries or any(
+                            item.get("enabled", True) and item.get("visibility", "public") == "public"
+                            and category_path_is_public(item.get("category_id"), categories) for item in entries
+                        )
+                        if has_public_entry and category_path_is_public(category_id, categories):
                             allowed = True
                             break
                     identifiers = (await session.scalars(select(RequestStudioSession.id).where(

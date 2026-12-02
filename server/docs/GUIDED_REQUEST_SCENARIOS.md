@@ -274,6 +274,8 @@ carry server-owned `answer_attachments`; these are separate from scalar answers.
 
 Authenticated `GET /api/web/request-scenario-assets/{asset_id}/download` checks
 draft-admin, available published/pinned material or current owner-session access.
+Published material uses the published version's category ancestry. Material
+from a pinned session uses the category and entry access checks of that session.
 Only raster files are previewed; other formats download with nosniff. Existing
 per-file200MiB limit applies. Save/publication revalidate canonical material refs
 against the scenario; foreign/forged refs fail. Back and final submission prune
