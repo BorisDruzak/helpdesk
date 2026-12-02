@@ -322,10 +322,16 @@ def test_ui_vpn_website_reports_http_and_failure_stage(http_status, status, expe
     observed = datetime.now(timezone.utc)
     row = {"url": "https://example.test/", "http_status": http_status, "status": status}
     report = {"origin": "vpn-server", "stale": False, "checked_at": observed.isoformat(), "sites": [row]}
-    assert _website(report, "example.test")[0] == expected
+    status_result, summary = _website(report, "example.test")
+    assert status_result == expected
+    assert "example.test" in summary
+    if http_status is not None:
+        assert f"HTTP {http_status}" in summary
     assert _website(report, "unknown.test")[0] == "not_configured"
     report["checked_at"] = (observed - timedelta(hours=1)).isoformat()
-    assert _website(report, "example.test")[0] == "stale"
+    status_result, summary = _website(report, "example.test")
+    assert status_result == "stale"
+    assert "example.test" in summary and "HTTP " not in summary
 
 
 @pytest.mark.asyncio

@@ -57,7 +57,13 @@ def _website(report, host):
         outcome = _WEBSITE_STATUS["auth_required" if http_status == 401 else "forbidden"]
     else:
         outcome = _WEBSITE_STATUS.get(row.get("status"), ("unknown", "UI_VPN: проверка сайта не завершена."))
-    return _observation(outcome, row.get("checked_at") or report.get("checked_at"), stale=report.get("stale") is not False)
+    status, summary = _observation(
+        outcome, row.get("checked_at") or report.get("checked_at"), stale=report.get("stale") is not False,
+    )
+    target = f"Сайт {host}"
+    if status not in {"stale", "unknown"} and type(http_status) is int and 100 <= http_status <= 599:
+        target += f", HTTP {http_status}"
+    return status, f"{summary} {target}."
 
 
 async def _fetch(client, origin, path, *, params=None):
