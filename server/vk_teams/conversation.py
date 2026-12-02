@@ -29,7 +29,9 @@ from vk_teams.presentation import (
     CANCEL_CREATION, CREATION_HINT, CREATION_MODES, MENU, MENU_HINT, REQUESTER_TICKET_PATH,
     navigation_button, ticket_web_action,
 )
-from vk_teams.scenario_chat import CATALOG_ACTIONS, Prompt, ScenarioChat, SubmissionBlocked, catalog_page, unlisted_topic
+from vk_teams.scenario_chat import (
+    CATALOG_ACTIONS, CATALOG_CHOICES, Prompt, ScenarioChat, SubmissionBlocked, catalog_page, unlisted_topic,
+)
 from vk_teams.scenario_input import AnswerFormatError
 from vk_teams.ticket_files import public_message_files, save_reply_file
 from web_api.requester_handlers import (
@@ -50,6 +52,7 @@ HISTORY_PAGE_SIZE = 4
 HISTORY_PREVIEW_LENGTH = 850
 TICKET_PAGE_SIZE = 3
 TICKET_SEARCH_ACTIONS = (("Общий список", "/all-tickets"), ("Нет моего обращения", "/new"))
+CATALOG_BUTTON_PAIRS = {("/previous", "/more"), ("/catalog", "/unlisted")}
 
 
 def _ticket_name(ticket) -> str:
@@ -162,6 +165,8 @@ class ConversationChat:
         self.state["action_numbers"] = {}
         callbacks = {}
         keyboard = []
+        is_catalog = self.state.get("mode") == "catalog"
+        previous_action = None
         for index, (label, action) in enumerate(buttons):
             if action.startswith(REQUESTER_TICKET_PATH):
                 button = {"text": label, "url": self.settings.origin + action}
@@ -169,7 +174,13 @@ class ConversationChat:
                 key = f"{nonce}:{index}"
                 callbacks[key] = action
                 button = {"text": label[:BUTTON_TEXT_LIMIT], "callbackData": key}
-            keyboard.append([button])
+            if is_catalog and action.partition(" ")[0] in CATALOG_CHOICES:
+                button["style"] = "primary"
+            if is_catalog and (previous_action, action) in CATALOG_BUTTON_PAIRS:
+                keyboard[-1].append(button)
+            else:
+                keyboard.append([button])
+            previous_action = action
         self.state["callbacks"] = callbacks
         self.row.state = self.state
         if is_home:
@@ -228,14 +239,15 @@ class ConversationChat:
             self.state["mode"] = "menu"
             return MAIN_MENU
         if command in {"/new", "/catalog"}:
-            return await catalog_page(self.session, self.state, page=0, query="")
+            return await catalog_page(self.session, self.state, page=0, query="", reset=True)
         if command == "/unlisted":
             target = await unlisted_topic(self.session)
             if target:
                 return await self.scenario.start(*target)
             return Prompt("Общий сценарий пока недоступен. Выберите тему из каталога.", (("Общий список", "/catalog"),))
         if command.startswith("/search "):
-            return await catalog_page(self.session, self.state, page=0, query=command.removeprefix("/search "))
+            return await catalog_page(self.session, self.state, page=0, query=command.removeprefix("/search "),
+                                      reset=mode != "catalog")
         if command in {"/tickets", "/all-tickets"}:
             self.state["ticket_query"] = ""
             return await self._tickets(0)
@@ -261,19 +273,21 @@ class ConversationChat:
                 shift = 1 if command == "/more" else -1
                 if mode == "catalog":
                     return await catalog_page(self.session, self.state, page=self.state.get("catalog_page", 0) + shift,
-                                              category=self.state.get("catalog_category"))
+                                              paginate=True)
                 return await self._tickets(self.state.get("ticket_page", 0) + shift)
             if mode == "catalog":
-                if command.startswith(("/topic ", "/category ")):
-                    action, index = command.split(" ", 1)
+                action, _, index = command.partition(" ")
+                if command in {"/refine", "/search-results"}:
+                    return await catalog_page(self.session, self.state, page=0, choice=[command])
+                if action in CATALOG_CHOICES:
                     choices = self.state.get("catalog_choices", [])
                     if len(index) == 1 and index.isascii() and index.isdecimal() and int(index) < len(choices):
                         choice = choices[int(index)]
                         if choice[0] == action == "/topic":
                             return await self.scenario.start(*choice[1:])
-                        if choice[0] == action == "/category":
-                            return await catalog_page(self.session, self.state, page=0, query="", category=choice[1])
-                    return await catalog_page(self.session, self.state, page=0, query="")
+                        if choice[0] == action:
+                            return await catalog_page(self.session, self.state, page=0, choice=choice)
+                    return await catalog_page(self.session, self.state, page=0, paginate=True)
                 if command and not command.startswith("/"):
                     return await catalog_page(self.session, self.state, page=0, query=command)
                 return await catalog_page(self.session, self.state, page=0, query="")

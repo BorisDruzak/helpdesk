@@ -20,6 +20,7 @@ from web_api.request_scenario_submit import submit_scenario
 PAGE_SIZE = 4
 CATALOG_PAGE_SIZE = 3
 CATALOG_ACTIONS = (("Общий список", "/catalog"), ("Нет моего обращения", "/unlisted"))
+CATALOG_CHOICES = {"/category", "/offering", "/topic", "/filter", "/filter-option"}
 
 
 @dataclass(frozen=True)
@@ -51,47 +52,116 @@ async def unlisted_topic(session) -> tuple[str, str] | None:
     return None
 
 
-async def catalog_page(session, state: dict, *, page: int, query: str | None = None, category: str | None = None) -> Prompt:
+def _catalog_matches(catalog, query, guided, filters):
+    services = [{**service, "offerings": [item for item in service["offerings"] if item["full_code"] in guided]}
+                for service in catalog["services"]]
+    search_catalog = {**catalog, "services": services}
+    result = search_public_catalog(search_catalog, query, limit=50, area=filters.get("catalog_area", ""),
+                                   symptom=filters.get("catalog_symptom", ""))
+    matches = {}
+    for hit in result["results"]:
+        code = hit["offering_full_code"]
+        if hit["result_kind"] == "service":
+            entries = guided[code]["catalog_items"]
+            if len(entries) > 1:
+                matches.setdefault(("/offering", code), hit["title"])
+                continue
+            hit = entries[0]
+        matches.setdefault(("/topic", code, hit.get("entry_point_key")), hit["title"])
+    text = (f"Найдено вариантов: {len(matches)}. Выберите подходящий или введите новый запрос." if matches
+            else "Ничего не найдено. Введите другую тему или выберите действие ниже.")
+    if result["corrected_query"] and matches:
+        text = f"Возможно, вы имели в виду: {result['corrected_query']}\n\n{text}"
+    return matches, text
+
+
+async def catalog_page(
+    session, state: dict, *, page: int, query: str | None = None, category: str | None = None,
+    reset: bool = False, paginate: bool = False, choice: list[str] | None = None,
+) -> Prompt:
     query = state.get("catalog_query", "") if query is None else query.strip()
     catalog = await ServiceCatalogRuntimeResolver(session).current_catalog_for_requester()
+    questions = {question["key"]: question for question in (catalog.get("catalog_guide") or {}).get("questions", [])}
+    option_labels = {key: {option["value"]: option["label"] for option in question["options"] if option["value"] != "unknown"}
+                     for key, question in questions.items()}
+    filters = {key: value for key, value in ({} if reset else state.get("catalog_filters", {})).items()
+               if value in option_labels.get(key, {})}
+    refinement = state.get("catalog_refinement") if paginate else None
+    offering_code = None
+    if paginate or choice:
+        category = state.get("catalog_category")
+        offering_code = state.get("catalog_offering")
+    if choice:
+        match choice:
+            case ["/category", category]:
+                query, offering_code = "", None
+            case ["/offering", offering_code]:
+                query, category = "", None
+            case ["/refine"]:
+                refinement = "questions"
+            case ["/filter", key] if key in questions:
+                refinement = key
+            case ["/filter-option", key, value] if key in questions:
+                category, offering_code = None, None
+                if value in option_labels[key]:
+                    filters[key] = value
+                elif not value or value == "unknown":
+                    filters.pop(key, None)
     services = {service["service_code"]: service for service in catalog["services"] if any(
         offering["guided_scenario_enabled"] for offering in service["offerings"])}
-    category = None if query else category
     selected = services.get(category)
     guided = {offering["full_code"]: offering for service in ([selected] if selected else services.values())
               for offering in service["offerings"] if offering["guided_scenario_enabled"]}
+    selected_offering = guided.get(offering_code)
     matches = {}
-    if len(query) > 200:
+    guidance = ()
+    if questions and refinement == "questions":
+        matches = {("/filter", key): question["label"] for key, question in questions.items()}
+        text = "Выберите, что хотите уточнить."
+    elif refinement in questions:
+        question = questions[refinement]
+        matches = {("/filter-option", refinement, option["value"]): option["label"] for option in question["options"]}
+        if refinement in filters and not any(option["value"] == "unknown" for option in question["options"]):
+            matches[("/filter-option", refinement, "")] = "Любой вариант"
+        text = question["label"]
+    elif len(query) > 200:
         text = "Сократите запрос до 200 символов."
-    elif query:
-        for hit in search_public_catalog(catalog, query, limit=50)["results"]:
-            code = hit["offering_full_code"]
-            if code not in guided:
-                continue
-            entries = guided[code]["catalog_items"] if hit["result_kind"] == "service" else [hit]
-            for item in entries:
-                matches.setdefault(("/topic", code, item.get("entry_point_key")), item["title"])
-        text = (f"Найдено тем: {len(matches)}. Выберите тему или введите новый запрос." if matches
-                else "Ничего не найдено. Введите другую тему или выберите действие ниже.")
-    elif selected:
-        for code, offering in guided.items():
+    elif query or filters:
+        matches, text = _catalog_matches(catalog, query, guided, filters)
+        if filters:
+            labels = " · ".join(option_labels[key][value] for key, value in filters.items())
+            text = f"Уточнения поиска — {labels}\n\n{text}"
+    elif selected or selected_offering:
+        offerings = {offering_code: selected_offering} if selected_offering else guided
+        for code, offering in offerings.items():
             for item in offering["catalog_items"]:
                 matches[("/topic", code, item.get("entry_point_key"))] = item["title"]
-        text = f"{selected['title']}\nВыберите тему или введите запрос для поиска."
+        title = (selected_offering or selected)["title"]
+        text = f"{title}\nВыберите тему или введите запрос для поиска."
     else:
         matches = {("/category", code): service["title"] for code, service in services.items()}
-        text = "Введите название нужной категории или тему обращения. Можно выбрать категорию из списка."
+        text = ("Введите название нужной категории или опишите проблему своими словами. "
+                "Например, «принтер не печатает». Можно выбрать категорию ниже.")
+
+    size = CATALOG_PAGE_SIZE
+    if questions:
+        size -= 1
+        if refinement == "questions" or refinement in questions:
+            guidance = (("К результатам поиска", "/search-results"),)
+        else:
+            guidance = (("Уточнить поиск", "/refine"),)
     choices = list(matches.items())
-    page = min(max(page, 0), max(0, (len(choices) - 1) // CATALOG_PAGE_SIZE))
-    window = choices[page * CATALOG_PAGE_SIZE:(page + 1) * CATALOG_PAGE_SIZE]
+    page = min(max(page, 0), max(0, (len(choices) - 1) // size))
+    window = choices[page * size:(page + 1) * size]
     state.update(mode="catalog", catalog_query=query, catalog_category=category, catalog_page=page,
+                 catalog_offering=offering_code, catalog_filters=filters, catalog_refinement=refinement,
                  catalog_choices=[list(key) for key, _ in window])
     actions = [(title, f"{key[0]} {index}") for index, (key, title) in enumerate(window)]
     if page:
-        actions.append(("Предыдущая страница", "/previous"))
-    if (page + 1) * CATALOG_PAGE_SIZE < len(choices):
-        actions.append(("Следующая страница", "/more"))
-    return Prompt(text, tuple(actions) + CATALOG_ACTIONS)
+        actions.append(("← Назад", "/previous"))
+    if (page + 1) * size < len(choices):
+        actions.append(("Далее →", "/more"))
+    return Prompt(text, tuple(actions) + guidance + CATALOG_ACTIONS)
 
 
 def _document_text(document) -> str:
