@@ -227,7 +227,7 @@ export function RequesterProfilePage() {
       </header>
 
       <ProfileCompletionAlert completion={completion} />
-      {!isEditing ? <VkTeamsProfile /> : null}
+      {(!isEditing || (mode === "setup" && !isSetupRoute)) ? <VkTeamsProfile /> : null}
 
       {notice ? (
         <InlineAlert aria-live="polite" role="status" tone="success">

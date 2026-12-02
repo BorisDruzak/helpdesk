@@ -14,6 +14,7 @@ export function RequesterHomeReadiness({ bootstrap, profileComplete }: { bootstr
     : pending ? "Привязка на проверке" : ambiguous ? "Основной компьютер не выбран" : "Устройство не привязано";
   const deviceHref = device || pending || ambiguous ? "/app/requester/devices" : "/app/requester/devices/link";
   const vkTeams = useVkTeamsLink();
+  const vkTeamsLink = vkTeams.isEnabled && vkTeams.isSuccess ? vkTeams.data : undefined;
 
   return (
     <section aria-label="Профиль и компьютер" className="requester-home__readiness">
@@ -40,11 +41,11 @@ export function RequesterHomeReadiness({ bootstrap, profileComplete }: { bootstr
           {device || pending || ambiguous ? "Мои устройства" : "Привязать компьютер"}<ArrowRight aria-hidden="true" />
         </Link>
       </div>
-      {vkTeams.data?.connected ? <div className="requester-home__readiness-item">
-        <CheckCircle2 aria-hidden="true" className="text-brand-700" />
-        <p className="font-semibold text-slate-900">VK Teams подключён</p>
+      {vkTeamsLink?.enabled ? <div className="requester-home__readiness-item">
+        {vkTeamsLink.connected ? <CheckCircle2 aria-hidden="true" className="text-brand-700" /> : <CircleAlert aria-hidden="true" className="text-amber-700" />}
+        <p className="font-semibold text-slate-900">{vkTeamsLink.connected ? "VK Teams подключён" : "VK Teams не подключён"}</p>
         <Link className="requester-home__text-link" to="/app/requester/profile">
-          Настройки VK Teams<ArrowRight aria-hidden="true" />
+          {vkTeamsLink.connected ? "Настройки VK Teams" : "Подключить VK Teams"}<ArrowRight aria-hidden="true" />
         </Link>
       </div> : null}
     </section>
