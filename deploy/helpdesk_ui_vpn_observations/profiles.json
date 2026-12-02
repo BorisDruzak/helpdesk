@@ -1,0 +1,26 @@
+{
+  "service_ids": [
+    "role:acti",
+    "role:directum",
+    "role:file_server",
+    "role:onlyoffice",
+    "dopamine-cups-web",
+    "endpoint-platform-health",
+    "helpdesk-production-health",
+    "hiwatch-web",
+    "internal-dns-entrypoint",
+    "registry-engine-health",
+    "transit:opnsense-to-openvpn-vlan50",
+    "ucm6302-pbx-sip",
+    "vipnet-routing",
+    "wan:rtk",
+    "wan:is74"
+  ],
+  "website_hosts": [
+    "e.mail.ru",
+    "frgu3.gosuslugi.ru",
+    "gisogd.gov74.ru",
+    "pos.gosuslugi.ru",
+    "www.gosuslugi.ru"
+  ]
+}

@@ -82,6 +82,8 @@ async def _services(client, origin, targets):
         response = await _fetch(client, origin, "/api/v1/network/infrastructure",
                                 params={"view": "services", "service_offset": offset})
         snapshot = response["infrastructure"]
+        if snapshot.get("availability") in {"missing", "invalid"}:
+            return dict.fromkeys(targets, _UNAVAILABLE)
         if stamp is not None and snapshot.get("snapshotAt") != stamp:
             outcome = ("unknown", "UI_VPN: набор наблюдений обновился во время чтения.")
             return {target: outcome for target in targets}

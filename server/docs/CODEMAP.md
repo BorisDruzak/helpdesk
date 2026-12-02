@@ -37,6 +37,9 @@
   device and profile match and the observation time equals collection completion.
   `scripts/plan_catalog_agent_network_recipes.py` prepares bounded DNS and
   TCP recipes for Endpoint release and pinned Helpdesk profile bindings.
+  `deploy/helpdesk_ui_vpn_observations/` packages the separate UI_VPN-side
+  snapshot exporter and scoped HTTPS listener. The Helpdesk monitor connector
+  reads the fixed service and website views.
 
 - `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
   fixed IPv4 destination over HTTPS. It projects the route status and timestamp
