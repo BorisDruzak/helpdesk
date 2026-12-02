@@ -30,6 +30,7 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 108
 
     await page.goto("/app/login?next=%2Fapp%2Frequester");
     await expect(page).toHaveTitle("КООРДИНАТА — служба поддержки");
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", /\/assets\/koordinata-green-gold-[\w-]+\.svg$/);
     await expect(page.getByRole("heading", { name: "Вход в систему" })).toBeVisible();
     await expect(page.getByText("КООРДИНАТА", { exact: true })).toBeVisible();
     await expect.poll(() => page.locator("main img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);

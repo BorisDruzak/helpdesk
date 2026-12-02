@@ -14,6 +14,7 @@ import {
   isNavItemActive,
   resolveNavigationItemTarget,
 } from "../../app/navigation";
+import koordinataMark from "../../assets/koordinata-green-gold.svg?no-inline";
 import { cn } from "../../shared/ui/cn";
 import "./app-sidebar.css";
 import { RequesterSidebar } from "./requester-sidebar";
@@ -391,7 +392,7 @@ export function AppSidebar({
       >
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-white text-brand-700 shadow-soft">
           {isAdmin ? (
-            <img src="/favicon.svg" width={34} height={28} alt="" />
+            <img src={koordinataMark} width={34} height={28} alt="" />
           ) : (
             <span className={cn("text-base font-black", collapsed ? "tracking-normal" : "tracking-[0.18em]")}>PC</span>
           )}

@@ -2,6 +2,7 @@ import { ChevronDown, CircleUserRound, LogOut } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { Link } from "react-router-dom";
 import { ADMIN_HOME_PATH, REQUESTER_HOME_PATH } from "../../app/navigation";
+import koordinataMark from "../../assets/koordinata-green-gold.svg?no-inline";
 import { NotificationBell } from "../../features/notifications/notification-bell";
 
 import { SearchField } from "../ui/search-field";
@@ -36,7 +37,7 @@ export function AppTopbar({
     <header className="requester-topbar">
       <div className="requester-topbar__heading">
         <Link className="requester-topbar__brand" to={REQUESTER_HOME_PATH}>
-          <img className="requester-brand-logo" src="/favicon.svg" width={36} height={30} alt="" />
+          <img className="requester-brand-logo" src={koordinataMark} width={36} height={30} alt="" />
           <strong>КООРДИНАТА</strong>
         </Link>
         {workspaceOptions.length > 1 ? <Select aria-label="Рабочая зона" className="h-10 max-w-full bg-transparent text-sm text-slate-600" onChange={onWorkspaceChange} value={workspaceValue}>
@@ -60,7 +61,7 @@ export function AppTopbar({
           <div className="flex flex-col gap-3 md:flex-row md:items-center">
             {workspaceValue === "admin" ? (
               <Link className="inline-flex w-fit items-center gap-2 rounded-panel text-sm font-bold tracking-wide text-brand-900 focus-visible:ring-2 focus-visible:ring-brand-600 lg:hidden" to={ADMIN_HOME_PATH}>
-                <img src="/favicon.svg" width={36} height={30} alt="" />
+                <img src={koordinataMark} width={36} height={30} alt="" />
                 КООРДИНАТА
               </Link>
             ) : null}

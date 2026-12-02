@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { type AppNavItem, isNavItemActive, REQUESTER_HOME_PATH, REQUESTER_NEW_PATH, REQUESTER_PROFILE_PATH } from "../../app/navigation";
+import koordinataMark from "../../assets/koordinata-green-gold.svg?no-inline";
 import { WorktimeLink } from "../../features/auth/worktime-link";
 
 type Props = {
@@ -19,7 +20,7 @@ export function RequesterSidebar({ items, currentPath, onNavigate, worktimePorta
   }
   return <aside className="requester-sidebar">
     <Link className="requester-sidebar__brand" to={REQUESTER_HOME_PATH} onClick={onNavigate}>
-      <img className="requester-brand-logo" src="/favicon.svg" width={52} height={42} alt="" />
+      <img className="requester-brand-logo" src={koordinataMark} width={52} height={42} alt="" />
       <span><strong>КООРДИНАТА</strong><small>Кабинет сотрудника</small></span>
     </Link>
     <nav aria-label="Боковая навигация заявителя" className="requester-sidebar__nav">

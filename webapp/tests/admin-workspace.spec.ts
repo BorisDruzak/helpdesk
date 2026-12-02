@@ -35,7 +35,9 @@ test("администратор видит отдельные пункты admi
     const brand = page.getByRole("link", { name: /^КООРДИНАТА/ }).filter({ visible: true });
     await expect(brand).toBeVisible();
     await expect(brand).toHaveAttribute("href", "/app/admin");
-    await expect.poll(() => brand.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    const logo = brand.locator("img");
+    await expect(logo).toHaveAttribute("src", /\/assets\/koordinata-green-gold-[\w-]+\.svg$/);
+    await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     await expect(page.getByRole("list", { name: "Разделы администрирования" }).getByRole("link").first()).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`admin-${viewport.width}.png`), fullPage: true });
