@@ -77,6 +77,10 @@ UI_VPN. В выдачу попадают ID утверждённых профи�
 файлы `/etc/helpdesk/ui-vpn-observations-production/token` и
 `/etc/helpdesk/ui-vpn-observations-production/ca.pem` с доступом службы
 Helpdesk. Настройки рабочего выпуска загружаются при штатном развёртывании.
+Для повторной установки после неудачной проверки команда
+`provision-production.sh discard-inactive-reader` удаляет файлы
+остановленного и отключённого слушателя. Команда сверяет установленный юнит
+с релизом и сохраняет общий экспортёр.
 
 В Helpdesk задать `HELPDESK_UI_VPN_READ_BASE_URL`,
 `HELPDESK_UI_VPN_READ_TOKEN_FILE` и `HELPDESK_UI_VPN_READ_CA_FILE`. Файл
