@@ -10,6 +10,9 @@ import pytest
 from scripts import provision_vpn_diagnostics as provisioning
 
 
+pytestmark = pytest.mark.db_cleanup("full")
+
+
 @pytest.fixture
 def published_entrance():
     scenario = SimpleNamespace(id="network-map", published_version_id="version-ref", service_code="network")
@@ -114,7 +117,6 @@ async def test_provisioning_dry_run_and_replay_leave_existing_rows_untouched(pub
     session.add_all.assert_not_called()
 
 
-@pytest.mark.db_cleanup("tickets")
 @pytest.mark.asyncio
 async def test_provisioned_vpn_policy_schedules_and_persists_route_without_a_device(test_engine, monkeypatch):
     from sqlalchemy import select, text
