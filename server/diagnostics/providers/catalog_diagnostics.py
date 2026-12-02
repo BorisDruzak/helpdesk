@@ -104,6 +104,18 @@ async def _optional_recipe(modules, profile):
         return None
 
 
+async def _recipe_intents(modules, plan):
+    profiles = plan.recipe_profiles
+    use_control_fallback = plan.network and "network_control" not in profiles
+    lookups = (*profiles, "network_control") if use_control_fallback else profiles
+    requests = await asyncio.gather(*(_optional_recipe(modules, profile) for profile in lookups))
+    by_profile = dict(zip(lookups, requests, strict=True))
+    incomplete = any(by_profile[profile] is None for profile in profiles)
+    if use_control_fallback and any(by_profile[profile] is not None for profile in profiles if profile != "printer"):
+        del by_profile["network_control"]
+    return {f"recipe:{profile}": request for profile, request in by_profile.items() if request is not None}, incomplete
+
+
 async def verify_automatic_tool_target(run, session_factory):
     async with session_factory() as session:
         ticket = await session.get(Ticket, run.ticket_id)
@@ -131,10 +143,8 @@ async def _queue_endpoint(ticket_id, plan, sessions):
         return ("offline", "Привязанный Endpoint Agent сейчас вне сети.")
 
     intents = {p: ToolRunRequestV1(kind="context_collection", profile=p) for p in plan.context_profiles}
-    checks = await asyncio.gather(*(_optional_recipe(ports.endpoint_modules, p) for p in plan.recipe_profiles))
-    for profile, request in zip(plan.recipe_profiles, checks, strict=True):
-        if request is not None:
-            intents["recipe:" + profile] = request
+    recipes, incomplete = await _recipe_intents(ports.endpoint_modules, plan)
+    intents.update(recipes)
     if not intents:
         if plan.signals == ("PRESENCE",):
             return ("ok", "Привязанный Endpoint Agent в сети.")
@@ -155,7 +165,7 @@ async def _queue_endpoint(ticket_id, plan, sessions):
                 await repo.create_pending(request, actor_id=ACTOR_ID, actor_role="system", ticket_id=ticket_id,
                                           device_ref=device.external_id, caller_key=f"scenario:{key}")
     message = "Проверки агента поставлены в очередь. Результаты появятся в истории инструментов Endpoint."
-    if any(check is None for check in checks):
+    if incomplete:
         message += " Часть активных проверок цели недоступна или пока без профиля."
     return ("queued", message)
 

@@ -6,6 +6,7 @@ import json
 import pytest
 
 from playbooks.catalog_diagnostics import NEW_SERVICE_ENTRIES, _PROFILES, catalog_diagnostic_playbook, scenario_check_plan
+from diagnostics.providers import catalog_diagnostics
 from diagnostics.providers.catalog_diagnostics import _recipe, run_sources
 from diagnostics.providers.ui_vpn_monitor import _website
 from diagnostics.catalog_endpoint_evidence import _summarize
@@ -97,6 +98,27 @@ async def test_selected_recipe_must_match_the_pinned_released_definition(tmp_pat
     pin_file.write_text(json.dumps(bindings), encoding="utf-8")
     with pytest.raises(ValueError, match="unexpected catalog recipe"):
         await _recipe(port, profile)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("profiles", "available", "attempts", "selected", "incomplete"), [
+    (("acti",), ("network_control",), ("acti", "network_control"), ("network_control",), True),
+    (("acti",), ("acti", "network_control"), ("acti", "network_control"), ("acti",), False),
+    (("acti",), (), ("acti", "network_control"), (), True),
+    (("network_no_internet", "network_control"), ("network_control",),
+     ("network_no_internet", "network_control"), ("network_control",), True),
+])
+async def test_unavailable_site_recipe_keeps_independent_control_check(
+    monkeypatch, profiles, available, attempts, selected, incomplete,
+):
+    results = {profile: object() for profile in available}
+    optional = AsyncMock(side_effect=lambda _, profile: results.get(profile))
+    monkeypatch.setattr(catalog_diagnostics, "_optional_recipe", optional)
+    plan = SimpleNamespace(network=True, recipe_profiles=profiles)
+    requests, missing = await catalog_diagnostics._recipe_intents(None, plan)
+    assert missing == incomplete
+    assert [call.args[1] for call in optional.await_args_list] == list(attempts)
+    assert requests == {f"recipe:{profile}": results[profile] for profile in selected}
 
 
 @pytest.mark.parametrize(("http_status", "status", "expected"), [
