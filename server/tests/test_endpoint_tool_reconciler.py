@@ -88,3 +88,39 @@ async def test_creation_acceptance_is_not_module_completion():
     run = SimpleNamespace(run_id=str(uuid4()), device_ref=str(device), request=SimpleNamespace(kind="module", module_key="test.dns", version="1.0.0", inputs={}), remote_ref=None)
     projection = await worker.project(run)
     assert projection.status == "running" and projection.safe_result is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("observed_same_collection", [True, False])
+async def test_completed_context_reuses_only_a_current_snapshot_reobserved_at_completion(observed_same_collection):
+    from datetime import timedelta
+    from app.services.endpoint_tool_reconciler import EndpointToolReconciler
+    from domain_ports.endpoint_context import EndpointCollectionDetails, EndpointContextCollection, EndpointDeviceContext
+    from domain_ports.endpoint_tools import ToolRunRequestV1
+
+    now = datetime.now(timezone.utc)
+    device = uuid4()
+    collection = EndpointContextCollection(
+        id=uuid4(), device_id=device, profile="network_v1", status="completed",
+        requested_at=now - timedelta(seconds=3), result_received_at=now, completed_at=now, failure_code=None,
+    )
+    live = EndpointDeviceContext.model_validate({
+        "device": {"id": device, "device_identifier": "test", "display_name": "Test",
+                   "retired_at": None, "last_seen_at": now, "online": True},
+        "profiles": [{"profile": "network_v1", "status": "completed",
+                      "last_collected_at": now if observed_same_collection else now - timedelta(seconds=5)}],
+        "snapshots": [{"id": uuid4(), "profile": "network_v1", "collected_at": now - timedelta(minutes=1),
+                       "semantic_hash": "a" * 64, "warnings": [],
+                       "sections": {"default_route": {"interface": "Ethernet", "gateway": "192.0.2.1"},
+                                    "interfaces": [{"name": "Ethernet", "addresses": ["192.0.2.2"]}]}}],
+    })
+    endpoint = SimpleNamespace(
+        read_context_collection=AsyncMock(return_value=EndpointCollectionDetails(collection=collection, snapshot=None)),
+        read_device_context=AsyncMock(return_value=live),
+    )
+    worker = EndpointToolReconciler(endpoint_port=endpoint, modules_port=None, session_factory=None)
+    run = SimpleNamespace(run_id=str(uuid4()), device_ref=str(device), remote_ref=str(collection.id),
+                          request=ToolRunRequestV1(kind="context_collection", profile="network_v1"))
+    result = await worker.project(run)
+    assert result.status == ("succeeded" if observed_same_collection else "failed")
+    assert (result.safe_result is not None) == observed_same_collection

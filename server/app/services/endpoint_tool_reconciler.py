@@ -13,7 +13,7 @@ from domain_ports.endpoint import (
     EndpointUnauthorized, EndpointForbidden, EndpointOperationProjection,
     EndpointOperationCreateRequest, EndpointOperationCorrelation, EndpointDiagnosticParameters,
 )
-from domain_ports.endpoint_context import EndpointContextCollection, EndpointCollectionDetails
+from domain_ports.endpoint_context import EndpointContextCollection, EndpointCollectionDetails, EndpointDeviceContext
 from domain_ports.endpoint_module_contracts_generated import ModuleOperationCreateV1, ModuleOperationV1, ModuleOperationDetailV1
 from endpoint_adapter.modules_wire import validate_module_projection, validate_result_request
 
@@ -58,6 +58,19 @@ class EndpointToolReconciler:
             return ToolRunProjection(run.status, error_code=result.code, retry_seconds=60)
         code = "endpoint_result_expired" if isinstance(result, EndpointNotFound) and run.remote_ref else getattr(result, "code", "endpoint_invalid_projection")
         return ToolRunProjection("failed", error_code=code)
+
+    async def _reobserved_snapshot(self, device, collection):
+        context = await self.endpoint.read_device_context(device)
+        if not isinstance(context, EndpointDeviceContext) or context.device.id != collection.device_id:
+            return None
+        # Endpoint deduplicates unchanged snapshots but records the new
+        # observation time. A different observation cannot prove this result.
+        if not any(item.profile == collection.profile and item.last_collected_at == collection.completed_at
+                   for item in context.profiles):
+            return None
+        return next((item for item in context.snapshots
+                     if item.profile == collection.profile and item.semantic_hash
+                     and item.collected_at <= collection.completed_at), None)
 
     async def project(self, run):
         if getattr(run, "actor_id", None) == CATALOG_DIAGNOSTIC_ACTOR and not run.remote_ref:
@@ -109,10 +122,12 @@ class EndpointToolReconciler:
                 snapshot = None
             if str(collection.device_id) != run.device_ref or collection.profile != request.profile:
                 return ToolRunProjection("failed", error_code="endpoint_invalid_projection")
+            if run.remote_ref and collection.status == "completed" and collection.completed_at and snapshot is None:
+                snapshot = await self._reobserved_snapshot(device, collection)
             state = {"requested": "queued", "queued": "queued", "delivered": "delivered", "collecting": "running", "result_received": "running", "validated": "running", "completed": "succeeded", "failed": "failed", "expired": "expired"}[collection.status]
             if state == "succeeded" and snapshot is None:
                 state = "running" if not run.remote_ref else "failed"
-            error = "endpoint_result_expired" if collection.status == "completed" and run.remote_ref and snapshot is None else collection.failure_code
+            error = "endpoint_result_expired" if state == "failed" and collection.status == "completed" else collection.failure_code
             return ToolRunProjection(state, str(collection.id), snapshot.model_dump(mode="json") if snapshot else None, error)
         if run.remote_ref:
             result = await self.endpoint.read_operation(EndpointOperationRef(external_id=run.remote_ref))
