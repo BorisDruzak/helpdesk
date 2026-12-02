@@ -92,6 +92,10 @@ CATALOG_RECIPE_TITLES = {
     "gis": "Доступность ГИСОГД",
     "mail": "Доступность веб-почты Mail",
 }
+HTTPS_RECIPE_PROFILES = frozenset(CATALOG_RECIPE_TITLES) - {"network_name_resolution"}
+CATALOG_RECIPE_TITLES.update({
+    f"{key}_https": f"{CATALOG_RECIPE_TITLES[key]} (HTTPS)" for key in HTTPS_RECIPE_PROFILES
+})
 
 
 def recipe_digest(recipe):

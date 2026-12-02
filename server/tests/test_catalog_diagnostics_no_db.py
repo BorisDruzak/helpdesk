@@ -57,6 +57,32 @@ def test_agent_network_evidence_distinguishes_observed_failure_from_unexecuted_s
     assert text in summary
 
 
+@pytest.mark.parametrize(("capability", "code", "expected"), [
+    ("dns.resolve", "dns_not_found", "имя не разрешилось"),
+    ("tcp.connect", "tcp_unreachable", "соединение недоступно"),
+    ("https.head", "tls_certificate_invalid", "сертификат не прошёл проверку"),
+    ("https.head", "http_timed_out", "TLS проверен"),
+])
+def test_agent_evidence_uses_the_error_code_in_the_gateway_step(capability, code, expected):
+    run = SimpleNamespace(request=SimpleNamespace(kind="module"))
+    projection = SimpleNamespace(status="failed", safe_result={"steps": [
+        {"capability": capability, "status": "failed", "error_code": code, "safe_result": None},
+    ]})
+    assert expected in _summarize(run, projection)[1]
+
+
+@pytest.mark.parametrize(("http_status", "status"), [(200, "ok"), (302, "ok"), (403, "warning"), (502, "warning")])
+def test_agent_reports_a_verified_https_status(http_status, status):
+    run = SimpleNamespace(request=SimpleNamespace(kind="module"))
+    projection = SimpleNamespace(status="succeeded", safe_result={"steps": [
+        {"capability": "https.head", "status": "succeeded", "safe_result": {
+            "status": "succeeded", "tls_verified": True, "http_status": http_status,
+        }},
+    ]})
+    result, summary = _summarize(run, projection)
+    assert result == status and f"HTTP {http_status}" in summary
+
+
 def test_original_catalog_and_new_services_have_unique_plans():
     planned_new = sum(len(spec[3]) for spec in NEW_SERVICE_ENTRIES)
     assert len(_PROFILES) == 35 + len(NEW_SERVICE_ENTRIES)
@@ -77,6 +103,25 @@ def test_staging_recipes_have_one_fixed_target_and_no_inputs():
                    for step in recipe["steps"])
     production = build_plan("production")
     assert not set(plan["target_hostnames"]) & set(production["target_hostnames"])
+
+
+@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 11)])
+def test_https_profiles_add_independent_fixed_probes(environment, count):
+    baseline = build_plan(environment)
+    extended = build_plan(environment, include_https_head=True)
+    assert extended["modules"][:len(baseline["modules"])] == baseline["modules"]
+    additional = extended["modules"][len(baseline["modules"]):]
+    assert len(additional) == count
+    for module in additional:
+        recipe = module["recipe"]
+        assert recipe["inputs"] == []
+        step, = recipe["steps"]
+        assert step["capability"] == "https.head"
+        assert step["parameters"] == {
+            "target": {"kind": "literal", "value": step["parameters"]["target"]["value"]},
+            "timeout_ms": {"kind": "literal", "value": 5000},
+        }
+        assert step["parameters"]["target"]["value"] in extended["target_hostnames"]
 
 
 @pytest.mark.asyncio
@@ -102,11 +147,16 @@ async def test_selected_recipe_must_match_the_pinned_released_definition(tmp_pat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("profiles", "available", "attempts", "selected", "incomplete"), [
-    (("acti",), ("network_control",), ("acti", "network_control"), ("network_control",), True),
-    (("acti",), ("acti", "network_control"), ("acti", "network_control"), ("acti",), False),
-    (("acti",), (), ("acti", "network_control"), (), True),
+    (("acti",), ("network_control", "network_control_https"),
+     ("acti", "network_control", "network_control_https"), ("network_control", "network_control_https"), True),
+    (("acti",), ("acti", "network_control", "network_control_https"),
+     ("acti", "network_control", "network_control_https"), ("acti",), False),
+    (("acti",), (), ("acti", "network_control", "network_control_https"), (), True),
     (("network_no_internet", "network_control"), ("network_control",),
-     ("network_no_internet", "network_control"), ("network_control",), True),
+     ("network_no_internet", "network_control", "network_no_internet_https", "network_control_https"),
+     ("network_control",), True),
+    (("gos",), ("gos", "gos_https", "network_control_https"),
+     ("gos", "network_control", "gos_https", "network_control_https"), ("gos", "gos_https"), False),
 ])
 async def test_unavailable_site_recipe_keeps_independent_control_check(
     monkeypatch, profiles, available, attempts, selected, incomplete,

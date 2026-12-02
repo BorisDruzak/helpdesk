@@ -9,6 +9,7 @@ _LABELS = {
     "health_v1": "Состояние компьютера",
     "dns.resolve": "DNS",
     "tcp.connect": "TCP",
+    "https.head": "HTTPS",
     "route.get": "Маршрут",
     "printer.list": "Принтеры",
     "printer.status": "Состояние принтера",
@@ -27,7 +28,16 @@ _NETWORK_FAILURES = {
     "tcp_timed_out": "время ожидания соединения истекло",
     "tcp_unreachable": "соединение недоступно",
     "route_unreachable": "маршрут недоступен",
+    "https_address_disallowed": "адрес, полученный по DNS, недоступен по политике диагностики",
+    "tls_timed_out": "истекло время ожидания TLS",
+    "tls_certificate_invalid": "сертификат не прошёл проверку",
+    "tls_failed": "ошибка согласования TLS",
+    "http_timed_out": "TLS проверен, истекло время ожидания ответа HTTP",
+    "http_invalid_response": "TLS проверен, получен некорректный ответ HTTP",
+    "http_failed": "TLS проверен, ответ HTTP не получен",
 }
+_HTTP_DETAILS = {401: "требуется авторизация", 403: "доступ запрещён", 405: "сайт отклонил HEAD",
+                 501: "сайт не поддерживает HEAD"}
 
 
 def _summarize(run, projection):
@@ -47,7 +57,11 @@ def _summarize(run, projection):
             fact = step.get("safe_result") or {}
             capability = step["capability"]
             status = step["status"]
-            if not fact:
+            if status == "failed" or fact.get("status") == "failed":
+                attention = True
+                code = step.get("error_code") or fact.get("error_code")
+                text = _NETWORK_FAILURES.get(code, "проверка вернула ошибку")
+            elif not fact:
                 attention = True
                 text = "проверка не выполнена"
             elif status != "succeeded" or fact.get("status") != "succeeded":
@@ -59,6 +73,15 @@ def _summarize(run, projection):
             elif capability == "dns.resolve":
                 attention |= not fact["address_count"]
                 text = "имя разрешается" if fact["address_count"] else "адрес не найден"
+            elif capability == "https.head":
+                http_status = fact["http_status"]
+                attention |= http_status >= 400
+                detail = _HTTP_DETAILS.get(http_status)
+                if 300 <= http_status < 400:
+                    detail = "получено перенаправление"
+                text = f"TLS проверен, HTTP {http_status}"
+                if detail:
+                    text += f", {detail}"
             elif capability == "printer.list":
                 text = f"обнаружено {len(fact['printers'])}"
             elif capability == "printer.queue.summary":

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
 
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
-from playbooks.catalog_diagnostics import CATALOG_RECIPE_TITLES, recipe_digest
+from playbooks.catalog_diagnostics import CATALOG_RECIPE_TITLES, HTTPS_RECIPE_PROFILES, recipe_digest
 
 
 _PLATFORMS = ("windows_amd64", "linux_amd64")
@@ -30,7 +30,7 @@ def _step(step_id, capability, **parameters):
             "parameters": {key: {"kind": "literal", "value": value} for key, value in parameters.items()}}
 
 
-def build_plan(environment):
+def build_plan(environment, *, include_https_head=False):
     if environment not in {"staging", "production"}:
         raise ValueError("unknown deployment environment")
     staging = environment == "staging"
@@ -38,12 +38,18 @@ def build_plan(environment):
     specs = {profile: host for profile in _INTERNAL_CHECKS}
     if not staging:
         specs.update(_PUBLIC_TARGETS)
+    if include_https_head:
+        specs.update({f"{profile}_https": target for profile, target in specs.items()
+                      if profile in HTTPS_RECIPE_PROFILES})
     modules, bindings = [], {}
     for profile, target in specs.items():
         key = f"helpdesk.{environment}.{profile.replace('_', '.')}"
-        steps = [_step("resolve", "dns.resolve", target=target, family="any")]
-        if profile != "network_name_resolution":
-            steps.append(_step("connect", "tcp.connect", target=target, port=443, timeout_ms=3000))
+        if profile.endswith("_https"):
+            steps = [_step("head", "https.head", target=target, timeout_ms=5000)]
+        else:
+            steps = [_step("resolve", "dns.resolve", target=target, family="any")]
+            if profile != "network_name_resolution":
+                steps.append(_step("connect", "tcp.connect", target=target, port=443, timeout_ms=3000))
         recipe = EndpointRecipeModuleSpecV1(
             schema_version="endpoint_recipe_module_v1", module_key=key,
             supported_platforms=list(_PLATFORMS), steps=steps,
@@ -62,8 +68,9 @@ def build_plan(environment):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=("staging", "production"))
+    parser.add_argument("--include-https-head", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(build_plan(args.environment), ensure_ascii=True, indent=2))
+    print(json.dumps(build_plan(args.environment, include_https_head=args.include_https_head), ensure_ascii=True, indent=2))
 
 
 if __name__ == "__main__":

@@ -72,6 +72,7 @@ def validate_module_projection(projection):
 CAPABILITY_RESULT_SCHEMAS = {
     "dns.resolve": "dns_resolve_result_v1", "network.ping": "network_ping_result_v1",
     "tcp.connect": "tcp_connect_result_v1", "route.get": "route_get_result_v1",
+    "https.head": "https_head_result_v1",
     "adapter.list": "adapter_list_result_v1", "system.service_status": "service_status_result_v1",
     "system.resource_snapshot": "system_resource_snapshot_result_v1", "process.list": "process_list_result_v1",
     "process.find": "process_find_result_v1", "service.list": "service_list_result_v1", "service.status": "service_status_v2_result_v1",
@@ -143,6 +144,12 @@ def validate_safe_result(capability, result):
             raise ValueError("ping latencies are unordered")
     if capability == "tcp.connect" and payload["reachable"] != (payload["latency_ms"] is not None):
         raise ValueError("TCP reachability mismatch")
+    if capability == "https.head":
+        if status == "succeeded":
+            if not payload["tls_verified"] or payload["http_status"] is None:
+                raise ValueError("successful HTTPS observation requires verified TLS and HTTP status")
+        elif payload["http_status"] is not None or payload["tls_verified"] != payload["error_code"].startswith("http_"):
+            raise ValueError("HTTPS observation does not match the failed stage")
     if capability == "route.get":
         fields = "resolved_ip", "source_ip", "family"
         if status == "succeeded":

@@ -20,7 +20,7 @@ from domain_ports.endpoint import EndpointDevicePresenceProjection, EndpointDevi
 from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
 from domain_ports.endpoint_tools import ToolRunRequestV1
 from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
-from playbooks.catalog_diagnostics import ACTOR_ID, CAPABILITY, recipe_digest, scenario_check_plan
+from playbooks.catalog_diagnostics import ACTOR_ID, CAPABILITY, HTTPS_RECIPE_PROFILES, recipe_digest, scenario_check_plan
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
 
 
@@ -89,7 +89,10 @@ async def _recipe(modules, profile):
     manifest = await modules.read_module_version(module_key, version)
     if not isinstance(manifest, ModuleVersionViewV1):
         raise ValueError("catalog recipe unavailable")
-    allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
+    if profile.removesuffix("_https") in HTTPS_RECIPE_PROFILES and profile.endswith("_https"):
+        allowed = {"https.head"}
+    else:
+        allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
     if (manifest.state != "published" or manifest.module_key != module_key or manifest.version != version
             or recipe_digest(manifest.recipe) != expected_digest
             or manifest.recipe.inputs or any(step.capability not in allowed for step in manifest.recipe.steps)):
@@ -108,11 +111,13 @@ async def _recipe_intents(modules, plan):
     profiles = plan.recipe_profiles
     use_control_fallback = plan.network and "network_control" not in profiles
     lookups = (*profiles, "network_control") if use_control_fallback else profiles
+    lookups += tuple(f"{profile}_https" for profile in lookups if profile in HTTPS_RECIPE_PROFILES)
     requests = await asyncio.gather(*(_optional_recipe(modules, profile) for profile in lookups))
     by_profile = dict(zip(lookups, requests, strict=True))
     incomplete = any(by_profile[profile] is None for profile in profiles)
     if use_control_fallback and any(by_profile[profile] is not None for profile in profiles if profile != "printer"):
         del by_profile["network_control"]
+        by_profile.pop("network_control_https", None)
     return {f"recipe:{profile}": request for profile, request in by_profile.items() if request is not None}, incomplete
 
 
