@@ -63,8 +63,16 @@ def list_endpoint_platform_capabilities(*, execution_mode: str | None = None) ->
 class EndpointPlatformDiagnosticProvider:
     """Injectable, local-only endpoint-operation facade provider."""
 
-    def __init__(self, *, operation_service: EndpointDiagnosticOperationService) -> None:
+    def __init__(
+        self, *, operation_service: EndpointDiagnosticOperationService, verified_device_ref: str | None = None,
+    ) -> None:
         self._operation_service = operation_service
+        self._verified_device_ref = verified_device_ref
+
+    def for_verified_device(self, device_ref: str) -> EndpointPlatformDiagnosticProvider:
+        return EndpointPlatformDiagnosticProvider(
+            operation_service=self._operation_service, verified_device_ref=device_ref,
+        )
 
     async def run(self, capability: CapabilityDescriptor, **kwargs: Any) -> dict[str, Any]:
         if capability.id != ENDPOINT_DIAGNOSTIC_CAPABILITY_ID:
@@ -83,6 +91,7 @@ class EndpointPlatformDiagnosticProvider:
                     ticket_id=ticket_id,
                     idempotency_key=idempotency_key,
                 ),
+                **({"expected_device_ref": self._verified_device_ref} if self._verified_device_ref is not None else {}),
             )
         except EndpointDiagnosticOperationUnavailable as exc:
             return {"status": "error", "error_code": str(exc) or "ENDPOINT_DIAGNOSTIC_UNAVAILABLE"}

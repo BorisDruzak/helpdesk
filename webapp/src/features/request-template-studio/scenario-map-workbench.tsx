@@ -52,7 +52,7 @@ function rebaseValue(saved: unknown, before: unknown, after: unknown): unknown {
 }
 function rebaseHistory(saved: ScenarioDraftDefinition, before: ScenarioDraftDefinition, after: ScenarioDraftDefinition): ScenarioDraftDefinition {
   const result: Record<string, unknown> = { ...saved };
-  for (const key of ["title", "description", "service_code", "offering_full_code", "category_id", "publish_offering", "process_binding", "processing"] as const) {
+  for (const key of ["title", "description", "service_code", "offering_full_code", "category_id", "publish_offering", "catalog_areas", "catalog_symptoms", "catalog_guide_entry_key", "process_binding", "processing"] as const) {
     if (!sameValue(before[key], after[key])) {
       if (!(key in after)) delete result[key]; else result[key] = rebaseValue(result[key], before[key], after[key]);
     }
@@ -95,7 +95,7 @@ export function ScenarioMapWorkbench({ onServiceSettings, ensureSaved, simulatio
   const positions = stableMapPositions(definition);
   const hasInspectorPanel = !!inspectorPanel;
   useEffect(() => { if (hasInspectorPanel) setRightCollapsed(false); }, [hasInspectorPanel]);
-  useEffect(() => { if (focusBlockId) { setSelected(focusBlockId); setEditingId(focusBlockId); setEntranceLink(null); setInspectorTab("settings"); } }, [focusBlockId]);
+  useEffect(() => { if (focusBlockId) { setSelected(focusBlockId); setEditingId(focusBlockId); setEntranceLink(null); setInspectorTab("settings"); setRightCollapsed(false); } }, [focusBlockId]);
   useEffect(() => { if (issueBlockId) { setRightCollapsed(false); setSelected(issueBlockId); setEditingId(issueBlockId); setEntranceLink(null); setInspectorTab("settings"); setEdge(issueTransitions && definition.blocks?.find(item => item.id === issueBlockId)?.transitions?.length ? { source: issueBlockId, index: 0 } : null); } }, [issueBlockId, issueTransitions, issueRequestId]);
   useEffect(() => { if (emitted.current.scenario_key !== definition.scenario_key) { setPast([]); setFuture([]); setSelected(metadataNodeId); setEditingId(null); setEdge(null); setStepMenu(null); setAnswerSources({}); setPendingInsert(null); setRemoving(false); setError(""); setConnectionDrop(null); setEntranceLink(null); setFullPreview(false); setInspectorTab("settings"); } else if (emitted.current !== definition) {
       const previous = emitted.current;

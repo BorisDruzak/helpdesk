@@ -1527,6 +1527,28 @@
           "maxLength": 2000,
           "title": "Reported Symptom",
           "type": "string"
+        },
+        "catalog_areas": {
+          "items": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_]*$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Catalog Areas",
+          "type": "array"
+        },
+        "catalog_symptoms": {
+          "items": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_]*$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Catalog Symptoms",
+          "type": "array"
         }
       },
       "required": [
@@ -2602,6 +2624,43 @@
       "default": false,
       "title": "Publish Offering",
       "type": "boolean"
+    },
+    "catalog_areas": {
+      "items": {
+        "maxLength": 100,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_]*$",
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Catalog Areas",
+      "type": "array"
+    },
+    "catalog_symptoms": {
+      "items": {
+        "maxLength": 100,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_]*$",
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Catalog Symptoms",
+      "type": "array"
+    },
+    "catalog_guide_entry_key": {
+      "anyOf": [
+        {
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_]*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Catalog Guide Entry Key"
     }
   },
   "required": [

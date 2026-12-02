@@ -134,12 +134,12 @@ export function useScenarioEditor(autosaveEnabled = false, mapFirst = false) {
       if (sequence === requestSequence.current && upgradingOnServer) setError(failure instanceof RequestStudioApiError && failure.status === 409 ? "Карта изменилась на сервере. Сохраните или загрузите актуальный черновик перед включением новых возможностей." : "Не удалось включить новые возможности. Исходная карта и локальные правки сохранены.");
     } finally { if (sequence === requestSequence.current) setUpgrading(false); }
   }
-  async function open(id: string) {
+  async function open(id: string, onOpen?: (detail: ScenarioDetail) => void) {
     copySourceId.current = null;
     const sequence = ++requestSequence.current;
     setLoadId(id);
     setLoading(true); setError(""); setMessage(""); setAccessError(null);
-    try { const value = await fetchScenarioDetail(id); if (sequence === requestSequence.current) accept(value); }
+    try { const value = await fetchScenarioDetail(id); if (sequence === requestSequence.current) { accept(value); onOpen?.(value); } }
     catch { if (sequence === requestSequence.current) setError("Не удалось загрузить сценарий. Повторите загрузку."); }
     finally { if (sequence === requestSequence.current) setLoading(false); }
   }
@@ -147,7 +147,7 @@ export function useScenarioEditor(autosaveEnabled = false, mapFirst = false) {
     copySourceId.current = copy && asCopy ? detail?.scenario.id ?? null : null;
     requestSequence.current += 1; setLoadId(null); setLoading(false);
     updateDetail(null); saveFault.current = null; setMessage(""); setError(""); setConflict(false); setAccessError(null);
-    const next = copy ? { ...structuredClone(copy), ...(asCopy ? { schema_version: copy.schema_version === 4 ? 4 as const : copy.schema_version === 3 ? 3 as const : 2 as const, offering_full_code: "", process_binding: { ...copy.process_binding, request_template_key: "" } } : {}), scenario_key: `scenario_${crypto.randomUUID().replaceAll("-", "")}`, title: asCopy ? `${copy.title} — копия` : copy.title } : blankScenario();
+    const next = copy ? { ...structuredClone(copy), ...(asCopy ? { schema_version: copy.schema_version === 4 ? 4 as const : copy.schema_version === 3 ? 3 as const : 2 as const, offering_full_code: "", process_binding: { ...copy.process_binding, request_template_key: "" }, ...(copy.catalog_guide_entry_key ? { catalog_guide_entry_key: null } : {}) } : {}), scenario_key: `scenario_${crypto.randomUUID().replaceAll("-", "")}`, title: asCopy ? `${copy.title} — копия` : copy.title } : blankScenario();
     pristine.current = copy ? null : next;
     updateDefinition(next);
   }

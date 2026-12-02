@@ -6,7 +6,7 @@ import { Input } from "../../components/ui/input";
 import { Select } from "../../components/ui/select";
 import { EmptyState } from "../../components/ui-page/page-components";
 import type { AdminServiceCatalogOffering } from "../service-catalog/api";
-import { fetchScenarioCatalog, type ScenarioCatalog, type ScenarioItem } from "./scenario-api";
+import { fetchScenarioCatalog, type ScenarioCatalog, type ScenarioCatalogGuide, type ScenarioItem } from "./scenario-api";
 import { fetchCatalogStructure } from "./catalog-structure-data";
 import { catalogServices, catalogServiceLocation } from "./catalog-service-model";
 import { CatalogOfferingInspector } from "./catalog-offering-inspector";
@@ -23,10 +23,10 @@ export function categoryDescendants(data: ScenarioCatalog, id: string): Set<stri
 }
 type Props = {data:ScenarioCatalog;query:string;status:string;category:string|null;canEdit:boolean;
   onQuery:(value:string)=>void;onStatus:(value:string)=>void;onCategory:(id:string|null)=>void;
-  onOpen:(item:ScenarioItem,blockId?:string)=>void;onCreateForOffering:(item:AdminServiceCatalogOffering)=>void;onEditCategory:(id:string)=>void;onPage:(offset:number)=>void;onNewMap?:()=>void;initialOffering?:string;onDirty?:(dirty:boolean)=>void};
+  onOpen:(item:ScenarioItem,blockId?:string)=>void;onCreateForOffering:(item:AdminServiceCatalogOffering)=>void;onEditCategory:(id:string)=>void;onPage:(offset:number)=>void;onNewMap?:()=>void;initialOffering?:string;onDirty?:(dirty:boolean)=>void;onOpenGuide?:(guide:ScenarioCatalogGuide)=>void};
 type Editor={kind:"section";code?:string}|{kind:"category";id?:string;service?:string;parent?:string|null}|{kind:"create"};
 const noDirty=()=>{};
-export function ScenarioCatalogExplorer({data,query,status,category,canEdit,onQuery,onStatus,onCategory,onOpen,onCreateForOffering,onPage,onNewMap,initialOffering,onDirty=noDirty}:Props) {
+export function ScenarioCatalogExplorer({data,query,status,category,canEdit,onQuery,onStatus,onCategory,onOpen,onCreateForOffering,onPage,onNewMap,initialOffering,onDirty=noDirty,onOpenGuide}:Props) {
   const [collapsed,setCollapsed]=useState<Set<string>>(new Set());
   const [selected,setSelected]=useState<string|null>(initialOffering??null),[editor,setEditor]=useState<Editor|null>(null),[dirty,setDirty]=useState(false),[sort,setSort]=useState("name");
   const [epoch,setEpoch]=useState(0),[busy,setBusy]=useState(false);
@@ -35,6 +35,7 @@ export function ScenarioCatalogExplorer({data,query,status,category,canEdit,onQu
   const needsStructure=!!query||status!=="all"||!!category||data.offset>0||data.total>data.limit;
   const structure=useQuery({queryKey:["scenario-catalog","structure"],queryFn:()=>fetchCatalogStructure(fetchScenarioCatalog),enabled:needsStructure});
   const treeData=needsStructure&&structure.data?structure.data:data;
+  const guide = data.catalog_guide;
   const treeRows=catalogServices(treeData);
   function selectService(key:string,fromTree=false){guarded(()=>{setSelected(key);setEditor(null);if(fromTree){const row=treeRows.find(item=>item.key===key);if(row){onQuery("");onStatus("all");onCategory(row.categoryId??`service:${row.card.offering.service_code}`);}}});}
   function leaves(parent:string|null,code:string){return treeRows.filter(row=>row.card.offering.service_code===code&&(row.categoryId??null)===parent).sort((a,b)=>a.title.localeCompare(b.title,"ru")).map(row=><li key={row.key}><button type="button" className={`catalog-tree-row catalog-tree-leaf ${selected===row.key?"is-selected":""}`} aria-label={`Услуга ${row.title} · ${row.mode==="scenario"?"Сценарий":"Ожидает переноса"}`} aria-pressed={selected===row.key} onClick={()=>selectService(row.key,true)} onDoubleClick={()=>guarded(()=>{if(row.scenario)onOpen(row.scenario);})}><GitBranch size={15}/><span>{row.title}<small>{row.mode==="scenario"?"Сценарий":"Ожидает переноса"}</small></span></button>{!!row.scenario?.entry_points?.length&&<ul className="ml-5 border-l pl-2">{row.scenario.entry_points.map(entry=><li key={entry.key}><button className="catalog-tree-row text-xs" onClick={()=>guarded(()=>onOpen(row.scenario!,entry.target_block_id))}>↳ {entry.title}</button></li>)}</ul>}</li>);}
@@ -65,6 +66,12 @@ export function ScenarioCatalogExplorer({data,query,status,category,canEdit,onQu
   return <div className="catalog-services" aria-busy={busy}>
     {busy&&<p role="status" className="catalog-field-help">Сохранение настроек…</p>}
     <div className="catalog-toolbar"><div className="catalog-search"><Search size={18}/><Input aria-label="Поиск услуг" value={query} onChange={event=>guarded(()=>onQuery(event.target.value))} placeholder="Поиск по услугам, описаниям и словам для поиска"/></div><Select aria-label="Статус" value={status} onChange={event=>guarded(()=>onStatus(event.target.value))}><option value="all">Все состояния</option><option value="available">Доступны сотрудникам</option><option value="hidden">Недоступны сотрудникам</option><option value="draft">Черновики и изменения</option><option value="errors">Ошибки черновика карты</option><option value="archived">Есть архив карт</option></Select><Button variant={status==="draft"?"secondary":"outline"} aria-pressed={status==="draft"} onClick={()=>guarded(()=>onStatus(status==="draft"?"all":"draft"))}>Черновики</Button></div>
+    {onOpenGuide && guide && <div className="mb-3">
+      <Button variant="outline" className="h-auto min-h-11 max-w-full whitespace-normal text-left" title={guide.title}
+        leadingIcon={<GitBranch size={16} aria-hidden="true" />} onClick={() => guarded(() => onOpenGuide(guide))}>
+        Схема «Не знаю, в чём проблема»
+      </Button>
+    </div>}
     <div ref={grid} className="catalog-services-grid is-inline-catalog" style={geometry.style}>
       <nav aria-label="Категории услуг" className="catalog-structure"><div className="catalog-panel-heading"><h2>Структура каталога</h2>{canEdit&&<Button variant="outline" size="sm" aria-label="Создать раздел" onClick={()=>edit({kind:"section"})}><Plus size={16}/></Button>}</div>
         <Button className="mb-3 w-full justify-start" variant={!category?"secondary":"ghost"} onClick={()=>guarded(()=>onCategory(null))}>Все услуги</Button>

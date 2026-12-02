@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -21,6 +22,7 @@ from domain_ports.endpoint import (
     EndpointAvailability,
     EndpointCapabilitiesProjection,
     EndpointCapabilityProjection,
+    EndpointDevicePresenceProjection,
     EndpointDeviceProjection,
     EndpointDeviceRef,
     EndpointUnavailable,
@@ -44,9 +46,11 @@ class _BombToolService:
 class _OperationService:
     def __init__(self) -> None:
         self.requests = []
+        self.expected_refs = []
 
-    async def create(self, *, actor, request):
+    async def create(self, *, actor, request, expected_device_ref=None):
         self.requests.append((actor, request))
+        self.expected_refs.append(expected_device_ref)
         return EndpointDiagnosticOperationResult(
             operation_id="local-endpoint-operation-1",
             status="queued",
@@ -460,3 +464,46 @@ async def test_endpoint_handler_returns_queued_202_without_legacy_dispatch(monke
     assert payload["operation_id"] == "local-endpoint-operation-1"
     assert payload["execution_target"] == "endpoint_operation"
     assert operation_service.requests[0][1].ticket_id == "ticket-1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("permitted", "online", "status"), [(False, True, 403), (True, False, 409), (True, True, 202)])
+async def test_vpn_handler_checks_write_scope_and_authoritative_presence_before_dispatch(monkeypatch, permitted, online, status):
+    import diagnostics.handlers as handlers
+    import tickets.handlers as ticket_handlers
+    from playbooks.vpn_diagnostics import VPN_OFFERING_CODE, vpn_diagnostic_policy
+
+    reference = "endpoint-device-1"
+    ticket = SimpleNamespace(
+        ticket_id="ticket-1", offering_code=VPN_OFFERING_CODE,
+        device_id="legacy-device-1", endpoint_device_ref=reference,
+        endpoint_device_snapshot_json=_verified_endpoint_snapshot(reference), observer_root_trace_id=None,
+        custom_fields={
+            "request_scenario": {
+                "session_id": "test-session", "version_id": "test-version", "reported_context": {"key": "vpn"},
+            },
+            "request_template": {"diagnostic_policy": vpn_diagnostic_policy()},
+        },
+    )
+    actor = _handler_auth_context()
+    scope = AsyncMock(return_value=(ticket, None, None, actor))
+    permissions = AsyncMock(return_value=permitted)
+    monkeypatch.setattr(ticket_handlers, "_get_ticket_or_response", scope)
+    monkeypatch.setattr(handlers, "can", permissions)
+    operation_service = _OperationService()
+    endpoint_port = _EndpointPort(EndpointAvailability(status="available"))
+    endpoint_port.read_device_presence = AsyncMock(return_value=EndpointDevicePresenceProjection(
+        device=EndpointDeviceRef(external_id=reference), display_name="Test computer", retired=False,
+        online=online, last_seen_at=datetime.now(timezone.utc),
+    ))
+    _install_handler_fakes(monkeypatch, ticket=ticket, endpoint_port=endpoint_port, operation_service=operation_service)
+    response = await handlers.handle_ticket_diagnostics_capability_run(
+        _HandlerRequest(payload={"params": {}, "idempotency_key": "browser-request-0001"}, auth_context=actor),
+    )
+    assert response.status == status
+    assert scope.await_args.kwargs == {"write": True}
+    if not permitted:
+        endpoint_port.read_device_presence.assert_not_awaited()
+    else:
+        endpoint_port.read_device_presence.assert_awaited_once_with(EndpointDeviceRef(external_id=reference))
+    assert operation_service.expected_refs == ([reference] if status == 202 else [])

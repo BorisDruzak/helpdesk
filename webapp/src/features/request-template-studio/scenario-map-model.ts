@@ -169,7 +169,8 @@ export function deleteMapBlock(definition: ScenarioDraftDefinition, id: string, 
   if (entranceAction === "reassign" && (!replacement || replacement === id || !definition.blocks?.some(block => block.id === replacement))) throw new Error("Выберите другой начальный блок для точек входа");
   const entry_points = entranceAction === "remove" ? entrances.filter(entry => entry.target_block_id !== id) : entrances.map(entry => entry.target_block_id === id ? { ...entry, target_block_id: replacement! } : entry);
   const prepared = referenceAction === "detach" ? { ...definition, entry_block_id: definition.entry_block_id === id ? (entranceAction === "reassign" ? replacement : null) : definition.entry_block_id, blocks: definition.blocks?.map(block => ({ ...block, transitions: block.transitions?.filter(edge => edge.to !== id) })) } : definition;
-  const next = removeBlock({ ...prepared, entry_points }, id, referenceAction === "detach" ? null : replacement);
+  const guideRemoved = entranceAction === "remove" && entrances.some(entry => entry.key === definition.catalog_guide_entry_key && entry.target_block_id === id);
+  const next = removeBlock({ ...prepared, entry_points, ...(guideRemoved ? { catalog_guide_entry_key: null } : {}) }, id, referenceAction === "detach" ? null : replacement);
   const positions = stableMapPositions(definition); delete positions[id];
   return requireAcyclic({ ...next, editor_layout: { ...next.editor_layout, positions } });
 }

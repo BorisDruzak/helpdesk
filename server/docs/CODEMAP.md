@@ -25,6 +25,26 @@
   on HTTP and HTTPS and suppresses raw nginx errors only for the OIDC callback.
   Authentication and observer audit semantics are unchanged. See `SSO_IDENTITY.md`.
 
+## UI_VPN playbook checks
+
+- `diagnostics/providers/ui_vpn.py` registers the server-side route check for
+  the admin playbook catalog and `app/services/playbook_engine.py`. It calls
+  the configured HTTPS API and projects bounded evidence for the ticket.
+  The request-form trigger in `playbooks/form_triggers.py` allows this single-step
+  server lookup on tickets without a device. A scoped trigger compares the catalog
+  offering code with the resolved catalog identity recorded on the ticket.
+  Older rows with a short offering code use the recorded service prefix.
+  The generic ticket capability API keeps its existing catalog. See
+  [UI_VPN playbook actions](../../docs/UI_VPN_PLAYBOOK_ACTIONS.md).
+- `playbooks/vpn_diagnostics.py` and `playbooks/form_triggers.py` restrict the
+  prepared route-only playbook to tickets from the published `vpn` entrance.
+  `scripts/provision_vpn_diagnostics.py` publishes its version and catalog
+  policy. The existing scheduler executes the route check after ticket commit.
+- `diagnostics/service.py` provides the VPN status in the ticket overview.
+  `diagnostics/handlers.py` checks ticket access, operator permission, and
+  Endpoint presence before submitting a separate operator-initiated operation
+  for the verified device. The reconciler persists the Endpoint result.
+
 ## Review hardening (2026-10-26)
 
 - `auth/service.py` resolves token privileges from the current active UI user.
@@ -1250,3 +1270,17 @@ Studio OLA blocks: `tickets/request_scenario_ola.py` composes server-owned retai
 Support OLA completion: `web_api/support_handlers.py::_build_support_sla_ola_payload` projects `ola_ack_at` and `ola_processing_at` through the shared timer projection so stopped clocks remain completed after their deadlines. Regression coverage: `tests/test_support_ola_timer_completion.py`. No route, schema or authorization change.
 
 Studio processing deadlines: the v4 `SlaAttachment` accepts optional internal `ola_targets`/`ola_policy_ref`, omitted when inherited. `request_scenario_ola.py` replays combined and legacy internal assignments; validation/reference checks and typed fragment mappings preserve authority. The map library offers one Russian «Сроки обработки» editor for independent employee/internal sections. Old schemas and separate OLA blocks remain readable. See `docs/STUDIO_PROCESSING_DEADLINES.md`; no migration or Endpoint contract change.
+
+
+## Catalog guidance
+
+Request Studio definitions store catalog_areas, catalog_symptoms and the guide
+entrance key. The entry may override either facet. request_scenario_catalog.py
+projects classifications and the two public questions from the published
+version. service_catalog_search.py intersects area and symptom with the
+optional q on the same requester catalog route. The Studio list exposes the
+designated editor shortcut independently of pagination. The requester keeps
+guide prefills in navigation state until ordinary form validation and
+submission. scripts/helpdesk_catalog_guidance.py prepares and publishes the
+initial classified versions through Studio. See
+[requester catalog](../../docs/REQUESTER_CATALOG_UNIFICATION.md).

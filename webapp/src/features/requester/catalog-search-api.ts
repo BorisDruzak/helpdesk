@@ -16,8 +16,12 @@ export type CatalogSearchResponse = {
   corrected_query: string | null;
 };
 
-export async function searchRequesterCatalog(query: string, signal: AbortSignal): Promise<CatalogSearchResponse> {
-  const response = await fetch(`/api/service-catalog/current?q=${encodeURIComponent(query)}`, {
+export async function searchRequesterCatalog(query: string, area: string, symptom: string, signal: AbortSignal): Promise<CatalogSearchResponse> {
+  const parameters = new URLSearchParams();
+  if (query) parameters.set("q", query);
+  if (area) parameters.set("area", area);
+  if (symptom) parameters.set("symptom", symptom);
+  const response = await fetch(`/api/service-catalog/current?${parameters}`, {
     credentials: "same-origin", signal,
   });
   if (!response.ok) throw new Error("Не удалось выполнить поиск");

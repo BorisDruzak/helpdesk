@@ -4,6 +4,7 @@ from typing import Any, Dict, List
 
 from diagnostics.capability_models import CapabilityDescriptor
 from diagnostics.evidence import normalize_tool_result_to_evidence_stub
+from diagnostics.providers.ui_vpn import CAPABILITY_ID as UI_VPN_ROUTE_CAPABILITY_ID, run_route_check
 from diagnostics.providers.zabbix_provider import ZabbixProvider, list_zabbix_capabilities
 
 
@@ -37,6 +38,8 @@ class ServerConnectorProvider:
 
     async def run_query(self, capability: CapabilityDescriptor, **kwargs: Any) -> Dict[str, Any]:
         params = kwargs.get("params") if isinstance(kwargs.get("params"), dict) else {}
+        if capability.id == UI_VPN_ROUTE_CAPABILITY_ID:
+            return await run_route_check(params)
         integration_key = capability.integration_key
         config = params.get("integration_config") or params.get("_integration_config")
         if capability.requires_integration and not config:

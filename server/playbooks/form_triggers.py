@@ -13,6 +13,8 @@ from app.db.models import Playbook, PlaybookVersion
 from app.repos import TicketEventsRepo
 from app.repos.playbook_repo import PlaybookRepo
 from app.services.playbook_engine import start_run
+import config
+from playbooks.vpn_diagnostics import VPN_PLAYBOOK_KEY, VPN_WORKFLOW_VERSION, matches_vpn_playbook_steps, vpn_autorun_key
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
 from tickets.diagnostic_policy import (
     HIGH_RISK_TOOL_LEVELS,
@@ -71,6 +73,7 @@ def build_ticket_playbook_context(
     fields = custom_fields or {}
     diagnostic_target = trigger.get("diagnostic_target") if isinstance(trigger.get("diagnostic_target"), dict) else {}
     return {
+        "ticket_id": ticket_id,
         "ticket": {"ticket_id": ticket_id},
         "device": {"device_id": device_id},
         "diagnostic_target": deepcopy(diagnostic_target),
@@ -91,8 +94,10 @@ def build_ticket_playbook_context(
     }
 
 
-async def _latest_published_playbook_version(session: Any, playbook_key: str) -> PlaybookVersion | None:
-    result = await session.execute(
+async def _published_playbook_version(
+    session: Any, playbook_key: str, *, version: str | None = None,
+) -> PlaybookVersion | None:
+    query = (
         select(PlaybookVersion)
         .join(Playbook, PlaybookVersion.playbook_id == Playbook.id)
         .where(
@@ -103,6 +108,9 @@ async def _latest_published_playbook_version(session: Any, playbook_key: str) ->
         .order_by(PlaybookVersion.published_at.desc().nullslast(), PlaybookVersion.id.desc())
         .limit(1)
     )
+    if version is not None:
+        query = query.where(PlaybookVersion.version == version)
+    result = await session.execute(query)
     return result.scalar_one_or_none()
 
 
@@ -208,43 +216,40 @@ async def start_ticket_created_playbooks(
             trace_id=str(uuid.uuid4()),
         )
     triggers.extend(policy_triggers)
-    if not device_id and triggers:
-        skip_reason = target.skip_reason or "target_device_missing"
-        for trigger in triggers:
-            await ticket_repo.add_event(
-                ticket_id=ticket_id,
-                device_id=fallback_device_id,
-                agent_seq=None,
-                event_type="diagnostic_autorun_skipped",
-                payload={
-                    "trigger": trigger.get("trigger_type") or trigger.get("event") or "ticket_created",
-                    "playbook_key": trigger.get("playbook_key"),
-                    "reason": skip_reason,
-                    "source": trigger.get("source") or "request_form",
-                    "diagnostic_target": target.payload(),
-                },
-                trace_id=str(uuid.uuid4()),
-            )
-        return []
-    if not triggers:
-        return []
-
     for trigger in triggers:
         playbook_key = str(trigger.get("playbook_key") or "")
+        server_only = trigger.get("source") == "diagnostic_policy" and trigger.get("server_only") is True
+        # This reserved playbook can only be scheduled by the validated VPN policy.
+        if playbook_key == VPN_PLAYBOOK_KEY and not server_only:
+            continue
         trigger_target = trigger.get("diagnostic_target") if isinstance(trigger.get("diagnostic_target"), dict) else target.payload()
-        trigger_device_id = str(trigger_target.get("target_device_id") or device_id)
-        version = await _latest_published_playbook_version(session, playbook_key)
-        if version is None:
-            logger.warning(f"[playbook_form_trigger] published playbook not found key={playbook_key}")
+        trigger_device_id = "" if server_only else device_id
+        version = None
+        skip_reason = None
+        if not server_only and not trigger_device_id:
+            skip_reason = target.skip_reason or "target_device_missing"
+        elif server_only and not config.PLAYBOOK_SCHEDULER_ENABLED:
+            skip_reason = "playbook_scheduler_disabled"
+        else:
+            version = await _published_playbook_version(
+                session, playbook_key, version=VPN_WORKFLOW_VERSION if server_only else None,
+            )
+            if version is None:
+                skip_reason = "playbook_not_published"
+            elif server_only:
+                persisted = await PlaybookRepo(session).get_version_with_steps(int(version.id))
+                if persisted is None or not matches_vpn_playbook_steps(persisted[1]):
+                    skip_reason = "vpn_playbook_invalid"
+        if skip_reason:
             await ticket_repo.add_event(
                 ticket_id=ticket_id,
-                device_id=trigger_device_id,
+                device_id=trigger_device_id or fallback_device_id,
                 agent_seq=None,
                 event_type="diagnostic_autorun_skipped",
                 payload={
                     "trigger": trigger.get("trigger_type") or trigger.get("event") or "ticket_created",
                     "playbook_key": playbook_key,
-                    "reason": "playbook_not_published",
+                    "reason": skip_reason,
                     "source": trigger.get("source") or "request_form",
                     "diagnostic_target": trigger_target,
                 },
@@ -281,9 +286,17 @@ async def start_ticket_created_playbooks(
             trigger=trigger,
             custom_fields=custom_fields,
         )
+        if server_only:
+            context.update(
+                triggered_by=VPN_PLAYBOOK_KEY,
+                actor_role="system",
+                permissions=["ticket.playbook.run"],
+            )
         trigger_type = str(trigger.get("trigger_type") or trigger.get("event") or "ticket_created").strip()
         idempotency_key = (
-            f"ticket:{ticket_id}:playbook:{playbook_key}:diagnostic_policy_auto_run"
+            vpn_autorun_key(ticket_id)
+            if server_only
+            else f"ticket:{ticket_id}:playbook:{playbook_key}:diagnostic_policy_auto_run"
             if trigger.get("source") == "diagnostic_policy"
             else f"ticket:{ticket_id}:playbook:{playbook_key}:ticket_created"
         )
@@ -296,6 +309,7 @@ async def start_ticket_created_playbooks(
                 trigger_type=trigger_type,
                 context_json=context,
                 idempotency_key=idempotency_key,
+                defer=server_only,
             )
         except Exception as exc:
             logger.warning(

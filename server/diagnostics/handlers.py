@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.db import get_session
 from app.db.engine import get_session_maker
-from access_control.service import resolve_effective_access
+from access_control.service import can, resolve_effective_access
 from app.db.models import (
     Device,
     DiagnosticEvidence,
@@ -49,6 +49,7 @@ from diagnostics.serialization import bundle_to_dict, evidence_to_dict, finding_
 from diagnostics.service import DiagnosticOverviewService
 from diagnostics.sessions import DiagnosticSessionService
 from domain_ports.container import DomainPortContainer
+from tickets.diagnostic_policy import is_vpn_diagnostic_ticket
 
 
 class _HandlerVerifiedEndpointAccess:
@@ -109,6 +110,19 @@ async def _endpoint_device_ref_for_readiness(*, ticket_id: str, endpoint_port: o
         return None
     resolution = await EndpointDeviceReferenceService(endpoint_port, get_session_maker()).resolve_ticket(ticket_id)
     return resolution.device_ref if resolution.status == "resolved" else None
+
+
+async def _vpn_ticket_access_error(request: web.Request, session, *, write: bool = False) -> web.Response | None:
+    from tickets.handlers import _get_ticket_or_response
+
+    _, error, _, actor = await _get_ticket_or_response(request, session, write=write)
+    if error is not None:
+        return error
+    permissions = ("ticket.tool.run", "module.tool.run.low_risk") if write else ("ticket.detail.view",)
+    for permission in permissions:
+        if not await can(session, actor, permission):
+            return web.json_response({"status": "error", "error_code": "PERMISSION_DENIED"}, status=403)
+    return None
 
 
 def _capability_payload(capability):
@@ -411,6 +425,11 @@ async def handle_ticket_diagnostics_capabilities(request: web.Request) -> web.Re
     state = request.app.get("state")
     async with get_session() as session:
         ticket = (await session.execute(select(Ticket).where(Ticket.ticket_id == ticket_id))).scalar_one_or_none()
+        vpn_workflow = is_vpn_diagnostic_ticket(ticket)
+        if vpn_workflow:
+            error = await _vpn_ticket_access_error(request, session)
+            if error is not None:
+                return error
         device = None
         if ticket is not None and getattr(ticket, "device_id", None):
             device = (
@@ -467,6 +486,7 @@ async def handle_ticket_diagnostics_capabilities(request: web.Request) -> web.Re
         endpoint_execution_mode="endpoint",
         endpoint_port=runtime.endpoint_port,
         endpoint_device_ref=endpoint_device_ref,
+        endpoint_requires_online=vpn_workflow,
     )
     capability_items = []
     for capability in capabilities:
@@ -519,6 +539,11 @@ async def handle_ticket_diagnostics_capability_run(request: web.Request) -> web.
     state = request.app.get("state")
     async with get_session() as session:
         ticket = (await session.execute(select(Ticket).where(Ticket.ticket_id == ticket_id))).scalar_one_or_none()
+        vpn_workflow = capability_id == ENDPOINT_DIAGNOSTIC_CAPABILITY_ID and is_vpn_diagnostic_ticket(ticket)
+        if vpn_workflow:
+            error = await _vpn_ticket_access_error(request, session, write=True)
+            if error is not None:
+                return error
         device = None
         if ticket is not None and getattr(ticket, "device_id", None):
             device = (
@@ -574,13 +599,17 @@ async def handle_ticket_diagnostics_capability_run(request: web.Request) -> web.
             endpoint_execution_mode="endpoint",
             endpoint_port=runtime.endpoint_port,
             endpoint_device_ref=endpoint_device_ref,
+            endpoint_requires_online=vpn_workflow,
         )
         readiness = await CapabilityReadinessService(state=state).get_readiness(capability, readiness_context)
         params = _with_provider_runtime_params(params, capability, persisted_maps)
     observability = RuntimeAuditCapabilityExecutionObserver(state=state)
+    endpoint_provider = runtime.endpoint_platform_provider
+    if vpn_workflow and endpoint_device_ref and endpoint_provider is not None:
+        endpoint_provider = endpoint_provider.for_verified_device(endpoint_device_ref)
     router = CapabilityExecutionRouter(
         capability_registry=registry,
-        endpoint_platform_provider=runtime.endpoint_platform_provider,
+        endpoint_platform_provider=endpoint_provider,
         observability=observability,
     )
     result = await router.run_capability(
@@ -699,6 +728,10 @@ async def handle_admin_ticket_endpoint_device_mapping(request: web.Request) -> w
 async def handle_ticket_diagnostics_overview(request: web.Request) -> web.Response:
     ticket_id = str(request.match_info.get("ticket_id") or "").strip()
     async with get_session() as session:
+        if is_vpn_diagnostic_ticket(await session.get(Ticket, ticket_id)):
+            error = await _vpn_ticket_access_error(request, session)
+            if error is not None:
+                return error
         try:
             payload = await DiagnosticOverviewService(session).get_ticket_diagnostics_overview(
                 ticket_id,
@@ -714,6 +747,10 @@ async def handle_ticket_diagnostics_overview(request: web.Request) -> web.Respon
 async def handle_web_support_ticket_diagnostics_overview(request: web.Request) -> web.Response:
     ticket_id = str(request.match_info.get("ticket_id") or "").strip()
     async with get_session() as session:
+        if is_vpn_diagnostic_ticket(await session.get(Ticket, ticket_id)):
+            error = await _vpn_ticket_access_error(request, session)
+            if error is not None:
+                return error
         try:
             payload = await DiagnosticOverviewService(session).get_ticket_diagnostics_overview(
                 ticket_id,

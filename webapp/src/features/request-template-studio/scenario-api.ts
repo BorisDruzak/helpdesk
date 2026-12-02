@@ -27,11 +27,19 @@ export type ScenarioItem = {
   issues?: { code: string; path: string; message: string }[];
 };
 export type ScenarioDetail = { scenario: ScenarioItem; draft: { revision: number; definition: ScenarioDraftDefinition }; asset_rebindings?: Record<string, ScenarioAttachment> };
+export type ScenarioCatalogGuide = {
+  identifier: string;
+  title: string;
+  target_block_id: string;
+  areas?: { value: string; label: string }[];
+  symptoms?: { value: string; label: string }[];
+};
 export type ScenarioCatalog = {
   categories: ScenarioCategory[]; services: AdminServiceCatalogService[]; offerings: AdminServiceCatalogOffering[];
   scenarios: ScenarioItem[]; total: number; offset: number; limit: number;
   legacy_offerings?: AdminServiceCatalogOffering[];
   entries?: OfferingCard[];
+  catalog_guide?: ScenarioCatalogGuide | null;
 };
 export type OfferingCard = { offering: AdminServiceCatalogOffering; scenarios: ScenarioItem[];
   active_mode: "form" | "scenario"; requester_available?: boolean; active_scenario_id?: string | null; category_ids: string[] };
