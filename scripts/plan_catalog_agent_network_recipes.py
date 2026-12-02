@@ -30,7 +30,7 @@ def _step(step_id, capability, **parameters):
             "parameters": {key: {"kind": "literal", "value": value} for key, value in parameters.items()}}
 
 
-def build_plan(environment, *, include_https_head=False):
+def build_plan(environment, *, include_https_head=False, include_printer=False):
     if environment not in {"staging", "production"}:
         raise ValueError("unknown deployment environment")
     staging = environment == "staging"
@@ -41,10 +41,18 @@ def build_plan(environment, *, include_https_head=False):
     if include_https_head:
         specs.update({f"{profile}_https": target for profile, target in specs.items()
                       if profile in HTTPS_RECIPE_PROFILES})
+    if include_printer:
+        specs["printer"] = None
     modules, bindings = [], {}
     for profile, target in specs.items():
         key = f"helpdesk.{environment}.{profile.replace('_', '.')}"
-        if profile.endswith("_https"):
+        if profile == "printer":
+            steps = [
+                _step("spooler", "service.status", service_key="print_service"),
+                _step("printers", "printer.list"),
+                _step("queue", "printer.queue.summary"),
+            ]
+        elif profile.endswith("_https"):
             steps = [_step("head", "https.head", target=target, timeout_ms=5000)]
         else:
             steps = [_step("resolve", "dns.resolve", target=target, family="any")]
@@ -61,7 +69,7 @@ def build_plan(environment, *, include_https_head=False):
         "environment": environment,
         "modules": modules,
         "helpdesk_profiles": bindings,
-        "target_hostnames": sorted(set(specs.values())),
+        "target_hostnames": sorted({target for target in specs.values() if target is not None}),
     }
 
 
@@ -69,8 +77,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=("staging", "production"))
     parser.add_argument("--include-https-head", action="store_true")
+    parser.add_argument("--include-printer", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(build_plan(args.environment, include_https_head=args.include_https_head), ensure_ascii=True, indent=2))
+    plan = build_plan(args.environment, include_https_head=args.include_https_head, include_printer=args.include_printer)
+    print(json.dumps(plan, ensure_ascii=True, indent=2))
 
 
 if __name__ == "__main__":

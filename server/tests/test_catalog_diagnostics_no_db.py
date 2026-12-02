@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from playbooks.catalog_diagnostics import NEW_SERVICE_ENTRIES, _PROFILES, catalog_diagnostic_playbook, scenario_check_plan
+from playbooks.catalog_diagnostics import NEW_SERVICE_ENTRIES, _PROFILES, catalog_diagnostic_playbook, recipe_digest, scenario_check_plan
 from diagnostics.providers import catalog_diagnostics
 from diagnostics.providers.catalog_diagnostics import _recipe, run_sources
 from diagnostics.providers.ui_vpn_monitor import _website
@@ -124,6 +124,40 @@ def test_https_profiles_add_independent_fixed_probes(environment, count):
         assert step["parameters"]["target"]["value"] in extended["target_hostnames"]
 
 
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_printer_profile_only_reads_the_spooler_inventory_and_queue(environment):
+    baseline = build_plan(environment)
+    plan = build_plan(environment, include_printer=True)
+    assert plan["target_hostnames"] == baseline["target_hostnames"]
+    probe, = plan["modules"][len(baseline["modules"]):]
+    pin = plan["helpdesk_profiles"]["printer"]
+    assert probe["recipe"]["module_key"] == pin["module_key"]
+    assert probe["recipe"]["inputs"] == []
+    assert [(step["capability"], step["parameters"]) for step in probe["recipe"]["steps"]] == [
+        ("service.status", {"service_key": {"kind": "literal", "value": "print_service"}}),
+        ("printer.list", {}),
+        ("printer.queue.summary", {}),
+    ]
+
+
+def test_print_evidence_warns_about_a_stopped_spooler_and_paused_jobs():
+    run = SimpleNamespace(request=SimpleNamespace(kind="module"))
+    projection = SimpleNamespace(status="succeeded", safe_result={"steps": [
+        {"capability": "service.status", "status": "succeeded", "safe_result": {
+            "status": "succeeded", "service": {"service_key": "print_service", "state": "stopped"},
+        }},
+        {"capability": "printer.list", "status": "succeeded", "safe_result": {
+            "status": "succeeded", "printers": [],
+        }},
+        {"capability": "printer.queue.summary", "status": "succeeded", "safe_result": {
+            "status": "succeeded", "job_count": 1, "paused_count": 1, "error_count": 0,
+        }},
+    ]})
+    status, summary = _summarize(run, projection)
+    assert status == "warning"
+    assert "остановлена" in summary and "обнаружено 0" in summary and "приостановлено 1" in summary
+
+
 @pytest.mark.asyncio
 async def test_selected_recipe_must_match_the_pinned_released_definition(tmp_path, monkeypatch):
     profile = "network_control"
@@ -143,6 +177,21 @@ async def test_selected_recipe_must_match_the_pinned_released_definition(tmp_pat
     pin_file.write_text(json.dumps(bindings), encoding="utf-8")
     with pytest.raises(ValueError, match="unexpected catalog recipe"):
         await _recipe(port, profile)
+
+
+@pytest.mark.asyncio
+async def test_print_recipe_rejects_another_service_even_if_its_digest_matches(tmp_path, monkeypatch):
+    module = build_plan("staging", include_printer=True)["modules"][-1]
+    module["recipe"]["steps"][0]["parameters"]["service_key"]["value"] = "endpoint_agent"
+    key = module["recipe"]["module_key"]
+    manifest = ModuleVersionViewV1.model_validate({**module, "module_key": key, "state": "published"})
+    pin_file = tmp_path / "profiles.json"
+    pin_file.write_text(json.dumps({"printer": {
+        "module_key": key, "version": manifest.version, "recipe_sha256": recipe_digest(manifest.recipe),
+    }}), encoding="utf-8")
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", str(pin_file))
+    with pytest.raises(ValueError, match="unexpected catalog print service"):
+        await _recipe(SimpleNamespace(read_module_version=AsyncMock(return_value=manifest)), "printer")
 
 
 @pytest.mark.asyncio

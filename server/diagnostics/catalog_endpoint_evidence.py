@@ -12,6 +12,7 @@ _LABELS = {
     "https.head": "HTTPS",
     "route.get": "Маршрут",
     "printer.list": "Принтеры",
+    "service.status": "Служба печати",
     "printer.status": "Состояние принтера",
     "printer.queue.summary": "Очередь печати",
 }
@@ -22,7 +23,7 @@ _FAILURES = {
     "device_offline": "Агент вне сети.",
     "endpoint_automatic_check_expired": "Время ожидания результата агента истекло.",
 }
-_NETWORK_FAILURES = {
+_STEP_FAILURES = {
     "dns_not_found": "имя не разрешилось",
     "dns_failed": "ошибка DNS",
     "tcp_timed_out": "время ожидания соединения истекло",
@@ -35,9 +36,17 @@ _NETWORK_FAILURES = {
     "http_timed_out": "TLS проверен, истекло время ожидания ответа HTTP",
     "http_invalid_response": "TLS проверен, получен некорректный ответ HTTP",
     "http_failed": "TLS проверен, ответ HTTP не получен",
+    "printer_list_failed": "не удалось прочитать список",
+    "printer_query_failed": "не удалось проверить состояние",
+    "printer_queue_failed": "не удалось прочитать очередь",
+    "service_query_failed": "не удалось прочитать состояние службы",
 }
 _HTTP_DETAILS = {401: "требуется авторизация", 403: "доступ запрещён", 405: "сайт отклонил HEAD",
                  501: "сайт не поддерживает HEAD"}
+_PRINT_SERVICE_STATES = {
+    "running": "работает", "stopped": "остановлена", "paused": "приостановлена",
+    "failed": "завершилась с ошибкой", "not_found": "отсутствует",
+}
 
 
 def _summarize(run, projection):
@@ -60,13 +69,13 @@ def _summarize(run, projection):
             if status == "failed" or fact.get("status") == "failed":
                 attention = True
                 code = step.get("error_code") or fact.get("error_code")
-                text = _NETWORK_FAILURES.get(code, "проверка вернула ошибку")
+                text = _STEP_FAILURES.get(code, "проверка вернула ошибку")
             elif not fact:
                 attention = True
                 text = "проверка не выполнена"
             elif status != "succeeded" or fact.get("status") != "succeeded":
                 attention = True
-                text = _NETWORK_FAILURES.get(fact.get("error_code"), "проверка вернула ошибку")
+                text = _STEP_FAILURES.get(fact.get("error_code"), "проверка вернула ошибку")
             elif capability == "tcp.connect":
                 attention |= not fact["reachable"]
                 text = "соединение установлено" if fact["reachable"] else "соединение недоступно"
@@ -82,11 +91,17 @@ def _summarize(run, projection):
                 text = f"TLS проверен, HTTP {http_status}"
                 if detail:
                     text += f", {detail}"
+            elif capability == "service.status":
+                state = fact["service"]["state"]
+                attention |= state != "running"
+                text = _PRINT_SERVICE_STATES.get(state, "состояние неизвестно")
             elif capability == "printer.list":
+                attention |= not fact["printers"]
                 text = f"обнаружено {len(fact['printers'])}"
             elif capability == "printer.queue.summary":
-                attention |= bool(fact["error_count"])
-                text = f"заданий {fact['job_count']}, ошибок {fact['error_count']}"
+                attention |= bool(fact["error_count"] or fact["paused_count"])
+                text = (f"заданий {fact['job_count']}, ошибок {fact['error_count']}, "
+                        f"приостановлено {fact['paused_count']}")
             else:
                 text = "получен результат"
             lines.append(f"{_LABELS.get(capability, 'Проверка')} — {text}.")

@@ -29,7 +29,7 @@ _UNAVAILABLE = ("unavailable", "Источник диагностики недо
 _BINDING_SOURCES = {"creator_primary_agent", "affected_user_primary_agent", "requester_selected_device"}
 _MISSING = ("skipped", "Для обращения нет действующей подтверждённой привязки агента.")
 _NETWORK_STEPS = {"dns.resolve", "tcp.connect", "route.get"}
-_PRINTER_STEPS = {"printer.list", "printer.status", "printer.queue.summary"}
+_PRINTER_STEPS = {"service.status", "printer.list", "printer.status", "printer.queue.summary"}
 
 
 async def _run_source(check):
@@ -97,6 +97,11 @@ async def _recipe(modules, profile):
             or recipe_digest(manifest.recipe) != expected_digest
             or manifest.recipe.inputs or any(step.capability not in allowed for step in manifest.recipe.steps)):
         raise ValueError("unexpected catalog recipe")
+    for step in manifest.recipe.steps:
+        if step.capability == "service.status":
+            service = step.parameters.get("service_key")
+            if service is None or service.kind != "literal" or service.value != "print_service":
+                raise ValueError("unexpected catalog print service")
     return ToolRunRequestV1(kind="module", module_key=module_key, version=version, recipe=manifest.recipe)
 
 

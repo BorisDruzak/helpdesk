@@ -96,6 +96,7 @@ HTTPS_RECIPE_PROFILES = frozenset(CATALOG_RECIPE_TITLES) - {"network_name_resolu
 CATALOG_RECIPE_TITLES.update({
     f"{key}_https": f"{CATALOG_RECIPE_TITLES[key]} (HTTPS)" for key in HTTPS_RECIPE_PROFILES
 })
+CATALOG_RECIPE_TITLES["printer"] = "Служба и очередь печати на рабочем месте"
 
 
 def recipe_digest(recipe):
