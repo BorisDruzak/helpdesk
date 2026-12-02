@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $(id -u) != 0 || $# != 2 ]]; then
-    echo "Usage (root): provision-production.sh reader CREDENTIAL_DIRECTORY | client CA_FILE [token on stdin]" >&2
+if [[ $(id -u) != 0 || $# -lt 1 || $# -gt 2 ]]; then
+    echo "Usage (root): provision-production.sh reader CREDENTIAL_DIRECTORY | client CA_FILE [token on stdin] | discard-inactive-reader" >&2
     exit 2
 fi
 
@@ -110,8 +110,28 @@ install_client() {
     printf '%s\n' "$client_config"
 }
 
+discard_inactive_reader() {
+    [[ $(hostname -s) == openvpn ]]
+    exec 9>/run/lock/helpdesk-ui-vpn-observations-production.lock
+    flock -n 9
+    if systemctl is-active --quiet "$reader" || systemctl is-enabled --quiet "$reader"; then
+        echo "Stop and disable the production observation reader before discarding its installation" >&2
+        return 1
+    fi
+    [[ -d "$vpn_config" && ! -L "$vpn_config" && ! -L "$units/$reader" ]]
+    cmp "$source_dir/$reader" "$units/$reader"
+    [[ $(find "$vpn_config" -mindepth 1 -maxdepth 1 | wc -l) -eq 3 ]]
+    for name in token.sha256 tls-cert.pem tls-key.pem; do
+        [[ -f "$vpn_config/$name" && ! -L "$vpn_config/$name" ]]
+    done
+    rm -- "$vpn_config/token.sha256" "$vpn_config/tls-cert.pem" "$vpn_config/tls-key.pem" "$units/$reader"
+    rmdir -- "$vpn_config"
+    systemctl daemon-reload
+}
+
 case "$1" in
-    reader) install_reader "$2" ;;
-    client) install_client "$2" ;;
+    reader) [[ $# == 2 ]]; install_reader "$2" ;;
+    client) [[ $# == 2 ]]; install_client "$2" ;;
+    discard-inactive-reader) [[ $# == 1 ]]; discard_inactive_reader ;;
     *) exit 2 ;;
 esac
