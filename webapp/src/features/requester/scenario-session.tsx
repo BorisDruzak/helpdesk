@@ -4,6 +4,7 @@ import { useCatalogEvent } from "./catalog-funnel";
 import { type DynamicFormValues } from "./dynamic-form";
 import { ScenarioStepContent, type ScenarioStepDisplay } from "./scenario-step-content";
 import { Button } from "./ui/form-controls";
+import type { CatalogGuidePrefill, CatalogGuideQuestionKey } from "./types";
 import type { ScenarioAttachment } from "../request-template-studio/scenario-contract";
 
 type Step = {
@@ -35,7 +36,23 @@ async function request<T = Step>(path: string, body?: unknown, signal?: AbortSig
   return result.data;
 }
 
-export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey }: { offering: string; owner?: string; deviceId?: string; entryPointKey?: string }) {
+function initialValues(step: Step, prefill?: CatalogGuidePrefill, replaceSaved = false): DynamicFormValues {
+  return Object.fromEntries((step.block.fields ?? []).map(field => {
+    if (!prefill || (field.value !== undefined && !replaceSaved)) return [field.key, field.value];
+    if (prefill.description && field.key === prefill.descriptionFieldKey && (field.type === "text" || field.type === "textarea")) {
+      return [field.key, prefill.description];
+    }
+    const answer = prefill.answers[field.key as CatalogGuideQuestionKey];
+    if ((field.type === "select" || field.type === "radio") && answer && field.options?.some(option => option.value === answer)) {
+      return [field.key, answer];
+    }
+    return [field.key, field.value];
+  }));
+}
+
+export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey, initialPrefill }: {
+  offering: string; owner?: string; deviceId?: string; entryPointKey?: string; initialPrefill?: CatalogGuidePrefill;
+}) {
   const recordCatalogEvent=useCatalogEvent();
   const navigate = useNavigate();
   const commandBusy = useRef(false);
@@ -48,6 +65,7 @@ export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey 
   const [acknowledged, setAcknowledged] = useState(false);
   const [reload, setReload] = useState(0);
   const [ticketPreview, setTicketPreview] = useState<TicketPreview | null>(null);
+  const [guideResumeTarget, setGuideResumeTarget] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const requestSequence = useRef(0);
   const lifecycle = useRef(0);
@@ -55,6 +73,8 @@ export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey 
   const previewTimer = useRef<number | null>(null);
   const previewController = useRef<AbortController | null>(null);
   const storageKey = owner ? `pc_client.scenario.session:${owner}:${offering}${entryPointKey ? `:entry:${encodeURIComponent(entryPointKey)}` : ""}` : null;
+  const guideStorageKey = storageKey ? `${storageKey}:guide` : null;
+  const guideHasInput = Boolean(initialPrefill && ((initialPrefill.descriptionFieldKey && initialPrefill.description) || Object.values(initialPrefill.answers).some(Boolean)));
   const stepRef = useRef(step); stepRef.current = step;
 
   function attachmentBusy(key: string, pending: boolean) {
@@ -95,18 +115,24 @@ export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey 
         const completed = (data.state === "ticket_created" && data.linked_ticket_id) || data.state === "completed_self_service";
         if (completed) {
           // Forget only an acknowledged terminal session; uncertain commands keep their resume handle.
-          if (sessionStorage.getItem(storageKey) === data.id) sessionStorage.removeItem(storageKey);
+          if (sessionStorage.getItem(storageKey) === data.id) {
+            sessionStorage.removeItem(storageKey);
+            if (guideStorageKey) sessionStorage.removeItem(guideStorageKey);
+          }
         } else sessionStorage.setItem(storageKey, data.id);
       } catch { /* Server start can still resume active sessions. */ }
     }
   }
-  function accept(data: Step) {
+  function accept(data: Step, prefill?: CatalogGuidePrefill, replaceSaved = false) {
     setStep(data);
-    setValues(Object.fromEntries((data.block.fields || []).map(field => [field.key, field.value])));
+    setValues(initialValues(data, prefill, replaceSaved));
     setAcknowledged(false);
     setTicketPreview(null);
     setError(null);
     remember(data);
+    if (guideStorageKey && prefill && guideHasInput) {
+      try { sessionStorage.setItem(guideStorageKey, `${data.id}:${prefill.launchKey}`); } catch { /* Optional opaque launch marker. */ }
+    }
     if (data.state === "ticket_created" && data.linked_ticket_id) {
       void navigate(`/app/requester/tickets/${encodeURIComponent(data.linked_ticket_id)}`, { replace: true });
     }
@@ -117,12 +143,21 @@ export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey 
     attachmentFields.current.clear(); setAttachmentsBusy(false);
     commandBusy.current = true;
     const controller = new AbortController();
-    setStep(null); setError(null); setBusy(true); setTicketPreview(null);
+    setStep(null); setError(null); setBusy(true); setTicketPreview(null); setGuideResumeTarget(null);
     let saved: string | null = null;
     try { saved = storageKey ? sessionStorage.getItem(storageKey) : null; } catch { /* Optional opaque ID. */ }
     const path = saved ? `${base}/${encodeURIComponent(saved)}` : base;
     request(path, saved ? undefined : { offering_full_code: offering, ...(entryPointKey ? { entry_point_key: entryPointKey } : {}) }, controller.signal)
-      .then(data => { if (!controller.signal.aborted) accept(data); })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        const firstForm = data.state === "active" && data.block.kind === "form_page" && !data.back_targets.length;
+        if (initialPrefill && guideHasInput && data.state === "active" && data.back_targets.length) {
+          let earlierLaunch: string | null = null;
+          try { earlierLaunch = guideStorageKey ? sessionStorage.getItem(guideStorageKey) : null; } catch { /* Optional opaque launch marker. */ }
+          if (earlierLaunch !== `${data.id}:${initialPrefill.launchKey}`) setGuideResumeTarget(data.back_targets[0].id);
+        }
+        accept(data, firstForm ? initialPrefill : undefined);
+      })
       .catch(cause => { if (!controller.signal.aborted) setError(cause); })
       .finally(() => { if (!controller.signal.aborted) { commandBusy.current = false; setBusy(false); } });
     return () => {
@@ -131,11 +166,11 @@ export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey 
       for (const pending of commandControllers.current) pending.abort();
       commandControllers.current.clear();
     };
-  }, [offering, storageKey, reload, deviceId, entryPointKey]); // Context changes invalidate pending commands and previews.
+  }, [offering, storageKey, reload, deviceId, entryPointKey, initialPrefill]); // Context changes invalidate pending commands and previews.
 
   useEffect(() => { heading.current?.focus(); }, [step?.block.id]);
 
-  async function command(kind: string, body: unknown) {
+  async function command(kind: string, body: unknown, applyGuideAt?: string) {
     if (!step || commandBusy.current || attachmentFields.current.size) return;
     if (kind === "submit" && (step.state !== "active" || !ticketPreview?.ok || ticketPreview.blockers.length || error)) return;
     cancelScheduledPreview();
@@ -162,7 +197,12 @@ export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey 
         setStep(current => current ? { ...current, block: projected.block } : current);
       }
       const data = await request(`${base}/${step.id}/${kind}`, kind === "submit" ? { ...(body as object), ...deviceContext } : body, controller.signal);
-      if (current()) { if(kind==='submit'&&data.state==='ticket_created')recordCatalogEvent('submitted'); accept(data); }
+      if (current()) {
+        if (kind === "submit" && data.state === "ticket_created") recordCatalogEvent("submitted");
+        const applyGuide = kind === "back" && applyGuideAt === data.block.id && data.block.kind === "form_page" && data.state === "active";
+        if (applyGuide) setGuideResumeTarget(null);
+        accept(data, applyGuide ? initialPrefill : undefined, applyGuide);
+      }
     }
     catch (cause) { if (current()) setError(cause as SessionError); }
     finally { commandControllers.current.delete(controller); if (current()) { commandBusy.current = false; setBusy(false); } }
@@ -239,6 +279,10 @@ export function ScenarioSession({ offering, owner = "", deviceId, entryPointKey 
     {!step && busy ? <p>Загружаем сценарий...</p> : null}
     {step ? <>
       <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold text-slate-950">{step.block.title}</h2>
+      {guideResumeTarget && step.state === "active" && step.back_targets.some(target => target.id === guideResumeTarget) ? <div className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+        <p>Открыт сохранённый черновик. Если подставить новые ответы из каталога, сценарий вернётся к первым вопросам и сбросит ответы на следующих шагах.</p>
+        <Button type="button" variant="outline" disabled={busy || attachmentsBusy || Boolean(error)} onClick={() => void command("back", { revision: step.revision, target_block_id: guideResumeTarget }, guideResumeTarget)}>Подставить новые ответы из каталога</Button>
+      </div> : null}
       <fieldset disabled={busy} className="grid min-w-0 gap-4" onBlur={() => void preview()}>
         <ScenarioStepContent block={step.block} values={values} errors={error?.fields} acknowledged={acknowledged} onAcknowledged={setAcknowledged} onValue={changeValue} onRequestTicket={()=>void answer("request_ticket")} attachmentScope={`${offering}:${owner}:${deviceId}:${entryPointKey}:${reload}:${step.id}:${step.revision}`} attachmentsDisabled={busy || attachmentsBusy} onAttachmentBusy={attachmentBusy} onUpload={(key, file, signal) => attachment(key, signal, file)} onRemove={(key, id, signal) => attachment(key, signal, undefined, id)} />
       </fieldset>

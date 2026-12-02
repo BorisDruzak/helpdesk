@@ -6,7 +6,7 @@ from sqlalchemy import select, func, text
 from pydantic import ValidationError
 
 from app.db.models import FormSchema, FormField, RequestTemplate, TicketQueue, TicketSlaPolicy, TicketSlaTarget, TicketQueueOlaTarget, TicketBusinessCalendar, TicketFormPack, ServerConfig
-from app.db.request_scenario_models import RequestStudioScenarioVersion, RequestStudioCategory
+from app.db.request_scenario_models import RequestStudioScenario, RequestStudioScenarioVersion, RequestStudioCategory
 from app.repos import TicketFormPacksRepo
 from app.repos.helpdesk_policy_repo import HelpdeskPolicyRepo, POLICY_MODELS
 from app.repos.request_scenario_repo import ScenarioAdminError, definition_hash, serialize
@@ -169,6 +169,25 @@ class ScenarioPublicationService:
                     add("entry_category_invalid", "Категория точки входа должна принадлежать услуге карты.", f"entry_points.{entry.key}.category_id")
                 elif entry.visibility == "public" and entry.enabled and not category_path_is_public(entry.category_id, categories):
                     add("entry_category_unavailable", "Категория точки входа и её родители должны быть опубликованы и доступны сотруднику.", f"entry_points.{entry.key}.category_id")
+            if definition.catalog_guide_entry_key and (source.get("offering") or {}).get("visibility") != "public":
+                add("catalog_guide_visibility", "Схема подбора должна быть доступна сотрудникам.",
+                    "catalog_guide_entry_key")
+            elif definition.catalog_guide_entry_key:
+                other_guide = await self.session.scalar(
+                    select(RequestStudioScenario.id).join(
+                        RequestStudioScenarioVersion,
+                        RequestStudioScenarioVersion.id == RequestStudioScenario.published_version_id,
+                    ).where(
+                        RequestStudioScenario.id != row.id,
+                        RequestStudioScenario.enabled.is_(True),
+                        RequestStudioScenario.archived.is_(False),
+                        RequestStudioScenarioVersion.state == "published",
+                        RequestStudioScenarioVersion.definition["catalog_guide_entry_key"].astext.is_not(None),
+                    ).limit(1)
+                )
+                if other_guide:
+                    add("catalog_guide_conflict", "В каталоге уже опубликована другая схема подбора.",
+                        "catalog_guide_entry_key")
             actual_fields = _policy_fields(effective) | _policy_fields(source["policies"])
             process_fields = {field.key for block in definition.blocks for field in getattr(block, "fields", ())
                               if (field.process_mapping.fact_key or field.key) in actual_fields or field.process_mapping.effects}
@@ -276,6 +295,9 @@ class ScenarioPublicationService:
         if row.archived or draft.revision != payload.revision:
             raise ScenarioAdminError("REVISION_CONFLICT", 409)
         await self._freeze_sources(write_offering=draft.definition.get("publish_offering") is True)
+        if draft.definition.get("catalog_guide_entry_key"):
+            # A global catalog guide can only be claimed by one published map.
+            await self.session.execute(text("SELECT pg_advisory_xact_lock(20261202, 5)"))
         source = await self._snapshot(row, draft)
         token = await self.tokens.validate_bound_confirmation_token(payload.confirmation_token, self._binding(row, draft, source), scope=SCOPE, auth_context=self.repo.auth)
         assessment = await self._assess(row, draft, source)

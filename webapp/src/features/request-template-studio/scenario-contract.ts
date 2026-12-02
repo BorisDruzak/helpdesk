@@ -63,6 +63,8 @@ export type ScenarioEntryPoint = {
   key: string; title: string; description?: string; category_id?: string | null;
   synonyms?: string[]; visibility?: "public" | "internal" | "restricted";
   enabled?: boolean; target_block_id: string; reported_symptom?: string;
+  catalog_areas?: string[];
+  catalog_symptoms?: string[];
 };
 export type PendingCatalogEntrance = { key:string; title:string; position:{x:number;y:number} };
 export type ScenarioEditorLayout = { positions?: Record<string, { x: number; y: number }>; pending_entrances?: PendingCatalogEntrance[] };
@@ -76,6 +78,9 @@ export type ScenarioDraftDefinition = {
   title: string;
   description?: string;
   publish_offering?: boolean;
+  catalog_areas?: string[];
+  catalog_symptoms?: string[];
+  catalog_guide_entry_key?: string | null;
   entry_block_id?: string | null;
   entry_points?: ScenarioEntryPoint[];
   editor_layout?: ScenarioEditorLayout;

@@ -212,8 +212,9 @@ class ServiceCatalogRuntimeResolver:
             raise ServiceCatalogResolutionError({"service_code": "service or offering is not visible"})
 
     async def current_catalog_for_requester(self) -> dict[str, Any]:
-        from tickets.request_scenario_catalog import published_catalog_entries
-        guided_offerings = await published_catalog_entries(self.session)
+        from tickets.request_scenario_catalog import published_catalog_offerings
+        projections = await published_catalog_offerings(self.session)
+        guided_offerings = {code: projection.entries for code, projection in projections.items()}
         services = [
             service
             for service in await self.repo.list_services(published_only=True)
@@ -231,7 +232,18 @@ class ServiceCatalogRuntimeResolver:
         if FALLBACK_SERVICE_CODE not in {str(service.get("code") or "") for service in services}:
             services.append(fallback_service_dict())
             by_service[FALLBACK_SERVICE_CODE] = [fallback_offering_dict()]
-        configured = configured_requester_fallback(offerings, guided_offerings, visible_service_codes)
+        guides = [
+            (offering, projection.guide)
+            for offering in offerings
+            if offering.get("service_code") in visible_service_codes
+            and (projection := projections.get(offering["full_code"])) and projection.guide
+        ]
+        guide = None
+        if len(guides) == 1:
+            guide_offering, guide = guides[0]
+            configured = (guide_offering, guide["entry_point_key"])
+        else:
+            configured = configured_requester_fallback(offerings, guided_offerings, visible_service_codes)
         fallback_offering = configured[0] if configured else next(
             (
                 offering
@@ -256,10 +268,14 @@ class ServiceCatalogRuntimeResolver:
             ],
             "fallback": fallback_payload,
         }
+        if guide is not None:
+            result["catalog_guide"] = guide
         for service in result["services"]:
             for offering in service["offerings"]:
                 offering["guided_scenario_enabled"] = offering["full_code"] in guided_offerings
                 offering["catalog_items"] = guided_offerings.get(offering["full_code"], [])
+                if projection := projections.get(offering["full_code"]):
+                    offering.update(projection.facets)
         return result
 
     async def apply_to_validated_submission(

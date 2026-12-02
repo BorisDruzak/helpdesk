@@ -209,9 +209,12 @@ async def handle_service_catalog_current(request: web.Request) -> web.Response:
     started = perf_counter()
     async with get_session() as session:
         payload = await ServiceCatalogRuntimeResolver(session).current_catalog_for_requester()
-    if "q" in request.query:
+    if any(key in request.query for key in ("q", "area", "symptom")):
         from tickets.service_catalog_search import search_public_catalog
-        payload["search"] = search_public_catalog(payload, request.query.get("q", ""))
+        payload["search"] = search_public_catalog(
+            payload, request.query.get("q", ""), area=request.query.get("area", ""),
+            symptom=request.query.get("symptom", ""),
+        )
         rows = payload["search"]["results"]
         # Only aggregate quality counters: never log query text, identity or form answers.
         logger.info("[catalog_search] results={} services={} empty={} elapsed_ms={}",
