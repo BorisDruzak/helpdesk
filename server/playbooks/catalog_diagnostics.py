@@ -4,6 +4,7 @@ import json
 from hashlib import sha256
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from diagnostics.capability_models import CapabilityDescriptor
 from playbooks.vpn_diagnostics import VPN_ENTRY_POINT_KEY, VPN_OFFERING_CODE
@@ -57,6 +58,13 @@ _CONTEXTS = {
     "NET": "network_v1", "WEB": "network_v1", "AUTH": "network_v1",
     "HEALTH": "health_v1", "FILE": "health_v1",
 }
+CATALOG_WEBSITE_HOSTS = {
+    "frgu": "frgu3.gosuslugi.ru",
+    "gos": "www.gosuslugi.ru",
+    "pos": "pos.gosuslugi.ru",
+    "gis": "gisogd.gov74.ru",
+    "mail": "e.mail.ru",
+}
 _MONITORS = {
     "directum": ("services", "role:directum"),
     "endpoint": ("services", "endpoint-platform-health"),
@@ -68,12 +76,8 @@ _MONITORS = {
     "acti": ("services", "role:acti"),
     "registry": ("services", "registry-engine-health"),
     "vipnet": ("services", "vipnet-routing"),
-    "pos": ("websites", "pos.gosuslugi.ru"),
     "hiwatch": ("services", "hiwatch-web"),
-    "frgu": ("websites", "frgu3.gosuslugi.ru"),
-    "gos": ("websites", "www.gosuslugi.ru"),
-    "gis": ("websites", "gisogd.gov74.ru"),
-    "mail": ("websites", "e.mail.ru"),
+    **{profile: ("websites", host) for profile, host in CATALOG_WEBSITE_HOSTS.items()},
 }
 _WAN = {
     "local": "transit:opnsense-to-openvpn-vlan50", "name_resolution": "internal-dns-entrypoint",
@@ -123,11 +127,32 @@ _OFFICE_ENTRIES = {
     "word_merge", "excel_csv", "excel_refresh", "excel_print",
 }
 _NEXTCLOUD_OFFERING = "workplace.map_b29cc631be0e149937d0e8e1aaf6d99a"
+_SITE_PROFILES = {host: profile for profile, host in CATALOG_WEBSITE_HOSTS.items()}
+_SITE_REPORT_FIELDS = {
+    **{(_BROWSER_OFFERING, entry): f"{entry}_details" for entry in ("site", "tls", "download", "form")},
+    ("other.map_ddc2f7fc64d8089319e2e41525142990", "business_system"): "request_details",
+}
 
 
 def recipe_digest(recipe):
     payload = json.dumps(recipe.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return sha256(payload.encode("ascii")).hexdigest()
+
+
+def _reported_site_profile(offering, entry, scenario):
+    answers = scenario.get("answers")
+    field = _SITE_REPORT_FIELDS.get((offering, entry))
+    entered = answers.get(field) if field and isinstance(answers, dict) else None
+    if not isinstance(entered, str) or not entered.strip():
+        return None
+    first = entered.split(maxsplit=1)[0].rstrip(",;")
+    try:
+        target = urlsplit(first if "://" in first else f"https://{first}")
+        if target.scheme not in {"https", "http"} or target.username is not None or target.port not in {None, 443}:
+            return None
+    except ValueError:
+        return None
+    return _SITE_PROFILES.get(target.hostname)
 
 
 @dataclass(frozen=True)
@@ -167,12 +192,14 @@ def scenario_check_plan(ticket, fields=None):
             recipes.append("network_" + entry)
         if entry in {"no_internet", "slow"} or not recipes and network:
             recipes.append("network_control")
-    elif network and source not in {"none", "webselect", "access", "files"}:
+    elif network and source == "webselect":
+        website = _reported_site_profile(offering, entry, scenario)
+        recipes.extend(("network_control", website or "network_no_internet"))
+        monitor = _MONITORS[website] if website else ("wan", "central")
+    elif network and source not in {"none", "access", "files"}:
         recipes.append(source)
     elif network:
         recipes.append("network_control")
-        if source == "webselect":
-            recipes.append("network_no_internet")
     if "PRINT" in signals:
         recipes.append("printer")
     if "SIGN" in signals:

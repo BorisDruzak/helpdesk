@@ -41,6 +41,38 @@ def test_only_a_published_scenario_pair_can_supply_a_profile():
     assert scenario_check_plan(unverified) is None
 
 
+@pytest.mark.parametrize(("entered", "profile", "monitor"), [
+    ("https://pos.gosuslugi.ru/portal?example=1 Ошибка", "pos", ("websites", "pos.gosuslugi.ru")),
+    ("e.mail.ru", "mail", ("websites", "e.mail.ru")),
+    ("https://pos.gosuslugi.ru@unapproved.invalid", "network_no_internet", ("wan", "central")),
+    ("https://pos.gosuslugi.ru:8443", "network_no_internet", ("wan", "central")),
+    ("https://pos.gosuslugi.ru.unapproved.invalid", "network_no_internet", ("wan", "central")),
+    ("В описании https://pos.gosuslugi.ru", "network_no_internet", ("wan", "central")),
+])
+def test_browser_scenario_uses_only_registered_site_profiles(entered, profile, monitor):
+    browser = ticket("workplace.map_37e149857377b49e3b0fa04d68f71463", "site")
+    browser.custom_fields["request_scenario"]["answers"] = {"site_details": entered}
+    plan = scenario_check_plan(browser)
+    assert plan.recipe_profiles == ("network_control", profile)
+    assert plan.monitor == monitor
+
+
+def test_wrong_scenario_field_cannot_choose_a_site_probe():
+    browser = ticket("workplace.map_37e149857377b49e3b0fa04d68f71463", "tls")
+    browser.custom_fields["request_scenario"]["answers"] = {"site_details": "https://pos.gosuslugi.ru"}
+    plan = scenario_check_plan(browser)
+    assert plan.recipe_profiles == ("network_control", "network_no_internet")
+    assert plan.monitor == ("wan", "central")
+
+
+def test_general_site_report_selects_a_known_portal_from_the_request_details():
+    report = ticket("other.map_ddc2f7fc64d8089319e2e41525142990", "business_system")
+    report.custom_fields["request_scenario"]["answers"] = {"request_details": "frgu3.gosuslugi.ru:443"}
+    plan = scenario_check_plan(report)
+    assert plan.recipe_profiles == ("network_control", "frgu")
+    assert plan.monitor == ("websites", "frgu3.gosuslugi.ru")
+
+
 @pytest.mark.parametrize(("capability", "fact", "text"), [
     ("dns.resolve", {"status": "failed", "error_code": "dns_not_found"}, "имя не разрешилось"),
     ("tcp.connect", {"status": "failed", "error_code": "tcp_timed_out"}, "время ожидания соединения истекло"),

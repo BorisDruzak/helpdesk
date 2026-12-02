@@ -9,18 +9,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
 
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
-from playbooks.catalog_diagnostics import CATALOG_RECIPE_TITLES, CATALOG_SOFTWARE_CHECKS, HTTPS_RECIPE_PROFILES, recipe_digest
+from playbooks.catalog_diagnostics import (
+    CATALOG_RECIPE_TITLES, CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS, HTTPS_RECIPE_PROFILES, recipe_digest,
+)
 
 
 _PLATFORMS = ("windows_amd64", "linux_amd64")
 _PUBLIC_TARGETS = {
-    "network_no_internet": "www.gosuslugi.ru",
-    "network_slow": "www.gosuslugi.ru",
-    "gos": "www.gosuslugi.ru",
-    "frgu": "frgu3.gosuslugi.ru",
-    "pos": "pos.gosuslugi.ru",
-    "gis": "gisogd.gov74.ru",
-    "mail": "e.mail.ru",
+    "network_no_internet": CATALOG_WEBSITE_HOSTS["gos"],
+    "network_slow": CATALOG_WEBSITE_HOSTS["gos"],
+    **CATALOG_WEBSITE_HOSTS,
 }
 _INTERNAL_CHECKS = ("network_control", "network_local", "network_name_resolution", "network_vpn", "helpdesk")
 
