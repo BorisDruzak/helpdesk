@@ -25,7 +25,7 @@ type Assignment = {
 };
 
 type Inventory = {
-  sync_state: "disabled" | "unlinked" | "unavailable" | "stale" | "current";
+  sync_state: "disabled" | "unlinked" | "unavailable" | "stale" | "current" | "suggested";
   assignments: Assignment[];
 };
 
@@ -57,6 +57,7 @@ function InventoryAssignments({ personId, ticketId, linkableProfile }: Props) {
   });
   const data = inventory.isError ? undefined : inventory.data;
   const fresh = !inventory.isError && !inventory.isPaused && data?.sync_state === "current";
+  const suggested = !inventory.isError && !inventory.isPaused && data?.sync_state === "suggested";
   const target = fresh && data?.assignments.some(row => row.diagnostic_target);
   const readiness = useQuery({
     queryKey: ["inventory-diagnostic-readiness", ticketId],
@@ -82,7 +83,8 @@ function InventoryAssignments({ personId, ticketId, linkableProfile }: Props) {
       ? <p className="mt-2 text-sm" role="status">Инвентаризация сейчас недоступна. Статус агентов неизвестен.</p> : null}
     {data?.sync_state === "disabled" ? <p className="mt-2 text-sm">Интеграция с инвентаризацией отключена.</p> : null}
     {data?.sync_state === "unlinked" ? <p className="mt-2 text-sm">Профиль сотрудника ещё не связан с инвентаризацией.</p> : null}
-    {data?.sync_state === "unlinked" && personId && linkableProfile ? (
+    {suggested ? <p className="mt-2 text-sm">ПК из UI VPN по данным регистрации. Личность заявителя ещё не подтверждена.</p> : null}
+    {(data?.sync_state === "unlinked" || suggested) && personId && linkableProfile ? (
       linkableProfile.logins.length === 0
         ? <p className="mt-2 text-sm">Для привязки нужен активный подтверждённый логин сотрудника в Helpdesk.</p>
         : linking
@@ -98,7 +100,7 @@ function InventoryAssignments({ personId, ticketId, linkableProfile }: Props) {
     {data?.assignments.length ? <ul className="mt-2 space-y-2 text-sm">
       {data.assignments.map(row => <li className="space-y-1 break-words border-t border-current/10 pt-2" key={row.assignment_id}>
         <p className="font-medium">{row.name || row.inventory_number || "Рабочий компьютер"}</p>
-        <p>{[row.name ? row.inventory_number : null, row.os_name, row.role === "primary" ? "Основной" : "Общий", presenceLabel[fresh ? row.endpoint_status : "unknown"]].filter(Boolean).join(" · ")}</p>
+        <p>{[row.name ? row.inventory_number : null, row.os_name, row.role === "primary" ? "Основной" : "Общий", presenceLabel[fresh || suggested ? row.endpoint_status : "unknown"]].filter(Boolean).join(" · ")}</p>
         {row.endpoint_binding_state === "review" ? <p>Привязка требует проверки</p> : null}
         {row.agent_version ? <p>Версия агента {row.agent_version}</p> : null}
         {row.last_seen_at ? <p>Последняя связь {contextDate(row.last_seen_at)}</p> : null}

@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 import config as config_module
 from app.db import get_session
-from app.db.models import RegistryInventoryLink, RegistryPerson
+from app.db.models import RegistryDepartment, RegistryInventoryLink, RegistryPerson
 from auth.inventory_invitation import (
     INVITE_UNAVAILABLE, InventoryInviteError, invalidate_pending_inventory_invite, invite_digest, issue_inventory_invite,
     lock_inventory_identity, read_inventory_invite,
@@ -197,10 +197,14 @@ async def _read_operator_inventory(person_id: str | None, *, ticket_endpoint_ref
         return _reply({"sync_state": "unlinked", "assignments": []})
     async with get_session() as session:
         link = await session.get(RegistryInventoryLink, person_id)
-        if link is None or not await inventory_link_owner(session, person_id, link.user_login):
-            return _reply({"sync_state": "unlinked", "assignments": []})
-        inventory_id = UUID(link.inventory_person_id)
-        approval_id = link.approval_id
+        if link is not None:
+            if not await inventory_link_owner(session, person_id, link.user_login):
+                return _reply({"sync_state": "unlinked", "assignments": []})
+            inventory_id = UUID(link.inventory_person_id)
+            approval_id = link.approval_id
+
+    if link is None:
+        return await _read_registration_inventory_suggestion(person_id)
 
     profile = None
     try:
@@ -227,9 +231,72 @@ async def _read_operator_inventory(person_id: str | None, *, ticket_endpoint_ref
         elif stale:
             return _reply({"sync_state": "unavailable", "assignments": []})
 
+    assignments = _operator_inventory_assignments(profile, stale=stale, ticket_endpoint_ref=ticket_endpoint_ref)
+    return _reply({"sync_state": "stale" if stale else "current", "assignments": assignments})
+
+
+def _inventory_label_key(value: str) -> str:
+    return " ".join(value.casefold().split())
+
+
+async def _read_registration_inventory_suggestion(person_id: str) -> web.Response:
+    """Use a declared signup selection for staff display only."""
+    unlinked = {"sync_state": "unlinked", "assignments": []}
+    if not inventory.registration_search_enabled():
+        return _reply(unlinked)
+    async with get_session() as session:
+        person = await session.get(RegistryPerson, person_id)
+        if person is None or person.status not in {"active", "self_reported"}:
+            return _reply(unlinked)
+        metadata = person.metadata_json if isinstance(person.metadata_json, dict) else {}
+        if metadata.get("merged_into") or metadata.get("inventory_registration_selection") != {
+            "full_name": person.full_name, "department_id": person.department_id,
+        }:
+            return _reply(unlinked)
+        full_name = person.full_name
+        if not full_name or len(full_name) > 120 or not person.department_id:
+            return _reply(unlinked)
+        department = await session.get(RegistryDepartment, person.department_id)
+        if department is None or department.status != "active":
+            return _reply(unlinked)
+        department_name = department.name
+    name_key = _inventory_label_key(full_name)
+    department_key = _inventory_label_key(department_name)
+    try:
+        results = await inventory.search_registration_people(full_name)
+        matches = [row for row in results.people if _inventory_label_key(row.full_name) == name_key
+                   and _inventory_label_key(row.department) == department_key]
+        if results.refine or len(matches) != 1 or matches[0].inventory_person_id is None:
+            return _reply(unlinked)
+        inventory_id = matches[0].inventory_person_id
+        profile = await inventory.fetch_person(inventory_id)
+    except inventory.InventoryUnavailable:
+        return _reply({"sync_state": "unavailable", "assignments": []})
+
+    if (profile.inventory_person_id != inventory_id or not fresh_inventory_observation(profile.observed_at)
+            or _inventory_label_key(profile.full_name) != name_key
+            or _inventory_label_key(profile.department) != department_key):
+        return _reply(unlinked)
+    async with get_session() as session:
+        linked = await session.scalar(select(RegistryInventoryLink.person_id).where(
+            (RegistryInventoryLink.inventory_person_id == str(inventory_id))
+            | (RegistryInventoryLink.person_id == person_id),
+        ).limit(1))
+    if linked is not None:
+        return _reply(unlinked)
+    assignments = _operator_inventory_assignments(profile, suggested=True)
+    return _reply({"sync_state": "suggested", "assignments": assignments}) if assignments else _reply(unlinked)
+
+
+def _operator_inventory_assignments(
+    profile: inventory.InventoryProfile, *, stale: bool = False, ticket_endpoint_ref: str | None = None,
+    suggested: bool = False,
+) -> list[dict]:
     origin = _inventory_web_origin()
     assignments = []
     for assignment in profile.assignments:
+        if suggested and assignment.endpoint_binding_state != "confirmed":
+            continue
         asset_id = str(assignment.inventory_asset_id)
         assignments.append({
             "assignment_id": str(assignment.assignment_id),
@@ -241,12 +308,12 @@ async def _read_operator_inventory(person_id: str | None, *, ticket_endpoint_ref
             "endpoint_status": "unknown" if stale else assignment.endpoint_status,
             "agent_version": assignment.agent_version,
             "last_seen_at": assignment.last_seen_at.isoformat() if assignment.last_seen_at else None,
-            "diagnostic_target": bool(not stale and ticket_endpoint_ref and assignment.endpoint_device_id
+            "diagnostic_target": bool(not suggested and not stale and ticket_endpoint_ref and assignment.endpoint_device_id
                                       and ticket_endpoint_ref == str(assignment.endpoint_device_id)),
             "inventory_url": f"{origin}/inventory/assets/{asset_id}" if origin else None,
             "workstation_url": f"{origin}/inventory/assets/{asset_id}#endpoint-heading" if origin else None,
         })
-    return _reply({"sync_state": "stale" if stale else "current", "assignments": assignments})
+    return assignments
 
 
 @require_auth("admin")

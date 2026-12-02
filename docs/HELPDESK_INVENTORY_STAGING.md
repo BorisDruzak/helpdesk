@@ -31,7 +31,9 @@ profile editing remain independent of web_ovpn.
    starts without a linked Endpoint device and is submitted by the requester.
 5. To test automatic bindings, set `HELPDESK_INVENTORY_AUTO_BIND_ENABLED=true`
    on Helpdesk staging. A confirmed employee/account link, a current confirmed
-   assignment and a matching, non-retired Endpoint UUID are required. The
+   assignment and a matching, non-retired Endpoint UUID are required. UI VPN
+   supplies the confirmation, including links it confirms by an unambiguous
+   MAC match. Helpdesk consumes the Endpoint UUID without querying AD. The
    reconciler applies the primary/shared relationship, checks Registry limits
    and records each activation and revocation. An explicit admin revocation
    blocks the same assignment evidence on later refreshes. Automatic bindings
@@ -93,6 +95,12 @@ same-origin checks, IP rate limits and no-store responses. UI_VPN uses the
 employee directory and the name and department entered on unassigned PC cards.
 A result can fill the form without a patronymic or a department.
 Only a confirmed assignment can indicate a confirmed Endpoint agent.
+When a requester selects an employee and registers without an invitation,
+Helpdesk stores the declared selection with that new account. In the staff
+inventory view it shows only current, confirmed device assignments from UI VPN
+for a unique exact employee and department match. The console labels this as
+registration data. The selection creates no Registry device grant, requester
+inventory access or diagnostic target. No AD lookup is used.
 The form starts with one employee search field and shows up to five sorted
 matches, including multiple employees. A `refine` hint asks for more detail
 when further matches exist. Results with an existing Helpdesk account remain

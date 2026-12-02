@@ -3,7 +3,13 @@ import { WebSessionApiError } from "./api";
 
 const ATTEMPT_KEY = "helpdesk.requester-registration.v1";
 export const REGISTRATION_LOGIN_KEY = "helpdesk.registration-completed-login";
-export type RegistrationAttempt = { request_id: string; user_login?: string; submission?: {names:RegistrationNames;profile:RequesterProfileUpdatePayload; requires_invitation?: boolean} };
+type RegistrationSubmission = {
+  names: RegistrationNames;
+  profile: RequesterProfileUpdatePayload;
+  requires_invitation?: boolean;
+  inventory_employee_selected?: boolean;
+};
+export type RegistrationAttempt = { request_id: string; user_login?: string; submission?: RegistrationSubmission };
 export type RegistrationOptions = { departments: Array<{value:string;label:string}>; profile_schema: RequesterProfileSchema; inventory_invitation_enabled?: boolean; inventory_search_enabled?: boolean };
 export type RegistrationEmployee = {full_name: string; department: string; has_agent: boolean; registered?: boolean};
 export type RegistrationInvitation = {full_name: string; department: string; department_id: string};
@@ -34,9 +40,9 @@ export function confirmRegistration(attempt: RegistrationAttempt, login: string)
 }
 export function clearRegistrationAttempt() { sessionStorage.removeItem(ATTEMPT_KEY); }
 
-export function rememberRegistrationSubmission(attempt:RegistrationAttempt, names:RegistrationNames, profile:RequesterProfileUpdatePayload, requiresInvitation = false) {
+export function rememberRegistrationSubmission(attempt: RegistrationAttempt, submission: RegistrationSubmission) {
   // The password is deliberately absent from this bounded, session-only draft.
-  sessionStorage.setItem(ATTEMPT_KEY,JSON.stringify({request_id:attempt.request_id,submission:{names,profile,...(requiresInvitation ? {requires_invitation:true} : {})}}));
+  sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({request_id: attempt.request_id, submission}));
 }
 
 export function clearPendingRegistrationSubmission(attempt:RegistrationAttempt) {
@@ -89,13 +95,14 @@ export class RegistrationFieldError extends WebSessionApiError {
 }
 export async function registerRequester(input: RegistrationNames & {
   request_id: string; profile: RequesterProfileUpdatePayload; password: string; password_repeat: string; inventory_invite_code?: string;
+  inventory_employee_selected?: boolean;
 }): Promise<{user_login:string; actor_role:string; profile_complete:boolean}> {
   const {full_name: _name, person_id: _person, location_id: _location, ...profile} = input.profile;
   const response = await fetch("/api/web/session/register-requester", {
     method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({...profile,first_name:input.first_name,last_name:input.last_name,patronymic:input.patronymic,
       request_id:input.request_id,password:input.password,password_repeat:input.password_repeat,
-      inventory_invite_code:input.inventory_invite_code}),
+      inventory_invite_code:input.inventory_invite_code, inventory_employee_selected:input.inventory_employee_selected}),
   });
   const payload = await response.json();
   if (!response.ok || payload.status !== "success") throw new RegistrationFieldError(payload.error ?? "Не удалось завершить регистрацию.",response.status,payload.error_code,payload.details);

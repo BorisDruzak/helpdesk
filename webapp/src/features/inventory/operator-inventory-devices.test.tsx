@@ -33,3 +33,20 @@ it("shows the assigned PC and checks existing diagnostics only for the ticket ta
   expect(screen.getByRole("link", { name: "Открыть в инвентаризации" })).toHaveAttribute("href", "https://fixture.invalid/inventory/assets/one");
   expect(screen.getByRole("link", { name: "Установка и привязка" })).toHaveAttribute("href", "https://fixture.invalid/workstations?inventory_asset_id=two");
 });
+
+it("labels a registration suggestion and leaves diagnostic readiness untouched", async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: "success", data: {
+    sync_state: "suggested", assignments: [{
+      assignment_id: "suggestion", name: "Inventory PC", role: "primary", endpoint_status: "online",
+      endpoint_binding_state: "confirmed", diagnostic_target: false,
+    }],
+  } }), { headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><OperatorInventoryDevices ticketId="fixture-ticket" /></QueryClientProvider>);
+  fireEvent.click(screen.getByText("Назначенные компьютеры"));
+  expect(await screen.findByText("Inventory PC")).toBeVisible();
+  expect(screen.getByText(/Личность заявителя ещё не подтверждена/)).toBeVisible();
+  expect(screen.getByText(/Агент в сети/)).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});

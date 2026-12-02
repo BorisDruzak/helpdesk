@@ -238,6 +238,77 @@ async def test_inventory_invitation_endpoint_discloses_only_the_selected_employe
     assert (await result.json())["data"]["assignments"][0]["name"] == "Fixture workstation"
 
 
+async def test_registration_selection_exposes_confirmed_workstation_only_to_staff(test_client, test_engine, monkeypatch):
+    import config
+    from app.db.models import DeviceUserBinding, RegistryDepartment, RegistryInventoryLink, WebRequesterRegistration
+
+    monkeypatch.setenv("HELPDESK_INVENTORY_BASE_URL", "https://fixture.invalid")
+    monkeypatch.setenv("HELPDESK_INVENTORY_REGISTRATION_SEARCH_ENABLED", "true")
+    monkeypatch.setattr(config, "WEB_SELF_REGISTRATION_ENABLED", True)
+    maker = async_sessionmaker(test_engine, expire_on_commit=False)
+    department_id = str(uuid4())
+    async with maker.begin() as session:
+        session.add(RegistryDepartment(department_id=department_id, name="Fixture department", status="active"))
+
+    employee = {"inventory_person_id": PERSON, "full_name": "Fixture employee",
+                "department": "Fixture department", "has_agent": True}
+    candidates = [employee]
+    provider_profile = snapshot()
+
+    async def search(query):
+        assert query == "Fixture employee"
+        return inventory_directory.RegistrationPeople(people=candidates)
+
+    async def fetch(person_id):
+        assert person_id == PERSON
+        return inventory_directory.InventoryProfile.model_validate({
+            **provider_profile, "observed_at": datetime.now(timezone.utc),
+        })
+
+    monkeypatch.setattr(inventory_directory, "search_registration_people", search)
+    monkeypatch.setattr(inventory_directory, "fetch_person", fetch)
+    registration = {
+        "request_id": str(uuid4()), "first_name": "employee", "last_name": "Fixture",
+        "department_id": department_id, "phone": "1234", "inventory_employee_selected": True,
+        "password": "Long-fixture-password-43!", "password_repeat": "Long-fixture-password-43!",
+    }
+    signup = await test_client.post("/api/web/session/register-requester", headers={
+        "Origin": str(test_client.make_url("/").origin()),
+    }, json=registration)
+    assert signup.status == 201, await signup.text()
+    login = (await signup.json())["data"]["user_login"]
+    async with maker() as session:
+        receipt = await session.get(WebRequesterRegistration, registration["request_id"])
+        person_id = receipt.person_id
+        assert await session.get(RegistryInventoryLink, person_id) is None
+        assert await session.scalar(select(DeviceUserBinding).where(DeviceUserBinding.person_id == person_id)) is None
+
+    path = f"/api/web/admin/registry/people/{person_id}/inventory-devices"
+    requester = {"Authorization": f"Bearer test-ui-user:{login}"}
+    assert (await test_client.get(path, headers=requester)).status == 403
+    private = await test_client.get(READ_PATH, headers=requester)
+    assert (await private.json())["data"]["assignments"] == []
+    devices = await test_client.get("/api/web/requester/devices", headers=requester)
+    assert (await devices.json())["data"]["devices"] == []
+
+    response = await test_client.get(path, headers=ADMIN)
+    data = (await response.json())["data"]
+    assert data["sync_state"] == "suggested"
+    assignment, = data["assignments"]
+    assert assignment["name"] == "Fixture workstation"
+    assert assignment["endpoint_binding_state"] == "confirmed"
+    assert assignment["diagnostic_target"] is False
+    assert "endpoint_device_id" not in assignment
+
+    candidates.append({**employee, "inventory_person_id": uuid4()})
+    ambiguous = await test_client.get(path, headers=ADMIN)
+    assert (await ambiguous.json())["data"]["assignments"] == []
+    candidates.pop()
+    provider_profile["assignments"].clear()
+    removed = await test_client.get(path, headers=ADMIN)
+    assert (await removed.json())["data"]["assignments"] == []
+
+
 async def test_auto_binding_reconciles_authoritative_inventory_without_replacing_manual_owner(test_engine):
     from datetime import datetime, timezone
     from types import SimpleNamespace
