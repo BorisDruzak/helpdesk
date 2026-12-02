@@ -93,11 +93,16 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
       if(switchAccount && status === "authenticated") await logout();
       let actual = attempt.user_login;
       if(!actual) {
-        const submission = uncertain && attempt.submission ? attempt.submission : {names,profile:buildProfilePayload(profileValues,null,fields)};
-        rememberRegistrationSubmission(attempt, submission.names, submission.profile, useInvitation);
-        setAttempt({...attempt, submission: {...submission, requires_invitation: useInvitation}});
+        const submission = uncertain && attempt.submission ? attempt.submission : {
+          names, profile: buildProfilePayload(profileValues, null, fields),
+          requires_invitation: useInvitation,
+          inventory_employee_selected: employee && !useInvitation ? true : undefined,
+        };
+        rememberRegistrationSubmission(attempt, submission);
+        setAttempt({...attempt, submission});
         const result = await registerRequester({...submission.names,request_id:attempt.request_id,profile:submission.profile,
-          password,password_repeat:repeat,inventory_invite_code:useInvitation ? inviteCode.trim() : undefined});
+          password,password_repeat:repeat,inventory_invite_code:useInvitation ? inviteCode.trim() : undefined,
+          inventory_employee_selected:submission.inventory_employee_selected});
         actual = result.user_login;
         confirmRegistration(attempt,actual);
         setAttempt({...attempt,user_login:actual});

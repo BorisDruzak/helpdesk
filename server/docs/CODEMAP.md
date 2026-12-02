@@ -809,7 +809,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
 - `registry/inventory_binding_refresh.py` refreshes linked employee assignments
   at requester bootstrap and every two minutes when the worker is running.
   `registry/inventory_device_binding.py` reconciles confirmed assignments
-  with exact Endpoint references and records changes to managed bindings.
+  from UI VPN with exact Endpoint references and records changes to managed
+  bindings. This reconciliation does not query AD.
   `app/repos/inventory_binding_authority.py` limits their effective scope to a
   current employee approval and a five-minute lease (migration 161).
 - `auth/inventory_invitation.py`: one-time employee invitations tied to
@@ -822,6 +823,11 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   accounts using verified login aliases and inventory IDs or name/department;
   the public response hides the private IDs. Registration lists up to five
   matches and disables already registered employees.
+- Signup records an explicit employee selection as a profile declaration.
+  `web_api/inventory_handlers.py` resolves it only in staff inventory views,
+  displays fresh confirmed UI VPN assignments for a unique exact match, and
+  skips employees already linked to a confirmed account. The `suggested`
+  projection cannot grant requester device access or select a diagnostic target.
 - The requester profile uses the projection for display. Ticket-device access
   and diagnostic authorization remain on their existing paths. See
   [staging integration](../../docs/HELPDESK_INVENTORY_STAGING.md).

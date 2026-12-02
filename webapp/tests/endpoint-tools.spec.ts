@@ -74,6 +74,26 @@ for (const width of [1366, 1920]) {
   await page.screenshot({ path: info.outputPath(`vpn-workflow-${width}.png`) });
  });
 }
+
+test("shows a registration inventory suggestion in the operator ticket", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await installEndpointToolsFixture(page);
+  await page.route("**/api/web/support/tickets/ticket-1/inventory-devices", route => route.fulfill({ json: {
+    status: "success", data: { sync_state: "suggested", assignments: [{
+      assignment_id: "assigned-pc", name: "Inventory PC", role: "primary", endpoint_binding_state: "confirmed",
+      endpoint_status: "online", diagnostic_target: false,
+    }] },
+  } }));
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await login(page);
+  const inspector = page.getByTestId("support-inspector-panel");
+  await inspector.getByText("Назначенные компьютеры", { exact: true }).click();
+  await expect(inspector.getByText("Inventory PC", { exact: true })).toBeVisible();
+  await expect(inspector.getByText(/Личность заявителя ещё не подтверждена/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 for(const width of [390,1366,1920,2582]) {
  test(`published tool input/result, passport and panels at ${width}`,async({page},info)=>{
   await page.setViewportSize({width,height:width===390?844:width===1366?768:1080});

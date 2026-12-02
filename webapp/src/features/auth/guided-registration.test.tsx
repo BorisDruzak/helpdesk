@@ -103,7 +103,7 @@ describe("guided employee registration", () => {
     await password();
     expect(await screen.findByTestId("destination")).toHaveTextContent("/app/requester");
     const submission = requests.mock.calls.find(([url]) => String(url).endsWith("/register-requester"));
-    expect(JSON.parse(String(submission?.[1]?.body))).toMatchObject({last_name:"Петров",department_id:"real"});
+    expect(JSON.parse(String(submission?.[1]?.body))).toMatchObject({last_name:"Петров",department_id:"real",inventory_employee_selected:true});
     expect(JSON.parse(String(submission?.[1]?.body))).not.toHaveProperty("inventory_invite_code");
   });
   it("keeps a single registered employee visible without allowing selection", async () => {

@@ -58,6 +58,7 @@ class WebRequesterRegisterRequest(BaseModel):
 
     request_id: UUID
     inventory_invite_code: str | None = Field(default=None, min_length=43, max_length=43)
+    inventory_employee_selected: bool = Field(default=False, strict=True)
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     patronymic: str = Field(default="", max_length=100)
