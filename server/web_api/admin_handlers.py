@@ -2618,6 +2618,7 @@ async def _build_admin_playbooks_payload(state: object | None = None) -> AdminPl
         for capability in await CapabilityRegistry(
             state=state,
             endpoint_cutover_only=True,
+            include_playbook_connectors=True,
         ).list_capabilities(device_id=None):
             entry = normalize_capability_catalog_entry(capability, source=capability.source or "diagnostic_capability")
             capability_id = str(entry.get("capability_id") or entry.get("tool") or "")

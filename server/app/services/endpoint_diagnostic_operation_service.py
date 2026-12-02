@@ -21,7 +21,7 @@ from typing_extensions import Annotated
 from app.db.models import DiagnosticSession, DiagnosticStep, Ticket
 from app.repos.endpoint_operation_links_repo import EndpointOperationLinkConflict, EndpointOperationLinksRepo
 from app.repos.operations_repo import OperationsRepo
-from app.services.endpoint_device_reference_service import EndpointDeviceReferenceResolution
+from app.services.endpoint_device_reference_service import EndpointDeviceReferenceResolution, EndpointDeviceReferenceService
 
 
 ENDPOINT_DIAGNOSTIC_CAPABILITY = "context.diagnostic.collect"
@@ -140,7 +140,8 @@ class EndpointDiagnosticOperationService:
         self._new_trace_id = new_trace_id or (lambda: str(uuid.uuid4()))
 
     async def create(
-        self, *, actor: object, request: EndpointDiagnosticOperationRequest
+        self, *, actor: object, request: EndpointDiagnosticOperationRequest,
+        expected_device_ref: str | None = None,
     ) -> EndpointDiagnosticOperationResult:
         key = validate_endpoint_operation_idempotency_key(request.idempotency_key)
         await self._access_service.require_ticket_operation_access(actor=actor, ticket_id=request.ticket_id)
@@ -149,6 +150,8 @@ class EndpointDiagnosticOperationService:
             raise EndpointDiagnosticOperationUnavailable(
                 getattr(resolution, "code", None) or "ENDPOINT_DEVICE_MAPPING_MISSING"
             )
+        if expected_device_ref is not None and resolution.device_ref != expected_device_ref:
+            raise EndpointDiagnosticOperationUnavailable("ENDPOINT_DEVICE_MAPPING_CHANGED")
         actor_id = str(getattr(actor, "actor_id", ""))
         if not actor_id:
             raise EndpointDiagnosticOperationUnavailable("ENDPOINT_ACTOR_MISSING")
@@ -180,6 +183,7 @@ class EndpointDiagnosticOperationService:
             caller_idempotency_key=key,
             trace_id=self._new_trace_id(),
             created_at=now,
+            **({"expected_device_ref": expected_device_ref} if expected_device_ref is not None else {}),
         )
         return self._return_existing(
             created,
@@ -264,6 +268,11 @@ class SqlAlchemyEndpointDiagnosticOperationStore:
         ticket = await session.get(Ticket, values["ticket_id"], with_for_update=True)
         if ticket is None:
             raise EndpointDiagnosticOperationUnavailable("ENDPOINT_TICKET_NOT_FOUND")
+        expected_device_ref = values.get("expected_device_ref")
+        if expected_device_ref is not None:
+            mapping = EndpointDeviceReferenceService._validated_existing(ticket)
+            if mapping.status != "resolved" or mapping.device_ref != expected_device_ref:
+                raise EndpointDiagnosticOperationUnavailable("ENDPOINT_DEVICE_MAPPING_CHANGED")
         legacy_device_id = getattr(ticket, "device_id", None)
         operations = OperationsRepo(session)
         operation = await operations.create_operation(

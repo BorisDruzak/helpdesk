@@ -16,6 +16,64 @@ async function openTools(page:Page) {
  const inspector=page.getByTestId("support-inspector-panel");if(!await inspector.isVisible())await page.getByRole("button",{name:"Inspector",exact:true}).click();
  await page.getByRole("button",{name:"Инструменты",exact:true}).click();await page.getByRole("tab",{name:"Диагностика",exact:true}).click();await expect(page.getByRole("heading",{name:"Инструменты Endpoint"})).toBeVisible();
 }
+for (const width of [1366, 1920]) {
+ test(`VPN workflow follows Endpoint presence and keeps results at ${width}`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: width === 1366 ? 768 : 1080 });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("response", response => { if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`); });
+  await page.addInitScript(() => localStorage.setItem("helpdesk-notification-intro-v1:support", "1"));
+  await page.route("**/api/web/session/vk-teams/capability", route => route.fulfill({
+   json: { status: "success", data: { enabled: false } },
+  }));
+  await installEndpointToolsFixture(page);
+  let agentOnline = false;
+  let dispatched = false;
+  let reads = 0;
+  const capability = "endpoint.context.diagnostic.collect";
+  await page.route("**/api/web/support/tickets/ticket-1/diagnostics/overview", async route => {
+   const response = await route.fetch();
+   const body = await response.json();
+   const status = dispatched ? (++reads > 1 ? "succeeded" : "queued") : null;
+   body.data.vpn_workflow = {
+    route: { status: "route_found", summary: "На сервере UI_VPN найден маршрут до настроенной цели." },
+    endpoint_operation: status ? { operation_id: "vpn-diagnostic", status, result_available: status === "succeeded" } : null,
+   };
+   await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/web/support/tickets/ticket-1/diagnostics/capabilities", route => route.fulfill({ json: {
+   status: "ok", capabilities: [{
+    id: capability, title: "Endpoint", provider_id: "endpoint_platform", execution_target: "endpoint_operation",
+    risk_level: "low", readiness: agentOnline ? "available" : "agent_offline", actions: agentOnline ? ["run"] : [],
+   }],
+  } }));
+  await page.route(`**/api/web/support/tickets/ticket-1/diagnostics/capabilities/${capability}/run`, async route => {
+   expect(route.request().method()).toBe("POST");
+   expect(route.request().postDataJSON()).toEqual({ params: {}, idempotency_key: expect.any(String) });
+   expect(dispatched).toBe(false);
+   dispatched = true;
+   await route.fulfill({ status: 202, json: { status: "queued", operation_id: "vpn-diagnostic" } });
+  });
+  await login(page);
+  await openTools(page);
+  const workflow = page.getByRole("region", { name: "Диагностика подключения к VPN" });
+  await expect(workflow).toContainText("На сервере UI_VPN найден маршрут до настроенной цели.");
+  await expect(workflow).toContainText("Endpoint Agent на привязанном компьютере не в сети.");
+  const run = workflow.getByRole("button", { name: "Проверить через Endpoint Agent" });
+  await expect(run).toBeDisabled();
+  agentOnline = true;
+  await workflow.getByRole("button", { name: "Обновить состояния" }).click();
+  await expect(run).toBeEnabled();
+  await expect(run).toBeInViewport();
+  await run.click();
+  await expect(workflow).toContainText("В очереди Endpoint");
+  await expect(workflow).toContainText("Результат сохранён в заявке.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+  await page.screenshot({ path: info.outputPath(`vpn-workflow-${width}.png`) });
+ });
+}
 for(const width of [390,1366,1920,2582]) {
  test(`published tool input/result, passport and panels at ${width}`,async({page},info)=>{
   await page.setViewportSize({width,height:width===390?844:width===1366?768:1080});

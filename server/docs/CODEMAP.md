@@ -25,6 +25,20 @@
   on HTTP and HTTPS and suppresses raw nginx errors only for the OIDC callback.
   Authentication and observer audit semantics are unchanged. See `SSO_IDENTITY.md`.
 
+## UI_VPN playbook checks
+
+- `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
+  fixed IPv4 destination over HTTPS. It projects the route status and timestamp
+  as internal ticket evidence. See [UI_VPN playbook actions](../../docs/UI_VPN_PLAYBOOK_ACTIONS.md).
+- `playbooks/vpn_diagnostics.py` and `playbooks/form_triggers.py` restrict the
+  route-only playbook to tickets from the published `vpn` entrance.
+  `scripts/provision_vpn_diagnostics.py` publishes the playbook and its catalog
+  policy. The scheduler executes the route check after ticket commit.
+- `diagnostics/service.py` projects the VPN workflow into the ticket overview.
+  `diagnostics/handlers.py` checks ticket access, operator permission, and
+  Endpoint presence before submitting a separate operator-initiated operation
+  for the verified device. The reconciler persists the Endpoint result.
+
 ## Review hardening (2026-10-26)
 
 - `auth/service.py` resolves token privileges from the current active UI user.

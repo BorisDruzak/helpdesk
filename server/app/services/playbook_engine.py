@@ -74,7 +74,7 @@ async def _resolve_playbook_capability(state, capability_id: str):
     if not capability_id:
         return None
     try:
-        registry = CapabilityRegistry(state=state)
+        registry = CapabilityRegistry(state=state, include_playbook_connectors=True)
         capability = await registry.resolve_capability(capability_id, device_id=None)
     except Exception as exc:
         logger.debug(f"[PlaybookEngine] Capability resolve skipped id={capability_id}: {exc}")
@@ -109,7 +109,8 @@ async def _execute_capability_step(
     context: dict,
     params: dict,
 ):
-    ticket_id = str((context or {}).get("ticket_id") or "").strip()
+    ticket_context = _context_dict(context, "ticket") or {}
+    ticket_id = str((context or {}).get("ticket_id") or ticket_context.get("ticket_id") or "").strip()
     actor = _playbook_actor(context)
     readiness_context = ReadinessContext(
         ticket_id=ticket_id or None,
@@ -122,14 +123,13 @@ async def _execute_capability_step(
         policy_flags=_context_dict(context, "policy_flags", "diagnostic_policy_flags"),
         permissions=_context_permissions(context),
         has_root_trace=(context or {}).get("has_root_trace"),
-        remote_assist=_context_dict(context, "remote_assist"),
         has_permission=(context or {}).get("has_permission", True),
     )
     readiness = await CapabilityReadinessService(state=state).get_readiness(capability, readiness_context)
     timeout_ms = int(step.timeout_sec * 1000) if step.timeout_sec else None
     observability = RuntimeAuditCapabilityExecutionObserver(state=state)
     router = CapabilityExecutionRouter(
-        capability_registry=CapabilityRegistry(state=state, endpoint_cutover_only=True),
+        capability_registry=CapabilityRegistry(state=state, endpoint_cutover_only=True, include_playbook_connectors=True),
         observability=observability,
     )
     result = await router.run_capability(
@@ -465,10 +465,13 @@ async def start_run(
     context_json: Optional[dict] = None,
     scheduled_at: Optional[datetime] = None,
     idempotency_key: Optional[str] = None,
+    *,
+    defer: bool = False,
 ) -> Tuple[int, Optional[str]]:
     """
     Создаёт playbook_run и при немедленном запуске ставит в очередь первый шаг (run_tool).
-    Этап 6: при idempotency_key возвращает существующий run; при scheduled_at в будущем — pending без шага.
+    При idempotency_key возвращает существующий run. defer или будущее
+    scheduled_at передают запуск планировщику после фиксации транзакции.
 
     Returns:
         (playbook_run_id, first_operation_id или None если шагов нет / отложенный run / idempotency)
@@ -490,7 +493,7 @@ async def start_run(
         logger.warning(f"[PlaybookEngine] Version {playbook_version_id} status={version.status}")
 
     # Отложенный запуск: scheduled_at в будущем → pending, без постановки шага
-    if scheduled_at is not None and scheduled_at > now:
+    if defer or (scheduled_at is not None and scheduled_at > now):
         run = await repo.create_run(
             playbook_version_id=playbook_version_id,
             device_id=device_id,
