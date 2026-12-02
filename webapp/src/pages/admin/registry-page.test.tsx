@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { MemoryRouter, useLocation } from "react-router-dom";
 
-import { AdminRegistryPage, RegistryPersonOperations } from "./registry-page";
+import { RegistryWorkspace } from "../../features/admin/registry/registry-workspace";
+import { AdminRegistryPage } from "./registry-page";
 
 const registryPayload = {
   summary: {
@@ -400,7 +401,7 @@ function CurrentPath() {
   return <output data-testid="current-path">{location.pathname}{location.search}</output>;
 }
 
-function renderRegistry(operations = false, initialPath = "/app/admin/registry") {
+function renderRegistry(operations: boolean | "settings" = false, initialPath = "/app/admin/registry") {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -411,7 +412,8 @@ function renderRegistry(operations = false, initialPath = "/app/admin/registry")
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialPath]}>
         <CurrentPath />
-        {operations ? <RegistryPersonOperations personId="person-1" /> : <AdminRegistryPage />}
+        {operations === "settings" ? <RegistryWorkspace personMode />
+          : operations ? <RegistryWorkspace embedded personMode personId="person-1" /> : <AdminRegistryPage />}
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -445,6 +447,8 @@ describe("AdminRegistryPage", () => {
             {
               request_id: "reset-1",
               login: "ivan@example.test",
+              target_login: "ivan",
+              person_id: "person-1",
               status: "pending",
               requested_at: "2026-06-19T10:00:00Z",
               completed_at: null,
@@ -592,7 +596,7 @@ describe("AdminRegistryPage", () => {
   });
 
   it("keeps CSV people import in Users advanced tools", async () => {
-    renderRegistry(true);
+    renderRegistry("settings");
     fireEvent.click(await screen.findByRole("button", { name: "Импорт людей" }));
     expect(screen.getByRole("option", { name: "Пользователи" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Локации" })).not.toBeInTheDocument();
@@ -607,7 +611,7 @@ describe("AdminRegistryPage", () => {
   });
 
   it("keeps people bulk assignment behind a target, reason and preview in Users", async () => {
-    renderRegistry(true);
+    renderRegistry("settings");
     fireEvent.click(await screen.findByText("Массовое назначение подразделения"));
     fireEvent.click(screen.getByLabelText("Петров Иван"));
     fireEvent.click(screen.getByRole("button", { name: "Назначить подразделение" }));
@@ -623,8 +627,8 @@ describe("AdminRegistryPage", () => {
   it.each([
     ["people", "people"],
     ["access_groups", "access"],
-    ["password_reset", "operations"],
-    ["profile_schema", "operations"],
+    ["password_reset", "people"],
+    ["profile_schema", "settings"],
   ])("redirects the legacy %s registry tab to Users", async (legacyTab, targetTab) => {
     renderRegistry(false, `/app/admin/registry?tab=${legacyTab}&person=person-1`);
     await waitFor(() => expect(screen.getByTestId("current-path").textContent).toContain("/app/admin/users?"));
@@ -639,7 +643,7 @@ describe("AdminRegistryPage", () => {
     }] };
     renderRegistry();
     fireEvent.click(await screen.findByRole("button", { name: "Открыть проблему duplicate-1 из очереди Дубли идентичностей" }));
-    await waitFor(() => expect(screen.getByTestId("current-path").textContent).toBe("/app/admin/users?person=person-1&tab=operations"));
+    await waitFor(() => expect(screen.getByTestId("current-path").textContent).toBe("/app/admin/users?person=person-1&card_tab=operations"));
   });
 
   it("shows production context in the people registry", async () => {
@@ -703,27 +707,13 @@ describe("AdminRegistryPage", () => {
     });
   });
 
-  it("shows password reset requests in the registry and completes one with a new password", async () => {
-    renderRegistry(true);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Смена пароля" }));
-
-    expect((await screen.findAllByText("ivan@example.test")).length).toBeGreaterThan(0);
-    fireEvent.change(screen.getByLabelText("Новый пароль"), { target: { value: "StrongReset123!" } });
-    fireEvent.change(screen.getByLabelText("Причина"), { target: { value: "Проверено по телефону" } });
-    fireEvent.click(screen.getByRole("button", { name: "Сохранить пароль" }));
-
-    const completeCall = await waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([url, init]) => url === "/api/web/admin/registry/password-reset-requests/reset-1/complete" && init?.method === "POST",
-      );
-      expect(call).toBeTruthy();
-      return call;
-    });
-    expect(JSON.parse(String(completeCall?.[1]?.body))).toEqual({
-      password: "StrongReset123!",
-      reason: "Проверено по телефону",
-    });
+  it("links a password request from global settings to the matching card", async () => {
+    renderRegistry("settings");
+    fireEvent.click(await screen.findByRole("button", { name: "Заявки на смену пароля" }));
+    expect(await screen.findByRole("link", { name: "Открыть карточку · ivan" })).toHaveAttribute(
+      "href", "/app/admin/users?card_tab=password_reset&reset_request=reset-1&person=person-1",
+    );
+    expect(screen.queryByLabelText("Новый пароль")).not.toBeInTheDocument();
   });
 
   it("uses a bulk dialog with department picker and preview before apply", async () => {
@@ -874,9 +864,9 @@ describe("AdminRegistryPage", () => {
   });
 
   it("edits requester profile schema with protected system fields and controlled custom storage", async () => {
-    renderRegistry(true);
+    renderRegistry("settings");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Схема профиля · P1" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Схема профиля" }));
 
     expect(await screen.findByText("Системные поля защищены")).toBeInTheDocument();
     expect(screen.getByText("Нельзя скрыть или удалить")).toBeInTheDocument();

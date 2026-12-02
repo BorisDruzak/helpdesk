@@ -8,18 +8,20 @@ export function AdminRegistryPage() {
   const legacyTab = params.get("tab");
   if (["people", "access_groups", "password_reset", "profile_schema"].includes(legacyTab ?? "")) {
     const target = new URLSearchParams(params);
-    target.set("tab", legacyTab === "access_groups" ? "access" : legacyTab === "people" ? "people" : "operations");
-    if (legacyTab === "password_reset" || legacyTab === "profile_schema") target.set("operation_tab", legacyTab);
+    const scopedReset = legacyTab === "password_reset" && (params.has("person") || params.has("person_id") || params.has("login"));
+    target.set("tab", legacyTab === "access_groups" ? "access" : legacyTab === "people" || scopedReset ? "people" : "settings");
+    if (scopedReset) target.set("card_tab", "password_reset");
+    else if (legacyTab === "password_reset" || legacyTab === "profile_schema") target.set("operation_tab", legacyTab);
     return <Navigate replace to={`/app/admin/users?${target}`} />;
   }
   return <RegistryWorkspace
     initialTab={legacyTab}
-    onOpenPerson={(personId, section) => navigate(`/app/admin/users?person=${encodeURIComponent(personId)}&tab=${section === "profile" ? "people" : "operations"}`)}
+    onOpenPerson={(personId, section) => {
+      const target = new URLSearchParams({ person: personId });
+      if (section === "profile") target.set("tab", "people");
+      else target.set("card_tab", "operations");
+      navigate(`/app/admin/users?${target}`);
+    }}
     onOpenAccount={login => navigate(`/app/admin/users?login=${encodeURIComponent(login)}`)}
-    />;
-}
-
-export function RegistryPersonOperations({ personId }: { personId: string | null }) {
-  const [params] = useSearchParams();
-  return <RegistryWorkspace key={personId ?? "none"} personMode personId={personId} initialTab={params.get("operation_tab")} />;
+  />;
 }

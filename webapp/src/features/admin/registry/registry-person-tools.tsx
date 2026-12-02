@@ -6,11 +6,8 @@ type UiUser = NonNullable<AdminRegistryPayload["ui_users"]>[number];
 
 type Props = {
   person: Person | null;
-  people: Person[];
   uiUsers: UiUser[];
   bindings: AdminRegistryPayload["active_bindings"];
-  selectedIds: string[];
-  onToggleSelection: (id: string) => void;
   onEdit: (person: Person) => void;
   onIdentity: (person: Person) => void;
   onMerge: (person: Person) => void;
@@ -28,7 +25,6 @@ export function RegistryPersonTools(props: Props) {
   return <div className="space-y-4">
     {person ? <>
       <div className="rounded-lg border border-border p-4">
-        <h3 className="font-semibold">{person.full_name ?? person.display_name}</h3>
         <p className="mt-1 text-sm text-slate-600">{[person.position, person.department_name, person.internal_extension, person.manager_name].filter(Boolean).join(" · ")}</p>
         {person.profile_completion && !person.profile_completion.complete ? <p className="mt-2 text-sm text-amber-700">Нужно заполнить профиль</p> : null}
         {person.profile_completion?.missing_fields.length ? <p className="text-sm text-slate-600">Не хватает: {person.profile_completion.missing_fields.map(field => field.label).join(", ")}</p> : null}
@@ -52,16 +48,21 @@ export function RegistryPersonTools(props: Props) {
           </div>)}
         </div>
       </div>
-    </> : <p className="text-sm text-slate-500">Выберите карточку пользователя для операций с идентичностями, устройствами и архивом.</p>}
-    <details className="rounded-lg border border-border p-3">
+    </> : null}
+  </div>;
+}
+
+export function RegistryPeopleBulkPicker({ people, selectedIds, onToggleSelection }: {
+  people: Person[]; selectedIds: string[]; onToggleSelection: (id: string) => void;
+}) {
+  return <details className="rounded-lg border border-border p-3">
       <summary className="cursor-pointer text-sm font-semibold">Массовое назначение подразделения</summary>
       <p className="my-2 text-sm text-slate-500">Выберите участников. Изменения применяются только после предпросмотра и указания причины.</p>
       <div className="max-h-48 space-y-2 overflow-y-auto">
-        {props.people.filter(item => item.status !== "archived").map(item => <label className="flex items-center gap-2 text-sm" key={item.person_id}>
-          <input checked={props.selectedIds.includes(item.person_id)} onChange={() => props.onToggleSelection(item.person_id)} type="checkbox" />
+        {people.filter(item => item.status !== "archived").map(item => <label className="flex items-center gap-2 text-sm" key={item.person_id}>
+          <input checked={selectedIds.includes(item.person_id)} onChange={() => onToggleSelection(item.person_id)} type="checkbox" />
           {item.full_name ?? item.display_name}
         </label>)}
       </div>
-    </details>
-  </div>;
+  </details>;
 }

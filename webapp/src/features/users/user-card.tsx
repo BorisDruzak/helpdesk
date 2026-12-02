@@ -4,17 +4,27 @@ import { Button } from "../../components/ui/button";
 import { Tabs } from "../../components/ui/tabs";
 import type { AccessSummaryPayload } from "../access-control/api";
 import type { AdminRegistryPayload } from "../admin/api";
+import { RegistryPasswordResetRequestsTab } from "../admin/registry/registry-password-reset-requests-tab";
+import { RegistryWorkspace } from "../admin/registry/registry-workspace";
 import { AccountEditor } from "./account-editor";
 import { fetchUserAccounts, type UserAccount } from "./api";
 import { emptyAccount, fieldClass, labelClass, type Person } from "./model";
 import { ProfilePanel } from "./profile-panel";
 
-type Props = { person: Person; registry: AdminRegistryPayload; summary: AccessSummaryPayload; candidateLogin?: string; accessUnavailable?: boolean; initialTab?: string };
+type Props = { person: Person; registry: AdminRegistryPayload; summary: AccessSummaryPayload; candidateLogin?: string; accessUnavailable?: boolean; tab?: string; onTabChange: (tab: string) => void };
+const cardTabs = [
+  { value: "profile", label: "Профиль" },
+  { value: "account", label: "Учётная запись" },
+  { value: "permissions", label: "Права и очереди" },
+  { value: "password_reset", label: "Смена пароля" },
+  { value: "operations", label: "Операции с карточкой" },
+];
 
-function LoadedUserCard({ person, registry, summary, candidateLogin, accounts, accessUnavailable, initialTab }: Props & { accounts: UserAccount[] }) {
-  const [tab, setTab] = useState(initialTab ?? (candidateLogin ? "account" : "profile"));
+function LoadedUserCard({ person, registry, summary, candidateLogin, accounts, accessUnavailable, tab: requestedTab, onTabChange }: Props & { accounts: UserAccount[] }) {
+  const tab = cardTabs.find((item) => item.value === requestedTab)?.value ?? (candidateLogin ? "account" : "profile");
   const [mode, setMode] = useState(() => candidateLogin ? `link:${candidateLogin}` : accounts.length === 1 ? `existing:${accounts[0].user_login}` : accounts.length ? "" : "new");
   const [success, setSuccess] = useState(false);
+  const [resetLogin, setResetLogin] = useState<string>();
   const linking = mode.startsWith("link:");
   const selectedLogin = mode.slice(mode.indexOf(":") + 1);
   const candidate = useQuery({ queryKey: ["admin-user-accounts", person.person_id, selectedLogin], queryFn: () => fetchUserAccounts(person.person_id, selectedLogin), enabled: linking, retry: false });
@@ -24,11 +34,12 @@ function LoadedUserCard({ person, registry, summary, candidateLogin, accounts, a
     <header className="border-b border-border px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="break-words text-xl font-semibold tracking-tight text-slate-950">{person.display_name}</h2><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">{accounts.length ? `${accounts.length} учётн. зап.` : "Без учётной записи"}</span></div>
       <p className="mt-1 text-sm text-slate-500">{[person.position, person.department_name].filter(Boolean).join(" · ") || person.email || "Профиль, вход и доступ в одном месте"}</p>
-      <Tabs className="mt-4" items={[{ value: "profile", label: "Профиль" }, { value: "account", label: "Учётная запись" }, { value: "permissions", label: "Права и очереди" }]} value={tab} onValueChange={setTab} />
+      <Tabs aria-label="Вкладки карточки пользователя" className="mt-4 rounded-xl [&_button]:min-w-0 [&_button]:px-3"
+        items={cardTabs} role="group" value={tab} onValueChange={(value) => { setResetLogin(undefined); onTabChange(value); }} />
     </header>
     <div className="p-5">
       <div hidden={tab !== "profile"}><ProfilePanel person={person} registry={registry} /></div>
-      <div hidden={tab === "profile"} className="space-y-4">
+      <div hidden={tab !== "account" && tab !== "permissions"} className="space-y-4">
         {success ? <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">Доступ сохранён</p> : null}
         <label className={labelClass}>{accounts.length > 1 ? "Выберите учётную запись" : "Способ входа"}<select aria-label={accounts.length > 1 ? "Выберите учётную запись" : "Способ входа"} className={fieldClass} value={mode} onChange={(event) => { setMode(event.target.value); setSuccess(false); }}>
           {accounts.length > 1 ? <option value="">Выберите логин для редактирования</option> : null}
@@ -40,8 +51,11 @@ function LoadedUserCard({ person, registry, summary, candidateLogin, accounts, a
         {!mode ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">У пользователя несколько входов. Выберите нужную учётную запись, чтобы изменить её права.</p> : null}
         {linking && candidate.isLoading ? <p role="status" className="text-sm text-slate-500">Загружаем текущие назначения выбранного логина…</p> : null}
         {linking && candidate.isError ? <div role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{candidate.error.message}<Button className="ml-3" variant="outline" size="sm" onClick={() => void candidate.refetch()}>Повторить</Button></div> : null}
-        {snapshot ? <AccountEditor key={`${person.person_id}:${mode}`} personId={person.person_id} initial={snapshot} isNew={mode === "new"} linking={linking} archived={person.status === "archived"} accessUnavailable={accessUnavailable || (linking && candidate.isError)} tab={tab} summary={summary} onDirty={() => setSuccess(false)} onSaved={(account) => { setMode(`existing:${account.user_login}`); setSuccess(true); }} /> : null}
+        {snapshot ? <AccountEditor key={`${person.person_id}:${mode}`} personId={person.person_id} initial={snapshot} isNew={mode === "new"} linking={linking} archived={person.status === "archived"} accessUnavailable={accessUnavailable || (linking && candidate.isError)} tab={tab} summary={summary} onDirty={() => setSuccess(false)} onSaved={(account) => { setMode(`existing:${account.user_login}`); setSuccess(true); }} onPasswordReset={() => { setResetLogin(snapshot.user_login); onTabChange("password_reset"); }} /> : null}
       </div>
+      {tab === "password_reset" ? <RegistryPasswordResetRequestsTab personId={person.person_id} selectedLogin={resetLogin}
+        accountLogins={accounts.filter((account) => account.is_active).map((account) => account.user_login)} /> : null}
+      {tab === "operations" ? <RegistryWorkspace embedded personMode personId={person.person_id} /> : null}
     </div>
   </article>;
 }

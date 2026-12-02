@@ -925,7 +925,9 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   Role, verified login linkage, direct queues, groups and audit share one
   transaction; passwords never enter response/audit projections.
   `webapp/src/pages/admin/users-page.tsx` composes the Users workspace; the
-  registry page retains device/reference jobs and selected-person advanced tools.
+  registry page retains device/reference jobs. `features/users/user-card.tsx`
+  hosts selected-person operations and password recovery. Users registry settings
+  contain the global password request list, CSV operations and profile schema.
   Registry presentation, state/actions, dialogs and tab definitions are split
   across `registry-workspace.tsx`, `use-registry-workspace.ts`,
   `registry-workspace-dialogs.tsx` and `registry-workspace-tabs.ts` under
@@ -934,6 +936,13 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   operations invalidate account/access caches; clean cards adopt new state and
   dirty conflicting drafts require an explicit reload before saving.
   See [the admin Users workflow](../../docs/ADMIN_USERS_WORKSPACE.md).
+- `server/registry/password_reset_service.py` projects password request targets
+  for the admin-only registry handlers. Exact local logins take precedence.
+  A contact email can identify a target through a unique profile and confirmed
+  UI login. For unrecognized email only, an admin can explicitly choose a
+  verified local account from its profile and record how identity was checked.
+  Completion rechecks the selected target and saves the password,
+  request resolution, UI token revocation and audit in one transaction.
 - `app/repos/ui_actor_memberships.py` resolves only the stored/canonical forms
   of one uniquely matched UI login for read-only membership checks. Access,
   ticket visibility and saved-view queries use this helper; queue mutation

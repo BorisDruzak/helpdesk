@@ -162,10 +162,10 @@ describe("unified users workspace", () => {
     const initial = { user_login: "marina", actor_role: "support", is_active: true, queue_ids: [7], group_ids: [] };
     const { client, accounts } = setup({ accounts: { marina: [initial] } });
     fireEvent.click(await screen.findByRole("button", { name: "Учётная запись" }));
-    fireEvent.click(screen.getByRole("button", { name: "Дополнительные операции" }));
+    fireEvent.click(screen.getByRole("button", { name: "Операции с карточкой" }));
     accounts.marina = [{ ...initial, actor_role: "auditor", is_active: false }];
     await client.invalidateQueries({ queryKey: ["admin-user-accounts", "person-marina"] });
-    fireEvent.click(screen.getByRole("button", { name: "Пользователи" }));
+    fireEvent.click(screen.getByRole("button", { name: "Учётная запись" }));
     await waitFor(() => expect(screen.getByLabelText("Учётная запись активна")).not.toBeChecked());
     expect(screen.getByLabelText("Роль")).toHaveValue("auditor");
   });

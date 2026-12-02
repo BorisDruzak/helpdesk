@@ -22,7 +22,6 @@ import {
   archiveAdminRegistryDepartment,
   archiveAdminRegistryLocation,
   approveAdminRegistrationClaim,
-  completeAdminPasswordResetRequest,
   createAdminRegistryAudienceGroup,
   createAdminRegistryDepartment,
   createAdminRegistryLocation,
@@ -49,7 +48,7 @@ import { RegistryDepartmentsTab } from "./registry-departments-tab";
 import { RegistryDevicesTab } from "./registry-devices-tab";
 import { RegistryLocationsTab } from "./registry-locations-tab";
 import { RegistryOverviewTab } from "./registry-overview-tab";
-import { RegistryPersonTools } from "./registry-person-tools";
+import { RegistryPeopleBulkPicker, RegistryPersonTools } from "./registry-person-tools";
 import { RegistryPasswordResetRequestsTab } from "./registry-password-reset-requests-tab";
 import { RegistryPoliciesTab } from "./registry-policies-tab";
 import { RegistryProfileSchemaTab } from "./registry-profile-schema-tab";
@@ -62,19 +61,21 @@ import { RegistryWorkspaceDialogs } from "./registry-workspace-dialogs";
 
 export function RegistryWorkspace(props: RegistryWorkspaceProps) {
   const workspace = useRegistryWorkspace(props);
-  const { personMode = false, personId = null } = props;
+  const { personMode = false, personId = null, embedded = false } = props;
   const {
     visibleTabs, query, setQuery, tab, setTab,
     setSelection, setBindDialog, setTransferDialog, setIdentityDialog, setPersonDialog,
     setMergePersonId, setImportOpen, actionError, selectedDeviceIds, setSelectedDeviceIds,
     selectedPersonIds, setSelectedPersonIds, bulkResult, setBulkResult, selectedAudienceGroupId,
     setSelectedAudienceGroupId, audiencePreview, setAudiencePreview, registryQuery, accessSummaryQuery,
-    mutation, bulkMutation, registry, visibleRegistry, pendingPasswordResetRequests,
+    mutation, bulkMutation, registry, visibleRegistry,
     audienceGroups, audienceMembers, toggleSelected, toggleVisibleSelected, selectedBulkCount,
     bulkActions, clearCurrentBulkSelection, handleBulkAction, runWithReason, selectRecord,
     handleFixIssue, bindPersonToKnownDevice, linkUiUserToPerson, disableUiUser, archivePerson,
     exportType, activeTab,
   } = workspace;
+  const Container = embedded ? "div" : Card;
+  const Content = embedded ? "div" : CardContent;
   return (
     <section className="space-y-6">
       {!personMode ? <PageHeading
@@ -102,10 +103,10 @@ export function RegistryWorkspace(props: RegistryWorkspaceProps) {
         title="Реестры"
       /> : null}
 
-      <Card>
-        <CardHeader className="gap-4">
+      <Container>
+        {!embedded ? <CardHeader className="gap-4">
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <CardTitle>{personMode ? "Дополнительные инструменты" : "Операционный реестр"}</CardTitle>
+            <CardTitle>{personMode ? "Настройки реестра пользователей" : "Операционный реестр"}</CardTitle>
             {personMode ? <div className="flex flex-wrap gap-2">
               <Button onClick={() => { window.location.href = adminRegistryExportUrl("people"); }} size="sm" variant="ghost">Экспорт людей</Button>
               <Button onClick={() => setImportOpen(true)} size="sm" variant="outline">Импорт людей</Button>
@@ -138,9 +139,9 @@ export function RegistryWorkspace(props: RegistryWorkspaceProps) {
           <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 text-slate-600">
             {activeTab.description}
           </p>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {actionError ? <p className="text-sm text-rose-600">{actionError}</p> : null}
+        </CardHeader> : null}
+        <Content className="space-y-4">
+          {actionError ? <p role="alert" className="text-sm text-rose-600">{actionError}</p> : null}
           {registryQuery.isLoading ? <p className="text-sm text-slate-500">Загружаем центр управления реестром...</p> : null}
           {registryQuery.isError ? (
             <p className="text-sm text-rose-600">
@@ -171,13 +172,10 @@ export function RegistryWorkspace(props: RegistryWorkspaceProps) {
               selectedIds={selectedDeviceIds}
             />
           ) : null}
-          {personMode && registry && tab === "people" ? <RegistryPersonTools
+          {embedded && registry && tab === "people" ? <RegistryPersonTools
             person={registry.people.find(person => person.person_id === personId) ?? null}
-            people={registry.people}
             uiUsers={registry.ui_users ?? []}
             bindings={registry.active_bindings}
-            selectedIds={selectedPersonIds}
-            onToggleSelection={id => toggleSelected(id, setSelectedPersonIds)}
             onIdentity={person => setIdentityDialog({ personId: person.person_id, personName: person.display_name })}
             onArchive={archivePerson}
             onBind={bindPersonToKnownDevice}
@@ -187,6 +185,11 @@ export function RegistryWorkspace(props: RegistryWorkspaceProps) {
             onMerge={person => setMergePersonId(person.person_id)}
             onHistory={person => setSelection({ kind: "person", id: person.person_id })}
             onDevice={deviceId => setSelection({ kind: "device", id: deviceId })}
+          /> : null}
+          {personMode && !embedded && registry && tab === "people" ? <RegistryPeopleBulkPicker
+            people={registry.people}
+            selectedIds={selectedPersonIds}
+            onToggleSelection={id => toggleSelected(id, setSelectedPersonIds)}
           /> : null}
           {visibleRegistry && tab === "bindings" ? (
             <RegistryBindingsTab
@@ -211,15 +214,7 @@ export function RegistryWorkspace(props: RegistryWorkspaceProps) {
               onSelect={selectRecord}
             />
           ) : null}
-          {tab === "password_reset" ? (
-            <RegistryPasswordResetRequestsTab
-              busy={mutation.isPending}
-              requests={pendingPasswordResetRequests}
-              onComplete={(request, payload) => mutation.mutate(() => (
-                completeAdminPasswordResetRequest(request.request_id, payload).then(() => undefined)
-              ))}
-            />
-          ) : null}
+          {tab === "password_reset" ? <RegistryPasswordResetRequestsTab /> : null}
           {visibleRegistry && tab === "quality" ? (
             <RegistryQualityTab
               issues={visibleRegistry.data_quality}
@@ -288,8 +283,8 @@ export function RegistryWorkspace(props: RegistryWorkspaceProps) {
           ) : null}
           {tab === "profile_schema" ? <RegistryProfileSchemaTab /> : null}
           {tab === "policies" ? <RegistryPoliciesTab /> : null}
-        </CardContent>
-      </Card>
+        </Content>
+      </Container>
 
       <RegistryWorkspaceDialogs workspace={workspace} personMode={personMode} />
     </section>

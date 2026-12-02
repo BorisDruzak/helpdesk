@@ -88,13 +88,9 @@ export const AdminVkTeamsPage = lazy(() =>
   import("../../pages/admin/vk-teams-page").then((module) => ({ default: module.AdminVkTeamsPage })),
 );
 
-export const AdminUsersPage = lazy(async () => {
-  const [users, registry] = await Promise.all([
-    import("../../pages/admin/users-page"),
-    import("../../pages/admin/registry-page"),
-  ]);
-  return { default: () => <users.AdminUsersPage renderOperations={personId => <registry.RegistryPersonOperations personId={personId} />} /> };
-});
+export const AdminUsersPage = lazy(() =>
+  import("../../pages/admin/users-page").then((module) => ({ default: module.AdminUsersPage })),
+);
 
 export const AdminCapabilitiesPage = lazy(() =>
   import("../../pages/admin/capabilities-page").then((module) => ({ default: module.AdminCapabilitiesPage })),
