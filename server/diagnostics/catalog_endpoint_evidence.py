@@ -1,7 +1,7 @@
 """Short, internal operator evidence for automatic Endpoint tool results."""
 
 from app.repos.diagnostics_repo import DiagnosticRepo
-from playbooks.catalog_diagnostics import ACTOR_ID
+from playbooks.catalog_diagnostics import ACTOR_ID, CATALOG_RECIPE_TITLES
 
 
 _LABELS = {
@@ -20,6 +20,13 @@ _FAILURES = {
     "endpoint_result_expired": "Срок хранения результата Endpoint истёк.",
     "device_offline": "Агент вне сети.",
     "endpoint_automatic_check_expired": "Время ожидания результата агента истекло.",
+}
+_NETWORK_FAILURES = {
+    "dns_not_found": "имя не разрешилось",
+    "dns_failed": "ошибка DNS",
+    "tcp_timed_out": "время ожидания соединения истекло",
+    "tcp_unreachable": "соединение недоступно",
+    "route_unreachable": "маршрут недоступен",
 }
 
 
@@ -40,9 +47,12 @@ def _summarize(run, projection):
             fact = step.get("safe_result") or {}
             capability = step["capability"]
             status = step["status"]
-            if status != "succeeded" or fact.get("status") != "succeeded":
+            if not fact:
                 attention = True
-                text = "проверка не завершена"
+                text = "проверка не выполнена"
+            elif status != "succeeded" or fact.get("status") != "succeeded":
+                attention = True
+                text = _NETWORK_FAILURES.get(fact.get("error_code"), "проверка вернула ошибку")
             elif capability == "tcp.connect":
                 attention |= not fact["reachable"]
                 text = "соединение установлено" if fact["reachable"] else "соединение недоступно"
@@ -63,7 +73,11 @@ def _summarize(run, projection):
 
 async def project_automatic_tool_evidence(session, run, projection, now):
     status, summary = _summarize(run, projection)
-    label = _LABELS.get(run.request.profile, "Проверка зарегистрированного профиля")
+    if run.request.kind == "module":
+        key = run.request.module_key.removeprefix("helpdesk.staging.").removeprefix("helpdesk.production.")
+        label = CATALOG_RECIPE_TITLES.get(key.replace(".", "_"), "Проверка зарегистрированного профиля")
+    else:
+        label = _LABELS.get(run.request.profile, "Проверка рабочего места")
     await DiagnosticRepo(session).upsert_evidence(
         ticket_id=run.ticket_id, source_type="operation", source_id=run.run_id, provider_id="endpoint_platform",
         capability_id="catalog.scenario_diagnostics", kind="catalog.endpoint_result", domain="support",

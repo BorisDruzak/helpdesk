@@ -35,6 +35,8 @@
   automatic Endpoint results onto the operating ticket.
   The tool reconciler can use an unchanged provider snapshot only when its
   device and profile match and the observation time equals collection completion.
+  `scripts/plan_catalog_agent_network_recipes.py` prepares bounded DNS and
+  TCP recipes for Endpoint release and pinned Helpdesk profile bindings.
 
 - `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
   fixed IPv4 destination over HTTPS. It projects the route status and timestamp

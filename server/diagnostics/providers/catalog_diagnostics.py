@@ -20,7 +20,7 @@ from domain_ports.endpoint import EndpointDevicePresenceProjection, EndpointDevi
 from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
 from domain_ports.endpoint_tools import ToolRunRequestV1
 from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
-from playbooks.catalog_diagnostics import ACTOR_ID, CAPABILITY, scenario_check_plan
+from playbooks.catalog_diagnostics import ACTOR_ID, CAPABILITY, recipe_digest, scenario_check_plan
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
 
 
@@ -77,10 +77,13 @@ async def _recipe(modules, profile):
         raw = file.read(32769)
     if len(raw) > 32768:
         raise ValueError("catalog recipes too large")
-    config = json.loads(raw).get(profile)
+    bindings = json.loads(raw)
+    if not isinstance(bindings, dict):
+        raise ValueError("invalid catalog recipe bindings")
+    config = bindings.get(profile)
     if config is None:
         return None
-    module_key, version = config["module_key"], config["version"]
+    module_key, version, expected_digest = config["module_key"], config["version"], config["recipe_sha256"]
     if not re.fullmatch(r"helpdesk\.[a-z][a-z0-9.]{0,80}", module_key) or not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2}", version):
         raise ValueError("invalid catalog recipe identity")
     manifest = await modules.read_module_version(module_key, version)
@@ -88,9 +91,17 @@ async def _recipe(modules, profile):
         raise ValueError("catalog recipe unavailable")
     allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
     if (manifest.state != "published" or manifest.module_key != module_key or manifest.version != version
+            or recipe_digest(manifest.recipe) != expected_digest
             or manifest.recipe.inputs or any(step.capability not in allowed for step in manifest.recipe.steps)):
         raise ValueError("unexpected catalog recipe")
     return ToolRunRequestV1(kind="module", module_key=module_key, version=version, recipe=manifest.recipe)
+
+
+async def _optional_recipe(modules, profile):
+    try:
+        return await asyncio.wait_for(_recipe(modules, profile), timeout=4)
+    except (OSError, KeyError, ValueError, TypeError, TimeoutError):
+        return None
 
 
 async def verify_automatic_tool_target(run, session_factory):
@@ -119,13 +130,11 @@ async def _queue_endpoint(ticket_id, plan, sessions):
     if presence.retired or not presence.online:
         return ("offline", "Привязанный Endpoint Agent сейчас вне сети.")
 
-    intents = [ToolRunRequestV1(kind="context_collection", profile=p) for p in plan.context_profiles]
-    try:
-        recipe = await _recipe(ports.endpoint_modules, plan.recipe_profile)
-    except (OSError, KeyError, ValueError, TypeError):
-        recipe = None
-    if recipe:
-        intents.append(recipe)
+    intents = {p: ToolRunRequestV1(kind="context_collection", profile=p) for p in plan.context_profiles}
+    checks = await asyncio.gather(*(_optional_recipe(ports.endpoint_modules, p) for p in plan.recipe_profiles))
+    for profile, request in zip(plan.recipe_profiles, checks, strict=True):
+        if request is not None:
+            intents["recipe:" + profile] = request
     if not intents:
         if plan.signals == ("PRESENCE",):
             return ("ok", "Привязанный Endpoint Agent в сети.")
@@ -142,12 +151,12 @@ async def _queue_endpoint(ticket_id, plan, sessions):
             ticket.endpoint_device_snapshot_json = snapshot.model_dump(mode="json")
             await session.flush()
             repo = EndpointToolRunsRepo(session)
-            for request in intents:
+            for key, request in intents.items():
                 await repo.create_pending(request, actor_id=ACTOR_ID, actor_role="system", ticket_id=ticket_id,
-                                          device_ref=device.external_id, caller_key=f"scenario:{request.profile or request.module_key}")
+                                          device_ref=device.external_id, caller_key=f"scenario:{key}")
     message = "Проверки агента поставлены в очередь. Результаты появятся в истории инструментов Endpoint."
-    if plan.recipe_profile and recipe is None:
-        message += " Дополнительный профиль проверки цели не настроен или недоступен."
+    if any(check is None for check in checks):
+        message += " Часть активных проверок цели недоступна или пока без профиля."
     return ("queued", message)
 
 

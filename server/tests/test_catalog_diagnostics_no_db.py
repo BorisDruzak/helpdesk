@@ -1,12 +1,16 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from datetime import datetime, timedelta, timezone
+import json
 
 import pytest
 
 from playbooks.catalog_diagnostics import NEW_SERVICE_ENTRIES, _PROFILES, catalog_diagnostic_playbook, scenario_check_plan
-from diagnostics.providers.catalog_diagnostics import run_sources
+from diagnostics.providers.catalog_diagnostics import _recipe, run_sources
 from diagnostics.providers.ui_vpn_monitor import _website
+from diagnostics.catalog_endpoint_evidence import _summarize
+from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
+from scripts.plan_catalog_agent_network_recipes import build_plan
 
 
 pytestmark = pytest.mark.no_db
@@ -28,11 +32,28 @@ def test_only_a_published_scenario_pair_can_supply_a_profile():
     plan = scenario_check_plan(ticket())
     assert plan.network
     assert "network_v1" in plan.context_profiles
+    assert plan.recipe_profiles == ("network_no_internet", "network_control")
     assert scenario_check_plan(ticket(entrance="new_key")) is None
     assert scenario_check_plan(ticket(offering="other")) is None
     unverified = ticket()
     del unverified.custom_fields["request_scenario"]["session_id"]
     assert scenario_check_plan(unverified) is None
+
+
+@pytest.mark.parametrize(("capability", "fact", "text"), [
+    ("dns.resolve", {"status": "failed", "error_code": "dns_not_found"}, "имя не разрешилось"),
+    ("tcp.connect", {"status": "failed", "error_code": "tcp_timed_out"}, "время ожидания соединения истекло"),
+    ("tcp.connect", {"status": "failed", "error_code": "tcp_unreachable"}, "соединение недоступно"),
+    ("tcp.connect", None, "проверка не выполнена"),
+])
+def test_agent_network_evidence_distinguishes_observed_failure_from_unexecuted_step(capability, fact, text):
+    run = SimpleNamespace(request=SimpleNamespace(kind="module"))
+    projection = SimpleNamespace(status="failed", safe_result={"steps": [
+        {"capability": capability, "status": "failed" if fact else "canceled", "safe_result": fact},
+    ]})
+    status, summary = _summarize(run, projection)
+    assert status == "warning"
+    assert text in summary
 
 
 def test_original_catalog_and_new_services_have_unique_plans():
@@ -42,6 +63,40 @@ def test_original_catalog_and_new_services_have_unique_plans():
     expected = catalog_diagnostic_playbook()["steps"]
     assert len(expected) == 1
     assert expected[0]["params_template_json"] == {}
+
+
+def test_staging_recipes_have_one_fixed_target_and_no_inputs():
+    plan = build_plan("staging")
+    assert plan["target_hostnames"] == ["helpdesk-staging.sosnadmin.local"]
+    assert {"network_vpn", "network_name_resolution"} <= plan["helpdesk_profiles"].keys()
+    for module in plan["modules"]:
+        recipe = module["recipe"]
+        assert recipe["inputs"] == []
+        assert all(step["parameters"]["target"] == {"kind": "literal", "value": plan["target_hostnames"][0]}
+                   for step in recipe["steps"])
+    production = build_plan("production")
+    assert not set(plan["target_hostnames"]) & set(production["target_hostnames"])
+
+
+@pytest.mark.asyncio
+async def test_selected_recipe_must_match_the_pinned_released_definition(tmp_path, monkeypatch):
+    profile = "network_control"
+    plan = build_plan("staging")
+    bindings = plan["helpdesk_profiles"]
+    pin = bindings[profile]
+    pin_file = tmp_path / "profiles.json"
+    pin_file.write_text(json.dumps(bindings), encoding="utf-8")
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", str(pin_file))
+    module = next(item for item in plan["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    manifest = ModuleVersionViewV1.model_validate({**module, "module_key": pin["module_key"], "state": "published"})
+    port = SimpleNamespace(read_module_version=AsyncMock(return_value=manifest))
+    request = await _recipe(port, profile)
+    assert request.recipe == manifest.recipe
+    assert request.inputs == {}
+    pin["recipe_sha256"] = "0" * 64
+    pin_file.write_text(json.dumps(bindings), encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpected catalog recipe"):
+        await _recipe(port, profile)
 
 
 @pytest.mark.parametrize(("http_status", "status", "expected"), [

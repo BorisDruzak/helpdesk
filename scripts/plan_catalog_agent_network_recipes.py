@@ -1,0 +1,70 @@
+"""Prepare fixed Endpoint recipes for catalog checks, without publishing them."""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "server"))
+
+from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
+from playbooks.catalog_diagnostics import CATALOG_RECIPE_TITLES, recipe_digest
+
+
+_PLATFORMS = ("windows_amd64", "linux_amd64")
+_PUBLIC_TARGETS = {
+    "network_no_internet": "www.gosuslugi.ru",
+    "network_slow": "www.gosuslugi.ru",
+    "gos": "www.gosuslugi.ru",
+    "frgu": "frgu3.gosuslugi.ru",
+    "pos": "pos.gosuslugi.ru",
+    "gis": "gisogd.gov74.ru",
+    "mail": "e.mail.ru",
+}
+_INTERNAL_CHECKS = ("network_control", "network_local", "network_name_resolution", "network_vpn", "helpdesk")
+
+
+def _step(step_id, capability, **parameters):
+    return {"step_id": step_id, "capability": capability,
+            "parameters": {key: {"kind": "literal", "value": value} for key, value in parameters.items()}}
+
+
+def build_plan(environment):
+    if environment not in {"staging", "production"}:
+        raise ValueError("unknown deployment environment")
+    staging = environment == "staging"
+    host = "helpdesk-staging.sosnadmin.local" if staging else "helpdesk.sosnadmin.local"
+    specs = {profile: host for profile in _INTERNAL_CHECKS}
+    if not staging:
+        specs.update(_PUBLIC_TARGETS)
+    modules, bindings = [], {}
+    for profile, target in specs.items():
+        key = f"helpdesk.{environment}.{profile.replace('_', '.')}"
+        steps = [_step("resolve", "dns.resolve", target=target, family="any")]
+        if profile != "network_name_resolution":
+            steps.append(_step("connect", "tcp.connect", target=target, port=443, timeout_ms=3000))
+        recipe = EndpointRecipeModuleSpecV1(
+            schema_version="endpoint_recipe_module_v1", module_key=key,
+            supported_platforms=list(_PLATFORMS), steps=steps,
+        )
+        modules.append({"display_name": CATALOG_RECIPE_TITLES[profile], "version": "1.0.0",
+                        "recipe": recipe.model_dump(mode="json")})
+        bindings[profile] = {"module_key": key, "version": "1.0.0", "recipe_sha256": recipe_digest(recipe)}
+    return {
+        "environment": environment,
+        "modules": modules,
+        "helpdesk_profiles": bindings,
+        "target_hostnames": sorted(set(specs.values())),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("environment", choices=("staging", "production"))
+    args = parser.parse_args()
+    print(json.dumps(build_plan(args.environment), ensure_ascii=True, indent=2))
+
+
+if __name__ == "__main__":
+    main()

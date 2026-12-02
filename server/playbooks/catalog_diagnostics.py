@@ -78,6 +78,25 @@ _MONITORS = {
 _WAN = {
     "local": "transit:opnsense-to-openvpn-vlan50", "name_resolution": "internal-dns-entrypoint",
 }
+CATALOG_RECIPE_TITLES = {
+    "network_control": "Внутренний контрольный адрес Helpdesk",
+    "network_local": "Внутренний доступ к Helpdesk",
+    "network_name_resolution": "Разрешение внутреннего имени Helpdesk",
+    "network_vpn": "Доступ до Helpdesk из текущей сети",
+    "network_no_internet": "Внешний контрольный сайт",
+    "network_slow": "Доступ до внешнего контрольного сайта",
+    "helpdesk": "Доступность Helpdesk",
+    "gos": "Доступность Госуслуг",
+    "frgu": "Доступность ФРГУ",
+    "pos": "Доступность ПОС",
+    "gis": "Доступность ГИСОГД",
+    "mail": "Доступность веб-почты Mail",
+}
+
+
+def recipe_digest(recipe):
+    payload = json.dumps(recipe.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return sha256(payload.encode("ascii")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -85,7 +104,7 @@ class ScenarioCheckPlan:
     signals: tuple[str, ...]
     context_profiles: tuple[str, ...]
     network: bool
-    recipe_profile: str | None
+    recipe_profiles: tuple[str, ...]
     monitor: tuple[str, str] | None
 
 
@@ -107,26 +126,30 @@ def scenario_check_plan(ticket, fields=None):
     profiles = tuple(dict.fromkeys(_CONTEXTS[s] for s in signals if s in _CONTEXTS))
     network = bool(set(signals) & _NETWORK)
     monitor = _MONITORS.get(source) if network or source in {"cups", "endpoint", "helpdesk"} else None
-    recipe = None
+    recipes = []
     if source == "wan":
         profile = _WAN.get(entry)
         monitor = ("services", profile) if profile else None
         if entry in {"no_internet", "slow"}:
             monitor = ("wan", "central")
         if entry in {"no_internet", "slow", "local", "name_resolution", "vpn"}:
-            recipe = "network_" + entry
+            recipes.append("network_" + entry)
+        if entry in {"no_internet", "slow"} or not recipes and network:
+            recipes.append("network_control")
     elif network and source not in {"none", "webselect", "access", "files"}:
-        recipe = source
-    elif "PRINT" in signals:
-        recipe = "printer"
+        recipes.append(source)
     elif network:
-        recipe = "network_control"
+        recipes.append("network_control")
+        if source == "webselect":
+            recipes.append("network_no_internet")
+    if "PRINT" in signals:
+        recipes.append("printer")
     if (offering, entry) == (VPN_OFFERING_CODE, VPN_ENTRY_POINT_KEY):
         # The existing VPN route playbook runs independently.
         monitor = None
     if signals == ["NONE"]:
         monitor = None
-    return ScenarioCheckPlan(tuple(signals), profiles, network, recipe, monitor)
+    return ScenarioCheckPlan(tuple(signals), profiles, network, tuple(recipes), monitor)
 
 
 def catalog_diagnostic_playbook():
