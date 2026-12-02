@@ -1,0 +1,33 @@
+[Unit]
+Description=Read-only UI_VPN observations for production Helpdesk
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=helpdesk-ui-vpn-observer-prod
+SupplementaryGroups=helpdesk-ui-vpn-observations
+WorkingDirectory=/opt/helpdesk-ui-vpn-observations
+Environment=HELPDESK_OBSERVATIONS_PEER=192.168.100.19 HELPDESK_OBSERVATIONS_LISTEN=192.168.100.30 HELPDESK_OBSERVATIONS_PORT=18451
+LoadCredential=token.sha256:/etc/openvpn-web/helpdesk-observations-production/token.sha256
+LoadCredential=tls-cert.pem:/etc/openvpn-web/helpdesk-observations-production/tls-cert.pem
+LoadCredential=tls-key.pem:/etc/openvpn-web/helpdesk-observations-production/tls-key.pem
+ExecStart=/opt/helpdesk-ui-vpn-observations/venv/bin/python -B -m uvicorn ui_vpn_observations:create_app --factory --interface asgi3 --host ${HELPDESK_OBSERVATIONS_LISTEN} --port ${HELPDESK_OBSERVATIONS_PORT} --ssl-certfile ${CREDENTIALS_DIRECTORY}/tls-cert.pem --ssl-keyfile ${CREDENTIALS_DIRECTORY}/tls-key.pem --no-proxy-headers --no-access-log --no-server-header --http h11 --ws none --lifespan off --backlog 16 --limit-concurrency 8 --timeout-keep-alive 3 --timeout-graceful-shutdown 8
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+IPAddressDeny=any
+IPAddressAllow=192.168.100.19/32
+UMask=0077
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

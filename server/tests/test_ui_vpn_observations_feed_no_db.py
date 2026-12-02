@@ -48,6 +48,23 @@ def test_export_profile_covers_all_registered_catalog_monitors():
     assert set(profile["website_hosts"]) == {target for kind, target in _MONITORS.values() if kind == "websites"}
 
 
+def test_production_reader_has_independent_credentials_and_an_exact_helpdesk_peer():
+    root = Path(__file__).resolve().parents[2] / "deploy/helpdesk_ui_vpn_observations"
+    production = (root / "helpdesk-ui-vpn-observations-production.service").read_text(encoding="utf-8")
+    staging = (root / "helpdesk-ui-vpn-observations.service").read_text(encoding="utf-8")
+    assert "IPAddressDeny=any\n" in production
+    allows = [line for line in production.splitlines() if line.startswith("IPAddressAllow=")]
+    assert allows == ["IPAddressAllow=192.168.100.19/32"]
+    assert "HELPDESK_OBSERVATIONS_PEER=192.168.100.19" in production
+    assert "HELPDESK_OBSERVATIONS_PORT=18451" in production
+    for name in ("token.sha256", "tls-cert.pem", "tls-key.pem"):
+        assert f"LoadCredential={name}:/etc/openvpn-web/helpdesk-observations-production/{name}" in production
+    for hardening in ("DynamicUser=yes", "ProtectSystem=strict", "--no-proxy-headers", "--ws none"):
+        assert hardening in production
+    assert "User=helpdesk-ui-vpn-observer-prod\n" in production
+    assert "User=helpdesk-ui-vpn-observer\n" in staging
+
+
 @pytest.mark.asyncio
 async def test_feed_checks_peer_token_method_and_fixed_query(tmp_path):
     token = "test-marker-" * 5
