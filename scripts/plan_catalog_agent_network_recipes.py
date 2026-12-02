@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
 
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
-from playbooks.catalog_diagnostics import CATALOG_RECIPE_TITLES, HTTPS_RECIPE_PROFILES, recipe_digest
+from playbooks.catalog_diagnostics import CATALOG_RECIPE_TITLES, CATALOG_SOFTWARE_CHECKS, HTTPS_RECIPE_PROFILES, recipe_digest
 
 
 _PLATFORMS = ("windows_amd64", "linux_amd64")
@@ -30,7 +30,7 @@ def _step(step_id, capability, **parameters):
             "parameters": {key: {"kind": "literal", "value": value} for key, value in parameters.items()}}
 
 
-def build_plan(environment, *, include_https_head=False, include_printer=False):
+def build_plan(environment, *, include_https_head=False, include_printer=False, include_software=False):
     if environment not in {"staging", "production"}:
         raise ValueError("unknown deployment environment")
     staging = environment == "staging"
@@ -43,6 +43,8 @@ def build_plan(environment, *, include_https_head=False, include_printer=False):
                       if profile in HTTPS_RECIPE_PROFILES})
     if include_printer:
         specs["printer"] = None
+    if include_software:
+        specs.update(dict.fromkeys(CATALOG_SOFTWARE_CHECKS))
     modules, bindings = [], {}
     for profile, target in specs.items():
         key = f"helpdesk.{environment}.{profile.replace('_', '.')}"
@@ -52,6 +54,8 @@ def build_plan(environment, *, include_https_head=False, include_printer=False):
                 _step("printers", "printer.list"),
                 _step("queue", "printer.queue.summary"),
             ]
+        elif profile in CATALOG_SOFTWARE_CHECKS:
+            steps = [_step(key, "software.find", name=name) for key, name in CATALOG_SOFTWARE_CHECKS[profile]]
         elif profile.endswith("_https"):
             steps = [_step("head", "https.head", target=target, timeout_ms=5000)]
         else:
@@ -78,8 +82,10 @@ def main():
     parser.add_argument("environment", choices=("staging", "production"))
     parser.add_argument("--include-https-head", action="store_true")
     parser.add_argument("--include-printer", action="store_true")
+    parser.add_argument("--include-software", action="store_true")
     args = parser.parse_args()
-    plan = build_plan(args.environment, include_https_head=args.include_https_head, include_printer=args.include_printer)
+    plan = build_plan(args.environment, include_https_head=args.include_https_head, include_printer=args.include_printer,
+                      include_software=args.include_software)
     print(json.dumps(plan, ensure_ascii=True, indent=2))
 
 

@@ -97,6 +97,32 @@ CATALOG_RECIPE_TITLES.update({
     f"{key}_https": f"{CATALOG_RECIPE_TITLES[key]} (HTTPS)" for key in HTTPS_RECIPE_PROFILES
 })
 CATALOG_RECIPE_TITLES["printer"] = "Служба и очередь печати на рабочем месте"
+CATALOG_RECIPE_TITLES.update({
+    "software_browser": "Браузеры в системной инвентаризации",
+    "software_crypto": "КриптоПро CSP в системной инвентаризации",
+    "software_office": "Офисный пакет в системной инвентаризации",
+    "software_nextcloud": "Клиент Nextcloud в системной инвентаризации",
+    "software_acti": "Клиент ACTI Sync в системной инвентаризации",
+})
+CATALOG_SOFTWARE_CHECKS = {
+    "software_browser": (
+        ("chrome", "Google Chrome"),
+        ("yandex_windows", "Yandex (All Users)"),
+        ("yandex_rpm", "yandex-browser"),
+    ),
+    "software_crypto": (("cryptopro_windows", "КриптоПро CSP"), ("cryptopro_rpm", "cprocsp")),
+    "software_office": (("microsoft_365", "Microsoft 365"), ("libreoffice", "LibreOffice"), ("onlyoffice", "ONLYOFFICE")),
+    "software_nextcloud": (("nextcloud", "Nextcloud"),),
+    "software_acti": (("acti_sync", "ACTI Sync"),),
+}
+_BROWSER_OFFERING = "workplace.map_37e149857377b49e3b0fa04d68f71463"
+_OFFICE_OFFERING = "workplace.map_8eff232166472b34e46aa56c244725e1"
+_DIRECTUM_OFFERING = "section_0a4ff0f2b90f.map_3b56d162ee5b17a7610f29e6f69ffcfe"
+_OFFICE_ENTRIES = {
+    "word", "excel", "presentation", "license", "word_numbering", "word_review",
+    "word_merge", "excel_csv", "excel_refresh", "excel_print",
+}
+_NEXTCLOUD_OFFERING = "workplace.map_b29cc631be0e149937d0e8e1aaf6d99a"
 
 
 def recipe_digest(recipe):
@@ -149,6 +175,18 @@ def scenario_check_plan(ticket, fields=None):
             recipes.append("network_no_internet")
     if "PRINT" in signals:
         recipes.append("printer")
+    if "SIGN" in signals:
+        recipes.append("software_crypto")
+    if "APP" in signals:
+        if offering == _BROWSER_OFFERING:
+            recipes.append("software_browser")
+        elif ((offering == _OFFICE_OFFERING and entry in _OFFICE_ENTRIES)
+              or (offering == _DIRECTUM_OFFERING and entry in {"editor", "template"})):
+            recipes.append("software_office")
+        elif offering == _NEXTCLOUD_OFFERING and entry == "sync":
+            recipes.append("software_nextcloud")
+        elif source == "acti" and entry == "document":
+            recipes.append("software_acti")
     if (offering, entry) == (VPN_OFFERING_CODE, VPN_ENTRY_POINT_KEY):
         # The existing VPN route playbook runs independently.
         monitor = None

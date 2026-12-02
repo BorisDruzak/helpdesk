@@ -1,7 +1,7 @@
 """Short, internal operator evidence for automatic Endpoint tool results."""
 
 from app.repos.diagnostics_repo import DiagnosticRepo
-from playbooks.catalog_diagnostics import ACTOR_ID, CATALOG_RECIPE_TITLES
+from playbooks.catalog_diagnostics import ACTOR_ID, CATALOG_RECIPE_TITLES, CATALOG_SOFTWARE_CHECKS
 
 
 _LABELS = {
@@ -15,7 +15,9 @@ _LABELS = {
     "service.status": "Служба печати",
     "printer.status": "Состояние принтера",
     "printer.queue.summary": "Очередь печати",
+    "software.find": "Программа",
 }
+_SOFTWARE_LABELS = {key: name for steps in CATALOG_SOFTWARE_CHECKS.values() for key, name in steps}
 _FAILURES = {
     "endpoint_device_changed": "Привязка рабочего места изменилась.",
     "endpoint_unavailable": "Endpoint Platform недоступен.",
@@ -40,6 +42,7 @@ _STEP_FAILURES = {
     "printer_query_failed": "не удалось проверить состояние",
     "printer_queue_failed": "не удалось прочитать очередь",
     "service_query_failed": "не удалось прочитать состояние службы",
+    "software_inventory_failed": "не удалось прочитать системную инвентаризацию",
 }
 _HTTP_DETAILS = {401: "требуется авторизация", 403: "доступ запрещён", 405: "сайт отклонил HEAD",
                  501: "сайт не поддерживает HEAD"}
@@ -62,6 +65,8 @@ def _summarize(run, projection):
     if run.request.kind == "module" and result.get("steps"):
         lines = []
         attention = False
+        software_observed = []
+        recipe = getattr(run.request, "recipe", None)
         for step in result["steps"]:
             fact = step.get("safe_result") or {}
             capability = step["capability"]
@@ -102,9 +107,19 @@ def _summarize(run, projection):
                 attention |= bool(fact["error_count"] or fact["paused_count"])
                 text = (f"заданий {fact['job_count']}, ошибок {fact['error_count']}, "
                         f"приостановлено {fact['paused_count']}")
+            elif capability == "software.find":
+                found = fact["present"]
+                software_observed.append(found)
+                text = "запись найдена в системной инвентаризации" if found else "в системной инвентаризации совпадений нет"
             else:
                 text = "получен результат"
-            lines.append(f"{_LABELS.get(capability, 'Проверка')} — {text}.")
+            label = _LABELS.get(capability, "Проверка")
+            if capability == "software.find" and recipe is not None:
+                sequence = step["sequence"]
+                if 0 <= sequence < len(recipe.steps):
+                    label = _SOFTWARE_LABELS.get(recipe.steps[sequence].step_id, label)
+            lines.append(f"{label} — {text}.")
+        attention |= bool(software_observed) and not any(software_observed)
         return "warning" if attention or projection.status != "succeeded" else "ok", " ".join(lines)
     return "warning", _FAILURES.get(projection.error_code, "Агент не вернул подтверждённый результат проверки.")
 

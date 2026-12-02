@@ -10,7 +10,7 @@ from diagnostics.providers import catalog_diagnostics
 from diagnostics.providers.catalog_diagnostics import _recipe, run_sources
 from diagnostics.providers.ui_vpn_monitor import _website
 from diagnostics.catalog_endpoint_evidence import _summarize
-from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
+from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1, ModuleOperationStepV1, ModuleVersionViewV1
 from scripts.plan_catalog_agent_network_recipes import build_plan
 
 
@@ -140,6 +140,64 @@ def test_printer_profile_only_reads_the_spooler_inventory_and_queue(environment)
     ]
 
 
+@pytest.mark.parametrize(("offering", "entry", "profile"), [
+    ("workplace.map_37e149857377b49e3b0fa04d68f71463", "start", "software_browser"),
+    ("workplace.map_58cac1275515000d23146d6f2caed0b2", "certificate", "software_crypto"),
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "word", "software_office"),
+    ("workplace.map_b29cc631be0e149937d0e8e1aaf6d99a", "sync", "software_nextcloud"),
+])
+def test_known_software_profile_comes_from_confirmed_scenario(offering, entry, profile):
+    assert profile in scenario_check_plan(ticket(offering, entry)).recipe_profiles
+    unknown_program = ticket("workplace.map_16997ef09ff8c1847bf72e7b6f1501ca", "install")
+    assert not any(key.startswith("software_") for key in scenario_check_plan(unknown_program).recipe_profiles)
+
+
+@pytest.mark.asyncio
+async def test_fixed_software_recipe_rejects_another_program_even_if_its_digest_matches(tmp_path, monkeypatch):
+    profile = "software_nextcloud"
+    plan = build_plan("staging", include_software=True)
+    pin = plan["helpdesk_profiles"][profile]
+    pin_file = tmp_path / "profiles.json"
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", str(pin_file))
+    module = next(item for item in plan["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    manifest = ModuleVersionViewV1.model_validate({**module, "module_key": pin["module_key"], "state": "published"})
+    assert manifest.recipe.inputs == []
+    assert manifest.recipe.steps[0].capability == "software.find"
+    pin_file.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    port = SimpleNamespace(read_module_version=AsyncMock(return_value=manifest))
+    assert (await _recipe(port, profile)).recipe == manifest.recipe
+    module["recipe"]["steps"][0]["parameters"]["name"]["value"] = "Unrelated software"
+    manifest = ModuleVersionViewV1.model_validate({**module, "module_key": pin["module_key"], "state": "published"})
+    pin["recipe_sha256"] = recipe_digest(manifest.recipe)
+    pin_file.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    port.read_module_version.return_value = manifest
+    with pytest.raises(ValueError, match="unexpected catalog software probe"):
+        await _recipe(port, profile)
+
+
+@pytest.mark.parametrize(("found", "status"), [(True, "ok"), (False, "warning")])
+def test_software_evidence_reports_machine_inventory_without_exporting_its_matches(found, status):
+    plan = build_plan("staging", include_software=True)
+    pin = plan["helpdesk_profiles"]["software_nextcloud"]
+    module = next(item for item in plan["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    recipe = EndpointRecipeModuleSpecV1.model_validate(module["recipe"])
+    run = SimpleNamespace(request=SimpleNamespace(kind="module", recipe=recipe))
+    step = ModuleOperationStepV1.model_validate({
+        "sequence": 0, "capability": "software.find", "status": "succeeded", "safe_result": {
+            "schema_version": "software_find_result_v1", "status": "succeeded", "present": found,
+            "collected_at": datetime.now(timezone.utc),
+            "matches": [{"name": "untrusted inventory payload", "source": "windows_registry"}] if found else [],
+        },
+    })
+    projection = SimpleNamespace(status="succeeded", safe_result={"steps": [
+        step.model_dump(mode="json"),
+    ]})
+    actual, summary = _summarize(run, projection)
+    assert actual == status
+    assert "Nextcloud" in summary and "инвентаризации" in summary
+    assert "untrusted inventory payload" not in summary
+
+
 def test_print_evidence_warns_about_a_stopped_spooler_and_paused_jobs():
     run = SimpleNamespace(request=SimpleNamespace(kind="module"))
     projection = SimpleNamespace(status="succeeded", safe_result={"steps": [
@@ -206,6 +264,9 @@ async def test_print_recipe_rejects_another_service_even_if_its_digest_matches(t
      ("network_control",), True),
     (("gos",), ("gos", "gos_https", "network_control_https"),
      ("gos", "network_control", "gos_https", "network_control_https"), ("gos", "gos_https"), False),
+    (("acti", "software_acti"), ("software_acti", "network_control", "network_control_https"),
+     ("acti", "software_acti", "network_control", "network_control_https"),
+     ("software_acti", "network_control", "network_control_https"), True),
 ])
 async def test_unavailable_site_recipe_keeps_independent_control_check(
     monkeypatch, profiles, available, attempts, selected, incomplete,
