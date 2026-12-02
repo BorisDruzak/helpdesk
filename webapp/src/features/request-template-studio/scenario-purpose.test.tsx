@@ -18,3 +18,33 @@ it("shows service placement without internal template and initial-block selector
  expect(screen.queryByLabelText("Начальный блок")).not.toBeInTheDocument();
  expect(screen.queryByText(/internal/)).not.toBeInTheDocument();
 });
+
+it("saves a catalog area for the entire service in the scenario draft", () => {
+  const change = vi.fn();
+  render(<ScenarioPurpose definition={definition} catalog={catalog} disabled={false} existing section="catalog" onChange={change} />);
+  fireEvent.change(screen.getByLabelText("Область проблемы"), { target: { value: "print_scan" } });
+  expect(change).toHaveBeenCalledWith({ ...definition, catalog_areas: ["print_scan"] });
+});
+
+it("assigns the guide to a public questionnaire and adds missing questions to its first form", () => {
+  const change = vi.fn();
+  const page = { id: "q", kind: "form_page" as const, title: "Уточнение", fields: [{ key: "existing", type: "text" as const, label: "Существующий вопрос" }] };
+  const current = {
+    ...definition,
+    blocks: [page],
+    entry_points: [definition.entry_points![0], { ...definition.entry_points![1], visibility: "internal" as const }],
+  };
+  const view = render(<ScenarioPurpose definition={current} catalog={catalog} disabled={false} existing section="catalog" onChange={change} />);
+  const selector = screen.getByLabelText("Вход в схему «Не знаю, в чём проблема»");
+  expect(screen.queryByRole("option", { name: "Старый вход" })).not.toBeInTheDocument();
+  fireEvent.change(selector, { target: { value: "main" } });
+  expect(change).toHaveBeenLastCalledWith({ ...current, catalog_guide_entry_key: "main" });
+  view.rerender(<ScenarioPurpose definition={{ ...current, catalog_guide_entry_key: "main" }} catalog={catalog} disabled={false} existing section="catalog" onChange={change} />);
+  fireEvent.click(screen.getByRole("button", { name: "Добавить вопросы для подбора" }));
+  expect(change.mock.lastCall?.[0].blocks[0].fields).toEqual([
+    page.fields[0],
+    expect.objectContaining({ key: "catalog_area", type: "radio", options: expect.arrayContaining([expect.objectContaining({ value: "print_scan" })]) }),
+    expect.objectContaining({ key: "catalog_symptom", type: "radio", options: expect.arrayContaining([expect.objectContaining({ value: "unknown" })]) }),
+    expect.objectContaining({ key: "problem_details", type: "textarea" }),
+  ]);
+});

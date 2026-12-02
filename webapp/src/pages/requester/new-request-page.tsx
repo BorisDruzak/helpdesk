@@ -43,6 +43,7 @@ import {
   resolveRecommendedCategoryKey,
 } from "./new-request-workflow";
 import type {
+  CatalogGuideInput,
   RequestFormDefinition,
   RequestFormField,
   RequesterOnBehalfPerson,
@@ -52,6 +53,12 @@ import type {
 import { useQueryClient } from "@tanstack/react-query";
 
 const REQUEST_DRAFT_STORAGE_KEY_PREFIX = "pc_client.requester.new_request.draft.v1";
+
+type NewRequestLocationState = {
+  installationComputer?: string | null;
+  requestDeviceId?: string;
+  catalogGuideLaunch?: { owner: string; offering: string; entry: string; input: CatalogGuideInput };
+};
 
 type NewRequestDraft = {
   fieldValues?: DynamicFormValues;
@@ -335,6 +342,7 @@ function RequesterNewRequestContent({ installationComputer }: { installationComp
   const [createConflict, setCreateConflict] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const routeState = location.state as NewRequestLocationState | null;
   const queryClient = useQueryClient();
   const requestIntent = useMemo(() => new URLSearchParams(location.search).get("intent") || "", [location.search]);
   const linkedOffering = useMemo(() => new URLSearchParams(location.search).get("offering") || "", [location.search]);
@@ -345,13 +353,14 @@ function RequesterNewRequestContent({ installationComputer }: { installationComp
   const bootstrap = bootstrapQuery.data ?? null;
   const forms = formPackQuery.data?.forms ?? [];
   const services = catalogQuery.data?.services ?? [];
+  const catalogGuide = catalogQuery.data?.catalog_guide ?? undefined;
   const profileComplete = bootstrap?.profile_completion ? bootstrap.profile_completion.complete !== false : Boolean(bootstrap?.profile);
   const profileAllowsCreate = bootstrap?.profile_completion?.blocks?.ticket_create !== undefined
     ? !bootstrap.profile_completion.blocks.ticket_create
     : profileComplete;
   const devices = bootstrap?.devices ?? [];
   const [deviceChoice, setSelectedDeviceId] = useState<string | null>(() => {
-    const deviceId = (location.state as { requestDeviceId?: unknown } | null)?.requestDeviceId;
+    const deviceId = routeState?.requestDeviceId;
     return typeof deviceId === "string" ? deviceId : installationComputer ? "" : null;
   });
   const defaultDeviceId = isResolvedPrimaryDeviceStatus(String(bootstrap?.primary_device_resolution?.status ?? ""))
@@ -383,6 +392,14 @@ function RequesterNewRequestContent({ installationComputer }: { installationComp
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [selectedCategoryKey, setSelectedCategoryKey] = useState("");
   const selectedSearchEntry = linkedOffering ? new URLSearchParams(location.search).get("entry") || undefined : undefined;
+  const owner = session?.user_login || "";
+  const guideLaunch = routeState?.catalogGuideLaunch;
+  const catalogGuidePrefill = useMemo(() => {
+    if (!catalogGuide || !guideLaunch || guideLaunch.owner !== owner ||
+        guideLaunch.offering !== linkedOffering || guideLaunch.entry !== selectedSearchEntry ||
+        catalogGuide.offering_full_code !== linkedOffering || catalogGuide.entry_point_key !== selectedSearchEntry) return undefined;
+    return { ...guideLaunch.input, descriptionFieldKey: catalogGuide.description_field_key, launchKey: location.key };
+  }, [catalogGuide, guideLaunch, owner, linkedOffering, selectedSearchEntry, location.key]);
   const [catalogBrowsing, setCatalogBrowsing] = useState(false);
   const restoredDraftRef = useRef(false);
 
@@ -691,7 +708,7 @@ function RequesterNewRequestContent({ installationComputer }: { installationComp
     }
   }
 
-  function openCatalogEntrance(offeringCode: string, entry?: string) {
+  function openCatalogEntrance(offeringCode: string, entry?: string, guideInput?: CatalogGuideInput) {
     const option = categoryOptions.find(item => item.offering?.full_code === offeringCode);
     if (!option) return;
     if (!option.offering?.guided_scenario_enabled) {
@@ -704,7 +721,11 @@ function RequesterNewRequestContent({ installationComputer }: { installationComp
     parameters.set("offering", offeringCode);
     if (entry) parameters.set("entry", entry);
     else parameters.delete("entry");
-    navigate({ pathname: location.pathname, search: parameters.toString() }, { state: { requestDeviceId: selectedDeviceId, installationComputer } });
+    const state: NewRequestLocationState = { requestDeviceId: selectedDeviceId, installationComputer };
+    if (guideInput && entry && owner) {
+      state.catalogGuideLaunch = { owner, offering: offeringCode, entry, input: guideInput };
+    }
+    navigate({ pathname: location.pathname, search: parameters.toString() }, { state });
   }
 
   async function createTicket() {
@@ -848,6 +869,10 @@ function RequesterNewRequestContent({ installationComputer }: { installationComp
           selectedKey={selectedCategoryKey} selectedTitle={selectedCategory?.label} onCategorySelect={selectCategoryKey} onBrowsingChange={setCatalogBrowsing}
           error={categoryError} inputRef={element=>{categorySelectRef.current=element;}}
           availableOfferings={categoryOptions.flatMap(option => option.offering ? [option.offering.full_code] : [])}
+          guide={catalogGuide}
+          guideIntakeOpen={Boolean(catalogGuide && selectedOffering?.full_code === catalogGuide.offering_full_code && selectedSearchEntry === catalogGuide.entry_point_key)}
+          onGuideFallback={catalogGuide && categoryOptions.some(option => option.offering?.full_code === catalogGuide.offering_full_code && option.offering.guided_scenario_enabled)
+            ? input => openCatalogEntrance(catalogGuide.offering_full_code, catalogGuide.entry_point_key, input) : undefined}
           fallbackOffering={categoryOptions.find(option => option.offering?.full_code === catalogQuery.data?.fallback?.full_code)?.offering?.full_code}
           fallbackEntryPointKey={catalogQuery.data?.fallback?.entry_point_key ?? undefined}
           onSelect={openCatalogEntrance} />
@@ -855,11 +880,12 @@ function RequesterNewRequestContent({ installationComputer }: { installationComp
         {selectedCategory && !selectedOffering?.guided_scenario_enabled ? <button type="button" className="mb-3 text-left underline" onClick={()=>categorySelectRef.current?.focus()}>Другой пункт каталога</button> : null}
         {selectedOffering?.guided_scenario_enabled ? <>
           <ScenarioEntrances key={`${selectedOffering.full_code}:${selectedSearchEntry ?? "default"}`} initialEntryPointKey={selectedSearchEntry}
+            initialPrefill={catalogGuidePrefill}
             onSelectEntry={entry=>openCatalogEntrance(selectedOffering.full_code, entry)}
             onBrowse={()=>{
               if (selectedSearchEntry) openCatalogEntrance(selectedOffering.full_code);
               else categorySelectRef.current?.focus();
-            }} offering={selectedOffering} owner={session?.user_login || ""} deviceId={primaryDevice?.device_id || ""} />
+            }} offering={selectedOffering} owner={owner} deviceId={primaryDevice?.device_id || ""} />
         </> : <DetailsStepPanel
           clearFieldServerError={clearFieldServerError}
           contextualFields={contextualFields}

@@ -1259,3 +1259,16 @@ Studio OLA blocks: `tickets/request_scenario_ola.py` composes server-owned retai
 Support OLA completion: `web_api/support_handlers.py::_build_support_sla_ola_payload` projects `ola_ack_at` and `ola_processing_at` through the shared timer projection so stopped clocks remain completed after their deadlines. Regression coverage: `tests/test_support_ola_timer_completion.py`. No route, schema or authorization change.
 
 Studio processing deadlines: the v4 `SlaAttachment` accepts optional internal `ola_targets`/`ola_policy_ref`, omitted when inherited. `request_scenario_ola.py` replays combined and legacy internal assignments; validation/reference checks and typed fragment mappings preserve authority. The map library offers one Russian «Сроки обработки» editor for independent employee/internal sections. Old schemas and separate OLA blocks remain readable. See `docs/STUDIO_PROCESSING_DEADLINES.md`; no migration or Endpoint contract change.
+
+## Catalog guidance
+
+Request Studio definitions store catalog_areas, catalog_symptoms and the guide
+entrance key. The entry may override either facet. request_scenario_catalog.py
+projects classifications and the two public questions from the published
+version. service_catalog_search.py intersects area and symptom with the
+optional q on the same requester catalog route. The Studio list exposes the
+designated editor shortcut independently of pagination. The requester keeps
+guide prefills in navigation state until ordinary form validation and
+submission. scripts/helpdesk_catalog_guidance.py prepares and publishes the
+initial classified versions through Studio. See
+[requester catalog](../../docs/REQUESTER_CATALOG_UNIFICATION.md).

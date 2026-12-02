@@ -10,6 +10,14 @@ const result = { title: "Принтер не печатает", description: "П
   category: "Оборудование", offering_full_code: "workplace.print", entry_point_key: "no_print",
   service_code: "workplace", help_mode: "guided", match_reason: "Возможно, в запросе опечатка" };
 
+const guide = {
+  offering_full_code: "general.unknown", entry_point_key: "not_found", description_field_key: "details",
+  questions: [
+    { key: "catalog_area", label: "Где возникла проблема?", options: [{value: "printer", label: "Принтер"}, {value: "unknown", label: "Не могу определить"}] },
+    { key: "catalog_symptom", label: "Что происходит?", options: [{value: "not_working", label: "Не работает"}] },
+  ],
+} as const;
+
 function mount(onSelect = vi.fn(), fallbackOffering: string | undefined = "general.unknown") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><CatalogSearch onSelect={onSelect}
@@ -69,6 +77,49 @@ it("shows an empty state and offers the explicit other-problem fallback", async 
   await screen.findByText(/Услуга или проблема не найдена/);
   fireEvent.click(screen.getByRole("button", { name: "Не знаю / моей услуги нет в списке" }));
   expect(onSelect).toHaveBeenCalledWith("general.unknown", "not_found");
+});
+
+it("keeps direct search and optional filters on the same results and opens the exact entrance", async () => {
+  const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ status: "ok", search: {
+    results: [result], suggestions: [], corrected_query: null,
+  } }), { headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  const onSelect = vi.fn();
+  render(<QueryClientProvider client={new QueryClient()}><CatalogSearch onSelect={onSelect}
+    availableOfferings={["workplace.print", "general.unknown"]} guide={guide} /></QueryClientProvider>);
+  const input = screen.getByRole("searchbox");
+  const area = screen.getByRole("combobox", { name: "Где возникла проблема?" });
+  const symptom = screen.getByRole("combobox", { name: "Что происходит?" });
+  expect(area).toHaveValue("");
+  expect(symptom).toHaveValue("");
+  expect(fetchMock).not.toHaveBeenCalled();
+  fireEvent.change(area, { target: { value: "printer" } });
+  await screen.findByRole("button", { name: /Принтер не печатает/ });
+  expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/service-catalog/current?area=printer");
+  fireEvent.change(input, { target: { value: "бумага" } });
+  fireEvent.change(symptom, { target: { value: "not_working" } });
+  await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/service-catalog/current?q=%D0%B1%D1%83%D0%BC%D0%B0%D0%B3%D0%B0&area=printer&symptom=not_working"));
+  fireEvent.change(area, { target: { value: "" } });
+  await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/service-catalog/current?q=%D0%B1%D1%83%D0%BC%D0%B0%D0%B3%D0%B0&symptom=not_working"));
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: /Принтер не печатает/ }));
+  expect(onSelect).toHaveBeenCalledWith("workplace.print", "no_print");
+});
+
+it("offers the dedicated fallback without a query and carries unknown answers without filtering on them", () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const onSelect = vi.fn();
+  const onGuideFallback = vi.fn();
+  render(<QueryClientProvider client={new QueryClient()}><CatalogSearch onSelect={onSelect}
+    onGuideFallback={onGuideFallback} availableOfferings={["general.unknown"]} guide={guide} /></QueryClientProvider>);
+  const fallback = screen.getByRole("button", { name: "Не знаю, в чём проблема" });
+  fireEvent.change(screen.getByRole("combobox", { name: "Где возникла проблема?" }), { target: { value: "unknown" } });
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(onGuideFallback).not.toHaveBeenCalled();
+  fireEvent.click(fallback);
+  expect(onGuideFallback).toHaveBeenCalledWith({ answers: { catalog_area: "unknown" }, description: "" });
+  expect(onSelect).not.toHaveBeenCalled();
 });
 
 it("does not suggest an unavailable fallback for a restricted catalog", async () => {

@@ -30,6 +30,16 @@ def validate_scenario(definition):
     issues = []
     def add(code, path, message):
         issues.append(ScenarioIssue(code, path, message))
+    guide_start = None
+    if definition.catalog_guide_entry_key:
+        from tickets.request_scenario_catalog import catalog_guide_page, catalog_guide_questions
+        entry, page = catalog_guide_page(definition)
+        if (entry is None or entry.visibility != "public" or not entry.enabled
+                or page is None or not catalog_guide_questions(page)):
+            add("catalog_guide_invalid", "catalog_guide_entry_key",
+                "Для подбора услуги выберите открытый вход, который начинается с вопросов об области и симптоме.")
+        else:
+            guide_start = page.id
     entrance_keys = {entry.key for entry in definition.entry_points}
     if len(definition.entry_points) + len(definition.editor_layout.pending_entrances) > 64:
         add("entry_limit", "editor_layout.pending_entrances", "Допускается не больше 64 входов из каталога.")
@@ -291,6 +301,12 @@ def validate_scenario(definition):
             seen.add(key)
             pending.extend(edges[key])
         return seen
+    if guide_start is not None:
+        guide_terminals = {blocks[key].kind for key in reachable(guide_start, adjacency)
+                           if blocks[key].kind in {"finish", "submit_ticket"}}
+        if guide_terminals != {"submit_ticket"}:
+            add("catalog_guide_submission_missing", "catalog_guide_entry_key",
+                "Вход «Не знаю» должен завершаться отправкой обращения.")
     reached = set().union(*(reachable(entry, adjacency) for entry in entries))
     for key in {key for key, block in blocks.items() if block.kind not in MODIFIER_KINDS} - reached:
         add("unreachable_block", f"blocks.{key}", "Block cannot be reached from entry")

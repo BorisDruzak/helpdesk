@@ -10,7 +10,7 @@ from sqlalchemy import select, text, exists, or_, func
 from app.db.models import RequestTemplate, HelpdeskServiceOffering
 from app.db.request_scenario_models import RequestStudioCategory, RequestStudioDraft, RequestStudioScenario, RequestStudioScenarioVersion, RequestStudioSession
 from app.repos.service_catalog_repo import ServiceCatalogRepo, CatalogVisibilityConflict
-from tickets.request_studio_catalog_projection import offering_cards
+from tickets.request_studio_catalog_projection import admin_catalog_guide, offering_cards
 from tickets.request_scenario_runtime import ScenarioRuntime
 from tickets.request_scenario_validation import validate_scenario
 from web_api.dto.request_scenario import ScenarioDefinition
@@ -513,7 +513,8 @@ class RequestScenarioRepo:
         services = await self.catalog.list_services()
         rows = (await self.session.execute(select(RequestStudioScenario, RequestStudioDraft, RequestStudioScenarioVersion.version,
             func.coalesce(func.jsonb_array_length(RequestStudioScenarioVersion.definition["entry_points"]), 0), RequestStudioScenarioVersion.definition).join(RequestStudioDraft, RequestStudioDraft.scenario_id == RequestStudioScenario.id).outerjoin(RequestStudioScenarioVersion, (RequestStudioScenarioVersion.id == RequestStudioScenario.published_version_id) & (RequestStudioScenarioVersion.state == "published")).order_by(RequestStudioScenario.title, RequestStudioScenario.id))).all()
-        scenarios = []
+        scenarios, published_guides, draft_guides = [], [], []
+        categories_by_id = {category["id"]: category for category in categories}
         for record in rows:
             row, draft, published_version, published_entry_count = record[:4]
             published_definition = record[4] if len(record) > 4 else None
@@ -535,11 +536,19 @@ class RequestScenarioRepo:
             item["entry_points"] = deepcopy(draft.definition.get("entry_points", []))
             item["schema_version"] = draft.definition.get("schema_version", 1)
             item["published_entry_points"] = deepcopy((published_definition or {}).get("entry_points", []))
+            if not row.archived:
+                draft_guide = admin_catalog_guide(row.id, row.title, draft.definition)
+                published_guide = admin_catalog_guide(row.id, row.title, published_definition) if row.enabled else None
+                if published_guide:
+                    published_guides.append(draft_guide or published_guide)
+                elif draft_guide:
+                    draft_guides.append(draft_guide)
             if len(record) > 4:
                 from tickets.request_scenario_catalog import project_catalog_entries
                 try:
                     published = ScenarioDefinition.model_validate(published_definition)
-                    public_entries = project_catalog_entries(published, {c["id"]: c for c in categories}, row.published_version_id)
+                    public_entries = project_catalog_entries(published, categories_by_id, row.published_version_id)
+                    item["published_category_id"] = published.category_id
                     item["published_public_entry_keys"] = [entry["key"] for entry in public_entries]
                     item["published_route_available"] = bool(public_entries) or not published.entry_points
                 except ValueError:
@@ -550,7 +559,9 @@ class RequestScenarioRepo:
             service_code=service_code, offering_code=offering_code, selected=selected)
         page = entries[offset:offset + limit]
         from tickets.queue_mode import unified_queue_enabled, unified_queue_code
+        guides = published_guides or draft_guides
         return {"categories": categories, "entries": page,
+            "catalog_guide": guides[0] if len(guides) == 1 else None,
             "queue_mode": "unified" if unified_queue_enabled() else "partitioned", "common_queue_code": unified_queue_code(),
             "scenarios": [scenario for item in page for scenario in item["scenarios"]],
             "legacy_offerings": [item["offering"] for item in page if not any(not scenario["archived"] for scenario in item["scenarios"])], "total": len(entries),

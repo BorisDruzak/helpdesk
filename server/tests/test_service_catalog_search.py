@@ -238,7 +238,10 @@ async def test_runtime_fallback_uses_real_parent_visibility_before_synthetic_def
             return [offering]
     async def published(session):
         return {'other.actual': [{'entry_point_key': 'not_found'}]}
-    monkeypatch.setattr(request_scenario_catalog, 'published_catalog_entries', published)
+    async def projections(session):
+        return {code: request_scenario_catalog.PublishedCatalogOffering(entries, {})
+                for code, entries in (await published(session)).items()}
+    monkeypatch.setattr(request_scenario_catalog, 'published_catalog_offerings', projections)
     resolver = ServiceCatalogRuntimeResolver(None)
     resolver.repo = Repo()
     payload = await resolver.current_catalog_for_requester()

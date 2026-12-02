@@ -96,20 +96,22 @@ def assessment_source():
         "offering": {"lifecycle_status": "published", "visibility": "public", "request_template_key": "printer"}, "taxonomy": []}
 
 
-async def assess(monkeypatch, raw, *, missing=None, traversal_error=None, processing_error=None):
+async def assess(monkeypatch, raw, *, missing=None, traversal_error=None, processing_error=None, source=None):
     from tickets import request_scenario_publication as module
     monkeypatch.setattr(module, "PolicyHealthService", lambda: SimpleNamespace(evaluate=lambda **kw: {"templates": [{"health_status": "ok"}]}))
-    async def simulate(session, payload, *, scenario_snapshot):
+    async def simulate(session, payload, *, scenario_snapshot, **preview_authority):
         if processing_error:
             raise processing_error
         return None, {"routing": {"queue_id": None if missing == "route" else 1},
             "sla": {} if missing == "sla" else {"first_response_min": 0 if missing == "first_response" else 10, "resolution_min": 30},
-            "approval": {}, "priority": {}, "map_processing": scenario_snapshot["map_processing"]}
+            "approval": {}, "priority": {}, "map_processing": scenario_snapshot.get("map_processing")}
     monkeypatch.setattr(module, "simulate_service_catalog_processing", simulate)
     if traversal_error:
         monkeypatch.setattr(module, "submission_variants", lambda *a, **kw: (_ for _ in ()).throw(traversal_error))
     row = SimpleNamespace(id="scenario", archived=False, category_id=None, offering_full_code="workplace.printer")
-    return await module.ScenarioPublicationService(SimpleNamespace(session=None))._assess(row, SimpleNamespace(definition=raw), assessment_source())
+    return await module.ScenarioPublicationService(SimpleNamespace(session=SimpleNamespace(scalar=AsyncMock(return_value=None))))._assess(
+        row, SimpleNamespace(definition=raw), source or assessment_source(),
+    )
 
 
 @pytest.mark.asyncio
@@ -215,3 +217,18 @@ async def test_invalid_inherited_registry_reference_explains_policy_kind(monkeyp
     from tickets.service_catalog_preview import ServiceCatalogPreviewError
     result = await assess(monkeypatch, inherited_graph(), processing_error=ServiceCatalogPreviewError({"form_payload": {"policy_refs." + kind: "unavailable"}}))
     assert any(issue["code"] == code and issue["path"] == "blocks.submit" for issue in result["readiness"]["issues"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("visibility", ["internal", "restricted"])
+async def test_a_hidden_catalog_guide_cannot_claim_publication(monkeypatch, visibility):
+    from tests.test_request_catalog_guidance import guide_definition
+
+    raw = guide_definition()
+    raw["blocks"] = [raw["blocks"][0], next(block for block in raw["blocks"] if block["id"] == "submit")]
+    raw["blocks"][0]["transitions"] = [{"to": "submit"}]
+    source = assessment_source()
+    source["offering"]["visibility"] = visibility
+    result = await assess(monkeypatch, raw, source=source)
+    assert not result["readiness"]["can_publish"]
+    assert {issue["code"] for issue in result["readiness"]["issues"]} == {"catalog_guide_visibility"}

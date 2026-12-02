@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Literal
 
-from pydantic import StrictInt, BaseModel, ConfigDict, Field, StrictBool, model_validator, model_serializer
+from pydantic import AfterValidator, StrictInt, BaseModel, ConfigDict, Field, StrictBool, model_validator, model_serializer
 
 Key = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9_]*$")]
 CatalogCode = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9_-]*$")]
@@ -17,6 +17,15 @@ Scalar = str | bool | int | float | None
 Answer = Scalar | list[str]
 Role = Literal["display_only", "priority_impact", "priority_urgency", "priority_importance", "routing_field", "diagnostic_input", "approval_subject", "closure_evidence", "reporting_dimension", "passport_fact", "visibility_public"]
 FieldType = Literal["text", "textarea", "select", "multi_select", "radio", "checkbox", "number", "date", "datetime", "phone", "email", "url", "user_picker", "department_picker", "location_picker", "device_picker", "service_picker"]
+
+
+def _validate_catalog_facets(values: list[str]) -> list[str]:
+    if len(set(values)) != len(values) or "unknown" in values:
+        raise ValueError("Catalog tags must be unique and cannot include the reserved unknown choice")
+    return values
+
+
+CatalogFacetTags = Annotated[list[Key], Field(max_length=20), AfterValidator(_validate_catalog_facets)]
 
 
 class StrictModel(BaseModel):
@@ -410,6 +419,16 @@ class ScenarioEntryPoint(StrictModel):
     enabled: StrictBool = True
     target_block_id: Key
     reported_symptom: str = Field(default="", max_length=2000)
+    catalog_areas: CatalogFacetTags = Field(default_factory=list)
+    catalog_symptoms: CatalogFacetTags = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def omit_empty_catalog_facets(self, handler):
+        raw = handler(self)
+        for key in ("catalog_areas", "catalog_symptoms"):
+            if not getattr(self, key):
+                raw.pop(key, None)
+        return raw
 
 
 class EditorPosition(StrictModel):
@@ -451,10 +470,16 @@ class ScenarioDraftDefinition(StrictModel):
     process_binding: ProcessBinding
     processing: ScenarioProcessing | None = None
     publish_offering: StrictBool = False
+    catalog_areas: CatalogFacetTags = Field(default_factory=list)
+    catalog_symptoms: CatalogFacetTags = Field(default_factory=list)
+    catalog_guide_entry_key: Key | None = None
 
     @model_serializer(mode="wrap")
     def preserve_legacy_wire_format(self, handler):
         raw = handler(self)
+        for key in ("catalog_areas", "catalog_symptoms", "catalog_guide_entry_key"):
+            if not getattr(self, key):
+                raw.pop(key, None)
         if self.schema_version < 4:
             raw.pop("execution_semantics", None)
             for block in raw.get("blocks", []):

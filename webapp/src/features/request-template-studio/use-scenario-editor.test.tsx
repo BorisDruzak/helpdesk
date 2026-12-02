@@ -23,6 +23,22 @@ function copyHook() {
 }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+it.each([3, 4] as const)("copies catalog tags without copying the guide designation in schema %i", schema_version => {
+  const hook = copyHook();
+  const source = {
+    ...sourceDefinition,
+    schema_version,
+    catalog_guide_entry_key: "main",
+    catalog_areas: ["computer"],
+    entry_points: [{ key: "main", title: "Вход", target_block_id: "form", catalog_symptoms: ["operation_error"] }],
+  };
+  act(() => hook.result.current.create(source));
+  expect(hook.result.current.definition).toMatchObject({
+    schema_version, catalog_guide_entry_key: null, catalog_areas: ["computer"],
+    entry_points: [{ key: "main", catalog_symptoms: ["operation_error"] }],
+  });
+  expect(source.catalog_guide_entry_key).toBe("main");
+});
 it("round-trips newly created attachments through the real draft JSON API without flow properties", async () => {
  const client = new QueryClient();
  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }

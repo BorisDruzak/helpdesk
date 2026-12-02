@@ -103,10 +103,27 @@ export type ServiceCatalogService = {
   offerings: ServiceCatalogOffering[];
 };
 
+export type CatalogGuideQuestionKey = "catalog_area" | "catalog_symptom";
+
+export type CatalogGuide = {
+  offering_full_code: string;
+  entry_point_key: string;
+  questions: readonly { key: CatalogGuideQuestionKey; label: string; options: readonly RequestFormFieldOption[] }[];
+  description_field_key: string | null;
+};
+
+export type CatalogGuideInput = {
+  answers: Partial<Record<CatalogGuideQuestionKey, string>>;
+  description: string;
+};
+
+export type CatalogGuidePrefill = CatalogGuideInput & { descriptionFieldKey: string | null; launchKey: string };
+
 export type ServiceCatalogCurrent = {
   catalog_version: string;
   services: ServiceCatalogService[];
   fallback?: ServiceCatalogOffering & { service_code?: string | null; service_title?: string | null; entry_point_key?: string | null };
+  catalog_guide?: CatalogGuide | null;
 };
 
 export type ServiceCatalogPreviewPayload = {
