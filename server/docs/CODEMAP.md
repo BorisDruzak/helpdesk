@@ -368,7 +368,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   owned session files and claims retained visible answers into canonical ticket
   Artifacts/initial chat/context in the submission transaction. Authenticated
   `web_api/request_scenario_asset_handlers.py` owns scoped streaming/upload/remove
-  and safe download. `request_scenario_session_repo` integrates projection/back/
+  and safe download using published category ancestry or pinned session access.
+  `request_scenario_session_repo` integrates projection/back/
   submit; scalar answer DTOs/policy semantics remain unchanged. Frontend
   `scenario-author-attachments.tsx` and requester `scenario-attachments.tsx`
   add picker/drop/paste and reuse the safe in-page raster viewer.
