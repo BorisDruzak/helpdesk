@@ -64,6 +64,12 @@ tables = ["vk_teams_account_links", "vk_teams_activity", "vk_teams_bot_state", "
 reason = "VK Teams grants, account links and activity are created per isolated test run."
 
 [[rules]]
+name = "Koordinata mail runtime rows"
+classification = "ephemeral_test_data"
+tables = ["mail_addresses", "mail_deliveries", "mail_links"]
+reason = "Mailbox ownership, recovery proofs, and the delivery queue are generated in isolated test runs."
+
+[[rules]]
 name = "knowledge runtime rows"
 classification = "ephemeral_test_data"
 patterns = ["knowledge_*"]
