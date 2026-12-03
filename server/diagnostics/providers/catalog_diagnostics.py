@@ -7,6 +7,7 @@ import os
 import re
 from datetime import datetime, timezone
 from functools import partial
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 
 from app.db.engine import get_session_maker
@@ -23,7 +24,7 @@ from domain_ports.registry_contracts import ActiveBindingProjection, DeviceConte
 from playbooks.catalog_diagnostics import (
     ACTOR_ID, CAPABILITY, CATALOG_FIXED_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP,
     CATALOG_PERIPHERAL_CHECKS, CATALOG_ROUTE_PROBES, CATALOG_SOFTWARE_CHECKS,
-    HTTPS_RECIPE_PROFILES, recipe_digest, scenario_check_plan,
+    HTTPS_RECIPE_PROFILES, VIPNET_RESOURCE_INPUT, VIPNET_RESOURCE_ROUTE_PARAMS, recipe_digest, scenario_check_plan,
 )
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
 
@@ -40,7 +41,6 @@ _PROFILE_HINTS = {
     "budget": "Для адресной проверки нужен адрес подпортала Электронного бюджета.",
     "esed": "Для адресной проверки ЕСЭД74 нужен подтверждённый адрес системы.",
     "office_resource": "Для адресной проверки нужен профиль папки или источника данных.",
-    "vipnet_resource": "Для проверки ресурса ViPNet нужен его подтверждённый адрес.",
 }
 
 
@@ -81,7 +81,33 @@ async def _registry_device(ticket, registry):
     return EndpointDeviceRef(external_id=mapping.endpoint_device_ref)
 
 
-async def _recipe(modules, profile):
+def _approved_vipnet_ipv4(value):
+    if not isinstance(value, str):
+        return None
+    raw_prefixes = os.getenv("HELPDESK_CATALOG_VIPNET_ROUTE_CIDRS", "").strip()
+    if not raw_prefixes or len(raw_prefixes) > 4096:
+        return None
+    try:
+        address = IPv4Address(value)
+        networks = [IPv4Network(item.strip()) for item in raw_prefixes.split(",")]
+    except ValueError:
+        return None
+    if any(network.prefixlen == 0 for network in networks):
+        return None
+    if address.is_unspecified or address.is_loopback or address.is_link_local or address.is_multicast or address.is_reserved:
+        return None
+    return str(address) if any(address in network for network in networks) else None
+
+
+async def _recipe(modules, profile, *, target_ipv4=None):
+    inputs = {}
+    expected_inputs = []
+    if profile == "vipnet_resource":
+        approved_ip = _approved_vipnet_ipv4(target_ipv4)
+        if approved_ip is None:
+            return None
+        inputs = {VIPNET_RESOURCE_INPUT: approved_ip}
+        expected_inputs = [(VIPNET_RESOURCE_INPUT, "string")]
     path = os.getenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", "").strip()
     if not profile or not path:
         return None
@@ -110,7 +136,7 @@ async def _recipe(modules, profile):
         allowed = {"peripheral.summary"}
     elif profile in CATALOG_INTERNAL_SERVICE_TCP:
         allowed = {"tcp.connect"}
-    elif profile in CATALOG_ROUTE_PROBES:
+    elif profile in CATALOG_ROUTE_PROBES or profile == "vipnet_resource":
         allowed = {"route.get"}
     elif profile in CATALOG_FIXED_SERVICE_HOSTS:
         allowed = {"dns.resolve", "tcp.connect"}
@@ -118,7 +144,8 @@ async def _recipe(modules, profile):
         allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
     if (manifest.state != "published" or manifest.module_key != module_key or manifest.version != version
             or recipe_digest(manifest.recipe) != expected_digest
-            or manifest.recipe.inputs or any(step.capability not in allowed for step in manifest.recipe.steps)):
+            or [(item.name, item.value_type) for item in manifest.recipe.inputs] != expected_inputs
+            or any(step.capability not in allowed for step in manifest.recipe.steps)):
         raise ValueError("unexpected catalog recipe")
     if profile in CATALOG_SOFTWARE_CHECKS:
         expected = tuple((key, {"name": {"kind": "literal", "value": name}}) for key, name in CATALOG_SOFTWARE_CHECKS[profile])
@@ -148,6 +175,10 @@ async def _recipe(modules, profile):
         actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
         if actual != expected:
             raise ValueError("unexpected catalog route probe")
+    if profile == "vipnet_resource":
+        actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
+        if actual != [("route", VIPNET_RESOURCE_ROUTE_PARAMS)]:
+            raise ValueError("unexpected catalog ViPNet resource probe")
     service = CATALOG_FIXED_SERVICE_HOSTS.get(base_profile)
     if service is not None:
         service_host, service_port = service
@@ -167,12 +198,12 @@ async def _recipe(modules, profile):
             service = step.parameters.get("service_key")
             if service is None or service.kind != "literal" or service.value != "print_service":
                 raise ValueError("unexpected catalog print service")
-    return ToolRunRequestV1(kind="module", module_key=module_key, version=version, recipe=manifest.recipe)
+    return ToolRunRequestV1(kind="module", module_key=module_key, version=version, inputs=inputs, recipe=manifest.recipe)
 
 
-async def _optional_recipe(modules, profile):
+async def _optional_recipe(modules, profile, **options):
     try:
-        return await asyncio.wait_for(_recipe(modules, profile), timeout=4)
+        return await asyncio.wait_for(_recipe(modules, profile, **options), timeout=4)
     except (OSError, KeyError, ValueError, TypeError, TimeoutError):
         return None
 
@@ -182,7 +213,11 @@ async def _recipe_intents(modules, plan):
     use_control_fallback = plan.network and "network_control" not in profiles
     lookups = (*profiles, "network_control") if use_control_fallback else profiles
     lookups += tuple(f"{profile}_https" for profile in lookups if profile in HTTPS_RECIPE_PROFILES)
-    requests = await asyncio.gather(*(_optional_recipe(modules, profile) for profile in lookups))
+    requests = await asyncio.gather(*(
+        _optional_recipe(modules, profile, target_ipv4=plan.vipnet_resource_ipv4)
+        if profile == "vipnet_resource" else _optional_recipe(modules, profile)
+        for profile in lookups
+    ))
     by_profile = dict(zip(lookups, requests, strict=True))
     incomplete = any(by_profile[profile] is None for profile in profiles)
     if use_control_fallback and any(by_profile[profile] is not None for profile in profiles if profile not in _LOCAL_PROFILES):
@@ -191,14 +226,23 @@ async def _recipe_intents(modules, plan):
     return {f"recipe:{profile}": request for profile, request in by_profile.items() if request is not None}, incomplete
 
 
-async def verify_automatic_tool_target(run, session_factory):
+async def automatic_tool_target_error(run, session_factory):
     async with session_factory() as session:
         ticket = await session.get(Ticket, run.ticket_id)
-        if ticket is None or ticket.endpoint_device_ref != run.device_ref or scenario_check_plan(ticket) is None:
-            return False
+        if ticket is None or ticket.endpoint_device_ref != run.device_ref:
+            return "endpoint_device_changed"
+        plan = scenario_check_plan(ticket)
+        if plan is None:
+            return "endpoint_device_changed"
+        if getattr(run, "caller_key", None) == "scenario:recipe:vipnet_resource":
+            target_ipv4 = _approved_vipnet_ipv4(plan.vipnet_resource_ipv4)
+            if target_ipv4 is None or run.request.inputs != {VIPNET_RESOURCE_INPUT: target_ipv4}:
+                return "endpoint_vipnet_target_changed"
         registry = DomainPortContainer.from_config(registry_session=session).registry
         device = await _registry_device(ticket, registry)
-        return device is not None and device.external_id == run.device_ref
+        if device is None or device.external_id != run.device_ref:
+            return "endpoint_device_changed"
+        return None
 
 
 async def _queue_endpoint(ticket_id, plan, sessions):
@@ -243,6 +287,11 @@ async def _queue_endpoint(ticket_id, plan, sessions):
     if incomplete:
         hints = [_PROFILE_HINTS[profile] for profile in plan.recipe_profiles
                  if profile in _PROFILE_HINTS and f"recipe:{profile}" not in recipes]
+        if "vipnet_resource" in plan.recipe_profiles and "recipe:vipnet_resource" not in recipes:
+            if _approved_vipnet_ipv4(plan.vipnet_resource_ipv4) is None:
+                hints.append("Для проверки ресурса ViPNet укажите один IP из разрешённых маршрутов.")
+            else:
+                hints.append("Адресная проверка ViPNet временно недоступна.")
         message += " " + (" ".join(hints) or "Часть активных проверок цели недоступна или пока без профиля.")
     return ("queued", message)
 

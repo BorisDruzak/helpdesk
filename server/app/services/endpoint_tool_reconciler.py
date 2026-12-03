@@ -74,10 +74,11 @@ class EndpointToolReconciler:
 
     async def project(self, run):
         if getattr(run, "actor_id", None) == CATALOG_DIAGNOSTIC_ACTOR and not run.remote_ref:
-            from diagnostics.providers.catalog_diagnostics import verify_automatic_tool_target
+            from diagnostics.providers.catalog_diagnostics import automatic_tool_target_error
 
-            if not await verify_automatic_tool_target(run, self.sessions):
-                return ToolRunProjection("failed", error_code="endpoint_device_changed")
+            target_error = await automatic_tool_target_error(run, self.sessions)
+            if target_error:
+                return ToolRunProjection("failed", error_code=target_error)
         device = EndpointDeviceRef(external_id=run.device_ref)
         request = run.request
         key = remote_tool_key(request.kind, run.run_id)

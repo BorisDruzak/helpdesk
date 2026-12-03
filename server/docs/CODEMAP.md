@@ -33,6 +33,9 @@
   exact hostname match. Unknown targets use the control profiles and WAN status.
   Direct website entries schedule a separate Helpdesk control probe alongside
   the site probe.
+  The ViPNet resource entry accepts one IPv4 from the confirmed problem answer.
+  The provider checks it against the configured protected route prefixes and
+  dispatches an exact pinned `route.get` recipe with one declared input.
   `diagnostics/providers/catalog_diagnostics.py` verifies the
   Registry binding and creates Endpoint tool intents independently of UI_VPN
   monitor reads. `diagnostics/catalog_endpoint_evidence.py` projects terminal

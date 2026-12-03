@@ -21,6 +21,7 @@ _LABELS = {
 _SOFTWARE_LABELS = {key: name for steps in CATALOG_SOFTWARE_CHECKS.values() for key, name in steps}
 _FAILURES = {
     "endpoint_device_changed": "Привязка рабочего места изменилась.",
+    "endpoint_vipnet_target_changed": "IP ресурса ViPNet или разрешённые маршруты изменились до запуска.",
     "endpoint_unavailable": "Endpoint Platform недоступен.",
     "endpoint_result_expired": "Срок хранения результата Endpoint истёк.",
     "device_offline": "Агент вне сети.",
@@ -96,7 +97,7 @@ def _summarize(run, projection):
                 text = "имя разрешается" if fact["address_count"] else "адрес не найден"
             elif capability == "route.get":
                 transport_only = True
-                text = "ОС выбрала исходный адрес для контрольной цели. Доступность ресурса проверяется отдельно"
+                text = "ОС выбрала исходный адрес. Доступность ресурса проверяется отдельно"
             elif capability == "https.head":
                 http_status = fact["http_status"]
                 endpoint_root_response = (
@@ -139,6 +140,8 @@ def _summarize(run, projection):
             else:
                 text = "получен результат"
             label = _LABELS.get(capability, "Проверка")
+            if capability == "route.get" and (target := getattr(run.request, "inputs", {}).get("target_ipv4")):
+                label += f" до {target}"
             if capability == "peripheral.summary" and fact.get("kind") in PERIPHERAL_LABELS:
                 label = PERIPHERAL_LABELS[fact["kind"]]
             if capability == "software.find" and recipe is not None:

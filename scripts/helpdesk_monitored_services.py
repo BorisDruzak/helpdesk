@@ -34,6 +34,8 @@ def build_definitions(source):
         definition["process_binding"]["request_template_key"] = ""
         request = next(block for block in definition["blocks"] if block["id"] == "request")
         request.update(title="Опишите проблему", fields=deepcopy(DETAILS))
+        if key == "monitored_vipnet":
+            request["fields"][0]["help_text"] += " Если известен IP недоступного ресурса, укажите его."
         definition["entry_points"] = [
             {"key": entry, "title": f"{title}. {symptom}", "description": "Укажите, где и когда возникла проблема.",
              "reported_symptom": symptom, "synonyms": aliases, "enabled": True, "visibility": "public",

@@ -822,6 +822,57 @@ def test_vipnet_uses_a_fixed_route_and_keeps_central_observation(entry, addition
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("details", "approved", "expected"), [
+    ("Не открывается 10.24.20.42", "10.24.20.0/24", "10.24.20.42"),
+    ("Не открывается 10.24.21.42", "10.24.20.0/24", None),
+    ("10.24.20.42 или 10.24.20.43", "10.24.20.0/24", None),
+    ("Не открывается 10.24.20.42", "", None),
+    ("Не открывается 10.24.20.42", "0.0.0.0/0", None),
+])
+async def test_vipnet_resource_uses_one_ipv4_inside_approved_routes(tmp_path, monkeypatch, details, approved, expected):
+    profile = "vipnet_resource"
+    production = build_plan("production")
+    pin = production["helpdesk_profiles"][profile]
+    item = next(module for module in production["modules"] if module["recipe"]["module_key"] == pin["module_key"])
+    manifest = ModuleVersionViewV1.model_validate({**item, "module_key": pin["module_key"], "state": "published"})
+    pins = tmp_path / "recipes.json"
+    pins.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", str(pins))
+    monkeypatch.setenv("HELPDESK_CATALOG_VIPNET_ROUTE_CIDRS", approved)
+    modules = SimpleNamespace(read_module_version=AsyncMock(return_value=manifest))
+    offering, = [code for code, entries in _PROFILES.items() if entries.get("resource", [None, None])[1] == "vipnet"]
+    problem = ticket(offering, "resource")
+    problem.custom_fields["request_scenario"]["answers"] = {"request_details": details}
+
+    requests, _incomplete = await catalog_diagnostics._recipe_intents(modules, scenario_check_plan(problem))
+    resource = requests.get("recipe:" + profile)
+    if expected is None:
+        assert resource is None
+        modules.read_module_version.assert_not_awaited()
+    else:
+        assert resource.inputs == {"target_ipv4": expected}
+        assert [step.capability for step in resource.recipe.steps] == ["route.get"]
+
+
+@pytest.mark.asyncio
+async def test_vipnet_resource_dispatch_rejects_an_ip_removed_from_scope(monkeypatch):
+    offering, = [code for code, entries in _PROFILES.items() if entries.get("resource", [None, None])[1] == "vipnet"]
+    problem = ticket(offering, "resource")
+    problem.endpoint_device_ref = "test-endpoint"
+    problem.custom_fields["request_scenario"]["answers"] = {"request_details": "10.24.20.42"}
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    session.get.return_value = problem
+    run = SimpleNamespace(
+        ticket_id="test-ticket", device_ref="test-endpoint", caller_key="scenario:recipe:vipnet_resource",
+        request=SimpleNamespace(inputs={"target_ipv4": "10.24.20.42"}),
+    )
+    monkeypatch.setenv("HELPDESK_CATALOG_VIPNET_ROUTE_CIDRS", "10.24.21.0/24")
+    error = await catalog_diagnostics.automatic_tool_target_error(run, lambda: session)
+    assert error == "endpoint_vipnet_target_changed"
+
+
+@pytest.mark.asyncio
 async def test_vipnet_recipe_is_a_fixed_route_selection_without_a_service_request(tmp_path, monkeypatch):
     staging = build_plan("staging", include_https_head=True)
     production = build_plan("production", include_https_head=True)

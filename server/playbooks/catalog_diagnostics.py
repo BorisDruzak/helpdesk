@@ -116,6 +116,13 @@ CATALOG_INTERNAL_SERVICE_TCP = {
 CATALOG_ROUTE_PROBES = {
     "vipnet": {"target": "172.20.59.1", "port": 443, "family": "ipv4", "timeout_ms": 3000},
 }
+VIPNET_RESOURCE_INPUT = "target_ipv4"
+VIPNET_RESOURCE_ROUTE_PARAMS = {
+    "target": {"kind": "input", "name": VIPNET_RESOURCE_INPUT},
+    "port": {"kind": "literal", "value": 443},
+    "family": {"kind": "literal", "value": "ipv4"},
+    "timeout_ms": {"kind": "literal", "value": 3000},
+}
 CATALOG_RECIPE_TITLES = {
     "network_control": "Внутренний контрольный адрес Helpdesk",
     "network_local": "Внутренний доступ к Helpdesk",
@@ -148,6 +155,7 @@ CATALOG_RECIPE_TITLES.update({
     "file_antares": "Доступность SMB-порта сервера Antares",
     "file_department": "Доступность SMB-порта сервера Fileserver",
     "vipnet": "Выбор маршрута ОС до контрольного адреса ViPNet",
+    "vipnet_resource": "Выбор маршрута ОС до указанного ресурса ViPNet",
     "eis": "Доступность публичного портала ЕИС",
     "budget_planning": "Доступность бюджетного планирования",
     "budget_registration": "Доступность регистрации в Электронном бюджете",
@@ -295,6 +303,16 @@ class ScenarioCheckPlan:
     network: bool
     recipe_profiles: tuple[str, ...]
     monitor: tuple[str, str] | None
+    vipnet_resource_ipv4: str | None = None
+
+
+def _reported_vipnet_ipv4(scenario):
+    answers = scenario.get("answers")
+    details = answers.get("request_details") if isinstance(answers, dict) else None
+    if not isinstance(details, str) or len(details) > 4096:
+        return None
+    candidates = set(re.findall(r"(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![\w.])", details))
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 
 def scenario_check_plan(ticket, fields=None):
@@ -395,7 +413,8 @@ def scenario_check_plan(ticket, fields=None):
         monitor = None
     if signals == ["NONE"]:
         monitor = None
-    return ScenarioCheckPlan(tuple(signals), profiles, network, tuple(recipes), monitor)
+    vipnet_ipv4 = _reported_vipnet_ipv4(scenario) if "vipnet_resource" in recipes else None
+    return ScenarioCheckPlan(tuple(signals), profiles, network, tuple(recipes), monitor, vipnet_ipv4)
 
 
 def catalog_diagnostic_playbook():
