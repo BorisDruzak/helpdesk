@@ -115,7 +115,8 @@ def _summarize(run, projection):
                 if detail:
                     text += f", {detail}"
             elif capability == "service.status":
-                state = fact["service"]["state"]
+                service = fact["service"]
+                state = "not_found" if service.get("installed") is False else service["state"]
                 attention |= state != "running"
                 text = _PRINT_SERVICE_STATES.get(state, "состояние неизвестно")
             elif capability == "printer.list":

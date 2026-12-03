@@ -386,11 +386,16 @@ def test_software_evidence_reports_machine_inventory_without_exporting_its_match
     assert "untrusted inventory payload" not in summary
 
 
-def test_print_evidence_warns_about_a_stopped_spooler_and_paused_jobs():
+@pytest.mark.parametrize(("installation", "service_text"), [
+    ({}, "остановлена"),
+    ({"installed": True}, "остановлена"),
+    ({"installed": False}, "отсутствует"),
+])
+def test_print_evidence_distinguishes_a_missing_or_stopped_spooler(installation, service_text):
     run = SimpleNamespace(request=SimpleNamespace(kind="module"))
     projection = SimpleNamespace(status="succeeded", safe_result={"steps": [
         {"capability": "service.status", "status": "succeeded", "safe_result": {
-            "status": "succeeded", "service": {"service_key": "print_service", "state": "stopped"},
+            "status": "succeeded", "service": {"service_key": "print_service", "state": "stopped", **installation},
         }},
         {"capability": "printer.list", "status": "succeeded", "safe_result": {
             "status": "succeeded", "printers": [],
@@ -401,7 +406,7 @@ def test_print_evidence_warns_about_a_stopped_spooler_and_paused_jobs():
     ]})
     status, summary = _summarize(run, projection)
     assert status == "warning"
-    assert "остановлена" in summary and "обнаружено 0" in summary and "приостановлено 1" in summary
+    assert service_text in summary and "обнаружено 0" in summary and "приостановлено 1" in summary
 
 
 @pytest.mark.asyncio

@@ -38,6 +38,8 @@
   monitor reads. `diagnostics/catalog_endpoint_evidence.py` projects terminal
   automatic Endpoint results onto the operating ticket. The webapp diagnostics
   panel renders scenario summaries and terminal results from the ticket overview.
+  Printing evidence reports a missing service separately from a stopped one and
+  retains any printer and queue counts returned by the agent.
   The tool reconciler can use an unchanged provider snapshot only when its
   device and profile match and the observation time equals collection completion.
   `scripts/plan_catalog_agent_network_recipes.py` prepares bounded network,
