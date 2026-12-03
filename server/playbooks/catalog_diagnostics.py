@@ -91,6 +91,7 @@ _WAN = {
 _PUBLIC_PORTAL_PROBES = {
     "eis": ("www.zakupki.gov.ru", 443),
     "max": ("web.max.ru", 443),
+    "vkteams": ("myteam.mail.ru", 443),
 }
 CATALOG_FIXED_SERVICE_HOSTS = {
     "endpoint": ("endpoint.sosnadmin.local", 443),
@@ -118,6 +119,7 @@ CATALOG_RECIPE_TITLES = {
     "gis": "Доступность ГИСОГД",
     "mail": "Доступность веб-почты Mail",
     "max": "Доступность веб-версии MAX",
+    "vkteams": "Доступность узла VK Teams",
 }
 HTTPS_RECIPE_PROFILES = frozenset(CATALOG_RECIPE_TITLES) - {"network_name_resolution"}
 CATALOG_RECIPE_TITLES.update({
@@ -288,6 +290,9 @@ def scenario_check_plan(ticket, fields=None):
         website = _reported_site_profile(offering, entry, scenario, _BUDGET_SITE_PROFILES)
         recipes.extend(("network_control", website or "budget"))
         monitor = _MONITORS[website] if website else ("wan", "central")
+    elif network and source == "esed":
+        recipes.extend(("network_control", "esed"))
+        monitor = ("wan", "central")
     elif network and (source in CATALOG_INTERNAL_SERVICE_TCP or source in CATALOG_FIXED_SERVICE_HOSTS):
         recipes.extend(("network_control", source))
         if source in _PUBLIC_PORTAL_PROBES:

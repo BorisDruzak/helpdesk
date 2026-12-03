@@ -245,7 +245,7 @@ def test_diagnostics_preserves_independent_control_for_internal_service(scenario
     assert plan.monitor == ("services", monitor)
 
 
-@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 13)])
+@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 14)])
 def test_https_profiles_add_independent_fixed_probes(environment, count):
     baseline = build_plan(environment)
     extended = build_plan(environment, include_https_head=True)
@@ -444,6 +444,9 @@ async def test_print_recipe_rejects_another_service_even_if_its_digest_matches(t
     (("scan_share", "peripheral_imaging"), ("peripheral_imaging", "network_control", "network_control_https"),
      ("scan_share", "peripheral_imaging", "network_control", "network_control_https"),
      ("peripheral_imaging", "network_control", "network_control_https"), True),
+    (("network_control", "esed", "software_crypto"), ("network_control", "software_crypto"),
+     ("network_control", "esed", "software_crypto", "network_control_https"),
+     ("network_control", "software_crypto"), True),
 ])
 async def test_unavailable_site_recipe_keeps_independent_control_check(
     monkeypatch, profiles, available, attempts, selected, incomplete,
@@ -584,6 +587,7 @@ def test_endpoint_root_response_reports_transport_without_claiming_service_healt
     ("budget_certificate", "sobi.cert.roskazna.ru", 443, ["dns.resolve", "tcp.connect"]),
     ("eis", "www.zakupki.gov.ru", 443, ["dns.resolve", "tcp.connect"]),
     ("max", "web.max.ru", 443, ["dns.resolve", "tcp.connect"]),
+    ("vkteams", "myteam.mail.ru", 443, ["dns.resolve", "tcp.connect"]),
 ])
 async def test_registered_service_recipe_uses_its_own_host_and_port(
     tmp_path, monkeypatch, profile, target, number, capabilities,
@@ -685,8 +689,11 @@ def test_budget_signature_uses_workstation_context_without_a_network_probe():
     ("max", "notify", ("software_browser",)),
     ("max", "screen", ("peripheral_display", "peripheral_audio")),
     ("max", "invite", ()),
+    ("vkteams", "unreachable", ()),
+    ("vkteams", "login", ()),
+    ("vkteams", "call", ("peripheral_audio", "peripheral_camera")),
 ])
-def test_eis_and_max_check_their_official_portal_and_independent_wan(source, entry, additional):
+def test_public_service_scenarios_check_their_portal_and_independent_wan(source, entry, additional):
     offering, = [code for code, entries in _PROFILES.items() if entry in entries and entries[entry][1] == source]
     problem = ticket(offering, entry)
     problem.custom_fields["request_scenario"]["answers"] = {"request_details": "https://untrusted.invalid/"}
@@ -695,7 +702,7 @@ def test_eis_and_max_check_their_official_portal_and_independent_wan(source, ent
     assert plan.monitor == ("wan", "central")
 
 
-def test_only_max_adds_https_when_eis_has_no_verified_linux_tls_profile():
+def test_max_adds_https_when_eis_has_no_verified_linux_tls_profile():
     production = build_plan("production", include_https_head=True)
     assert {"eis", "max", "max_https"} <= production["helpdesk_profiles"].keys()
     assert "eis_https" not in production["helpdesk_profiles"]
@@ -709,6 +716,7 @@ def test_only_max_adds_https_when_eis_has_no_verified_linux_tls_profile():
 @pytest.mark.parametrize(("address", "profile"), [
     ("https://www.zakupki.gov.ru/", "eis"),
     ("https://web.max.ru/", "max"),
+    ("https://myteam.mail.ru/webim/", "vkteams"),
 ])
 def test_generic_website_scenario_uses_confirmed_public_portals(address, profile):
     problem = ticket("other.map_ddc2f7fc64d8089319e2e41525142990", "business_system")
@@ -723,3 +731,24 @@ def test_max_rights_and_contacts_do_not_run_external_probes(entry):
     offering, = [code for code, entries in _PROFILES.items() if entry in entries and entries[entry][1] == "max"]
     plan = scenario_check_plan(ticket(offering, entry))
     assert plan.signals == ("NONE",) and not plan.recipe_profiles and plan.monitor is None
+
+
+def test_vk_teams_uses_the_messenger_origin_for_https():
+    production = build_plan("production", include_https_head=True)
+    pin = production["helpdesk_profiles"]["vkteams_https"]
+    module = next(item for item in production["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    step, = module["recipe"]["steps"]
+    assert step["capability"] == "https.head"
+    assert step["parameters"]["target"] == {"kind": "literal", "value": "myteam.mail.ru"}
+
+
+def test_esed_keeps_independent_network_controls_until_a_portal_is_registered():
+    offering, = [code for code, entries in _PROFILES.items() if entries.get("login", [None, None])[1] == "esed"]
+    for entry, (signals, _) in _PROFILES[offering].items():
+        problem = ticket(offering, entry)
+        problem.custom_fields["request_scenario"]["answers"] = {"request_details": "https://esed.gov74.ru/"}
+        plan = scenario_check_plan(problem)
+        assert plan.recipe_profiles[:2] == ("network_control", "esed")
+        assert ("software_crypto" in plan.recipe_profiles) == ("SIGN" in signals)
+        assert plan.monitor == ("wan", "central")
+    assert "esed" not in build_plan("production", include_https_head=True)["helpdesk_profiles"]

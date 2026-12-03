@@ -35,6 +35,11 @@ _MISSING = ("skipped", "Для обращения нет действующей 
 _NETWORK_STEPS = {"dns.resolve", "tcp.connect", "route.get"}
 _PRINTER_STEPS = {"service.status", "printer.list", "printer.status", "printer.queue.summary"}
 _LOCAL_PROFILES = {"printer", *CATALOG_SOFTWARE_CHECKS, *CATALOG_PERIPHERAL_CHECKS}
+_PROFILE_HINTS = {
+    "scan_share": "Для проверки рабочей папки сканирования нужен её настроенный профиль.",
+    "budget": "Для адресной проверки нужен адрес подпортала Электронного бюджета.",
+    "esed": "Для адресной проверки ЕСЭД74 нужен подтверждённый адрес системы.",
+}
 
 
 async def _run_source(check):
@@ -225,12 +230,9 @@ async def _queue_endpoint(ticket_id, plan, sessions):
                                           device_ref=device.external_id, caller_key=f"scenario:{key}")
     message = "Проверки агента поставлены в очередь. Результаты появятся в истории инструментов Endpoint."
     if incomplete:
-        if "scan_share" in plan.recipe_profiles and "recipe:scan_share" not in recipes:
-            message += " Для проверки рабочей папки сканирования нужен её настроенный профиль."
-        elif "budget" in plan.recipe_profiles and "recipe:budget" not in recipes:
-            message += " Для адресной проверки нужен адрес подпортала Электронного бюджета."
-        else:
-            message += " Часть активных проверок цели недоступна или пока без профиля."
+        hints = [_PROFILE_HINTS[profile] for profile in plan.recipe_profiles
+                 if profile in _PROFILE_HINTS and f"recipe:{profile}" not in recipes]
+        message += " " + (" ".join(hints) or "Часть активных проверок цели недоступна или пока без профиля.")
     return ("queued", message)
 
 
