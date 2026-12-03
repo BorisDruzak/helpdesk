@@ -178,6 +178,25 @@ async def test_web_session_login_sets_http_only_cookie(monkeypatch, role, vk_tea
     assert "SameSite=Lax" in set_cookie
 
 
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_ticket_email_consent_requirement_preserves_support_login(monkeypatch):
+    monkeypatch.setenv("KOORDINATA_MAIL_REQUIRE_LOGIN_CONSENT", "1")
+    monkeypatch.setattr(session_handlers_module.AuthService, "authenticate", AsyncMock(return_value=(True, "support")))
+    monkeypatch.setattr(session_handlers_module.AuthService, "generate_ui_token", AsyncMock(return_value="issued-ui-token"))
+    eligibility = AsyncMock(side_effect=AssertionError("Support login must not consult requester mail settings"))
+    monkeypatch.setattr(session_handlers_module, "eligible_account", eligibility)
+
+    app = web.Application()
+    app["state"] = SimpleNamespace(users={})
+    app[session_handlers_module.MAIL_CONFIG_KEY] = SimpleNamespace(ticket_mail=True)
+    setup_routes(app)
+    async with TestClient(TestServer(app)) as client:
+        response = await client.post("/api/web/session/login", json={"login": "mail-scope-support", "password": "secret"})
+        assert response.status == 200 and response.cookies[WEB_SESSION_COOKIE_NAME]
+    eligibility.assert_not_awaited()
+
+
 class _FakeSessionContext:
     async def __aenter__(self):
         return object()

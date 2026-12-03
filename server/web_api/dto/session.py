@@ -12,6 +12,7 @@ class WebSessionCapabilities(BaseModel):
     inventory_invitation_enabled: bool | None = None
     vk_teams_enabled: bool | None = None
     mail_recovery_enabled: bool | None = None
+    ticket_email_login_consent_required: bool | None = None
 
 
 class WebSessionPayload(BaseModel):
@@ -36,6 +37,7 @@ class WebSessionLoginRequest(BaseModel):
     login: str
     password: str
     expected_role: str | None = None
+    ticket_email_consent: bool = Field(default=False, strict=True)
 
 
 class WebSessionRegisterRequest(BaseModel):

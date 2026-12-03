@@ -48,6 +48,10 @@ def ticket_mail_enabled() -> bool:
     return enabled() and os.getenv("KOORDINATA_MAIL_TICKETS") == "1"
 
 
+def ticket_email_login_consent_required(config: MailConfig | None) -> bool:
+    return os.getenv("KOORDINATA_MAIL_REQUIRE_LOGIN_CONSENT") == "1" and config is not None and config.ticket_mail
+
+
 def _credential(name: str, environment: str) -> str:
     if directory := os.getenv("CREDENTIALS_DIRECTORY"):
         try:
