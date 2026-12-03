@@ -303,7 +303,7 @@ export function TicketPassportPanel({
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">Кандидаты доказательств</p>
             <p className="mt-2 text-sm text-slate-600">
-              Источники из worklog, согласований, чата, операций и observer trace, которые можно привязать к паспорту.
+              Рабочие записи, согласования, сообщения и операции, которые можно привязать к паспорту.
             </p>
           </div>
           <Badge tone={candidates?.candidates.length ? "info" : "neutral"}>{candidates?.candidates.length ?? 0}</Badge>

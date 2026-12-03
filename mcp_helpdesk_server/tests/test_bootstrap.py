@@ -13,8 +13,8 @@ def test_configure_paths_adds_repo_and_server_roots() -> None:
 
     assert str(repo) in sys.path
     assert str(server) in sys.path
-    assert repo.name == "pc_client"
-    assert server.name == "server"
+    assert (repo / "mcp_helpdesk_server" / "bootstrap.py").is_file()
+    assert server == repo / "server"
 
 
 @pytest.mark.asyncio

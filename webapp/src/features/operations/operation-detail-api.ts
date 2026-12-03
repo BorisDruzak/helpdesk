@@ -83,9 +83,9 @@ function linksForOperation(operation: OperationDetail): OperationDetailPayload["
   return {
     device_operations: operation.device_id ? "/app/admin/registry" : null,
     observer: operation.trace_id
-      ? `/app/admin/observer?trace_id=${encodeURIComponent(operation.trace_id)}`
+      ? `/app/admin/settings/observer?trace_id=${encodeURIComponent(operation.trace_id)}`
       : operation.operation_id
-        ? `/app/admin/observer?operation_id=${encodeURIComponent(operation.operation_id)}`
+        ? `/app/admin/settings/observer?operation_id=${encodeURIComponent(operation.operation_id)}`
         : null,
     ticket: operation.ticket_id ? `/app/tickets/${encodeURIComponent(operation.ticket_id)}` : null,
   };

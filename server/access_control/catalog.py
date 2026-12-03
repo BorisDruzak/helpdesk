@@ -17,6 +17,7 @@ class PermissionDefinition:
 ROLE_LABELS: dict[str, str] = {
     "admin": "Администратор",
     "support": "Поддержка",
+    "manager": "Руководитель",
     "auditor": "Аудитор",
     "user": "Пользователь",
     "agent": "Агент",
@@ -44,6 +45,27 @@ PERMISSION_CATALOG: tuple[PermissionDefinition, ...] = (
         "Authenticated requester workspace /app/requester.",
         "workspaces",
         "Workspaces",
+    ),
+    PermissionDefinition(
+        "workspace.management.view",
+        "Открывать кабинет руководителя",
+        "Рабочая область для контроля заявок, отчётов и подготовки услуг.",
+        "workspaces",
+        "Рабочие области",
+    ),
+    PermissionDefinition(
+        "reports.view",
+        "Смотреть отчёты",
+        "Просмотр операционных показателей Helpdesk.",
+        "reports",
+        "Отчёты",
+    ),
+    PermissionDefinition(
+        "service.catalog.author",
+        "Создавать черновики услуг",
+        "Подготовка черновика для Студии услуг.",
+        "services",
+        "Услуги",
     ),
     PermissionDefinition(
         "requester.ticket.view",
@@ -365,6 +387,7 @@ ROLE_DEFAULTS: dict[str, frozenset[str]] = {
     "support": frozenset(
         {
             "workspace.support.view",
+            "reports.view",
             "settings.view",
             "ticket.queue.view",
             "ticket.detail.view",
@@ -382,6 +405,15 @@ ROLE_DEFAULTS: dict[str, frozenset[str]] = {
             "monitoring.zabbix.view",
             "observer.trace.view",
             "control.server.view",
+        }
+    ),
+    "manager": frozenset(
+        {
+            "workspace.management.view",
+            "service.catalog.author",
+            "reports.view",
+            "ticket.queue.view",
+            "ticket.detail.view",
         }
     ),
     "auditor": frozenset(
@@ -448,6 +480,8 @@ def get_available_workspaces(actor_role: str | None) -> list[str]:
         workspaces.append("support")
     if "workspace.requester.view" in permissions:
         workspaces.append("requester")
+    if "workspace.management.view" in permissions:
+        workspaces.append("management")
     return workspaces
 
 

@@ -488,9 +488,16 @@ from web_api.registry_handlers import (
     handle_web_admin_registry,
 )
 from web_api.reports_handlers import handle_web_reports_summary
+from web_api.management_handlers import (
+    handle_management_service_create,
+    handle_management_services,
+    handle_management_ticket,
+    handle_management_tickets,
+)
 from web_api.settings_handlers import handle_web_settings_payload, handle_web_settings_workflow_profiles_put
 from web_api.realtime_handlers import handle_web_realtime_bootstrap
 from web_api.ai_integration_handlers import handle_ai_integration_mcp_status
+from tech.system_status import handle_tech_system_status
 from tech.handlers import (
     handle_observer_settings_get,
     handle_observer_settings_patch,
@@ -752,6 +759,7 @@ def setup_routes(app: web.Application) -> None:
         web.get('/api/web/admin/observer/degradations', handle_tech_degradations_search),
         web.post('/api/web/admin/observer/traces/rebuild', handle_tech_traces_rebuild),
         web.get('/api/web/admin/tech/overview', handle_tech_overview),
+        web.get('/api/web/admin/tech/status', handle_tech_system_status),
         web.get('/api/web/admin/tech/snapshot', handle_tech_snapshot),
         web.get('/api/web/admin/tech/locate', handle_tech_locate),
         web.get('/api/web/admin/tech/alerts', handle_tech_alerts),
@@ -1007,6 +1015,10 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/change-policies/save', handle_web_change_policies_save),
         web.post('/api/web/change-policies/effective-preview', handle_web_change_policies_preview),
         web.get('/api/web/reports/summary', handle_web_reports_summary),
+        web.get('/api/web/management/tickets', handle_management_tickets),
+        web.get('/api/web/management/tickets/{ticket_id}', handle_management_ticket),
+        web.get('/api/web/management/services', handle_management_services),
+        web.post('/api/web/management/services', handle_management_service_create),
         web.get('/api/web/settings', handle_web_settings_payload),
         web.put('/api/web/settings/workflow_profiles', handle_web_settings_workflow_profiles_put),
         web.get('/api/web/notifications', handle_notifications_list),

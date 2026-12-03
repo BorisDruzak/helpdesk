@@ -522,7 +522,7 @@ describe("appRoutes", () => {
     expect(screen.queryByRole("link", { name: /Устройства/ })).not.toBeInTheDocument();
   });
 
-  it("renders /app/admin as the admin center for admin session", async () => {
+  it("renders system status as the admin landing page", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
 
@@ -537,8 +537,12 @@ describe("appRoutes", () => {
         return jsonResponse({ status: "ok", unread_count: 0 });
       }
 
-      if (url.endsWith("/api/web/admin/connection-requests")) {
-        return jsonResponse({ status: "success", data: { connection_requests: [] } });
+      if (url.endsWith("/api/web/admin/tech/status")) {
+        return jsonResponse({
+          generated_at: "2026-12-03T08:00:00Z",
+          resources: { cpu_count: 4, load: [0.5, 0.6, 0.7], memory: null, disk: null },
+          services: { helpdesk: "ok", postgresql: "ok", observer: "unknown" },
+        });
       }
 
       throw new Error(`Unexpected fetch: ${url}`);
@@ -546,9 +550,13 @@ describe("appRoutes", () => {
 
     renderApp(["/app/admin"], fetchMock as typeof fetch);
 
-    expect(await screen.findByRole("heading", { name: "Центр администрирования" })).toBeInTheDocument();
-    expect(await screen.findByRole("link", { name: /Устройства/ })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Тикеты/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Состояние системы" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Устройства$/ })).not.toBeInTheDocument();
+    const adminMobileNav = screen.getByRole("navigation", { name: "Разделы администрирования" });
+    expect(within(adminMobileNav).getByRole("link", { name: "Состояние" })).toHaveAttribute("aria-current", "page");
+    expect(within(adminMobileNav).getByRole("link", { name: "Техническая поддержка" })).toHaveAttribute("href", "/app/admin/users");
+    expect(within(adminMobileNav).getByRole("link", { name: "Услуги" })).toHaveAttribute("href", "/app/admin/request-template-studio");
+    expect(within(adminMobileNav).getByRole("link", { name: "Настройки" })).toHaveAttribute("href", "/app/admin/settings/status");
   });
 
   it("opens Capability Studio for admin users", async () => {
@@ -681,9 +689,11 @@ describe("appRoutes", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
-    renderApp(["/app/admin/tech"], fetchMock as typeof fetch);
+    const { router } = renderApp(["/app/admin/tech#diagnostics"], fetchMock as typeof fetch);
 
     expect(await screen.findByRole("heading", { name: "Техпанель стенда" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/app/admin/settings/tech");
+    expect(router.state.location.hash).toBe("#diagnostics");
     expect(await screen.findByText("BLOCKED")).toBeInTheDocument();
     expect(await screen.findByText("PostgreSQL недоступен")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Логи и сигналы/ })).toBeInTheDocument();
@@ -732,15 +742,44 @@ describe("appRoutes", () => {
         });
       }
 
+      if (url.endsWith("/api/web/session/capabilities")) {
+        return jsonResponse({ status: "success", data: { self_registration_enabled: false, mail_recovery_enabled: false } });
+      }
+
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
-    renderApp(["/app/admin/ai-integration"], fetchMock as typeof fetch);
+    const { router } = renderApp(["/app/admin/ai-integration"], fetchMock as typeof fetch);
 
     expect(await screen.findByRole("heading", { name: "Интеграция ИИ" })).toBeInTheDocument();
     expect(await screen.findByText("helpdesk-server-debug")).toBeInTheDocument();
     expect(await screen.findByText("debug_readonly")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/web/admin/ai-integration/mcp", { credentials: "same-origin" });
+    expect(router.state.location.pathname).toBe("/app/admin/settings/integrations/mcp");
+    const integrations = screen.getByRole("navigation", { name: "Каналы интеграции" });
+    expect(within(integrations).getByRole("link", { name: "MCP" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(within(integrations).getByRole("link", { name: "Почта" }));
+    expect(await screen.findByRole("heading", { name: "Почта" })).toBeInTheDocument();
+    expect(await screen.findByText("Почтовое восстановление отключено")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/app/admin/settings/integrations/mail");
+  });
+
+  it.each([
+    ["/app/admin/inventory", ""],
+    ["/app/admin/device?device=old-device", ""],
+    ["/app/admin/inventory-invitations", "?action=invitation"],
+  ])("moves legacy path %s into the Users workspace", async (path, search) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/api/web/session/me")) {
+        return jsonResponse({ status: "success", data: createAdminSession() });
+      }
+      return jsonResponse({ status: "error", error: "Fixture has no registry" }, 503);
+    });
+    const { router } = renderApp([path], fetchMock as typeof fetch);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/app/admin/users");
+      expect(router.state.location.search).toBe(search);
+    });
   });
 
   it("renders the requester shell with Russian navigation for a single-workspace user", async () => {

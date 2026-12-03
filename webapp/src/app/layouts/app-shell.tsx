@@ -11,6 +11,7 @@ import {
 } from "../navigation";
 import { AppSidebar } from "../../components/shell/app-sidebar";
 import { AppTopbar } from "../../components/shell/app-topbar";
+import { AdminMobileNavigation } from "../../components/shell/admin-mobile-navigation";
 import "../../components/shell/requester-shell.css";
 import { DomainTabs } from "../../components/shell/domain-tabs";
 import { useSession } from "../../features/auth/session-provider";
@@ -36,6 +37,10 @@ function deriveRoleLabel(value: string | null | undefined) {
 
   if (role === "support") {
     return "Поддержка";
+  }
+
+  if (role === "manager") {
+    return "Руководитель";
   }
 
   if (role === "user" || role === "requester") {
@@ -104,6 +109,7 @@ export function AppShell({ children }: AppShellProps) {
   const { logout, session } = useSession();
   const hasSupport = hasWorkspaceAccess(session, "support");
   const hasAdmin = hasWorkspaceAccess(session, "admin");
+  const hasManagement = hasWorkspaceAccess(session, "management");
   const hasRequester = hasWorkspaceAccess(session, "requester");
   const isTicketWorkspaceRoute = /^\/app\/tickets(?:\/[^/]+)?\/?$/.test(location.pathname);
   const isRequesterChatRoute = /^\/app\/requester\/tickets\/[^/]+\/?$/.test(location.pathname);
@@ -136,7 +142,8 @@ export function AppShell({ children }: AppShellProps) {
   const workspaceOptions = [
     hasRequester ? { label: "Кабинет пользователя", value: "requester" } : null,
     hasSupport ? { label: "Поддержка", value: "support" } : null,
-    hasAdmin ? { label: "Администрирование", value: "admin" } : null
+    hasAdmin ? { label: "Администрирование", value: "admin" } : null,
+    hasManagement ? { label: "Руководитель", value: "management" } : null
   ].filter(Boolean) as Array<{ label: string; value: string }>;
 
   const workspaceValue = currentWorkspace;
@@ -175,6 +182,7 @@ export function AppShell({ children }: AppShellProps) {
           onPinnedChange={handleSidebarPin}
           collapsed={shouldManageSidebar ? adminSidebarCollapsed : false}
           hasAdminAccess={hasAdmin}
+          hasManagementAccess={hasManagement}
           hasRequesterAccess={hasRequester}
           hasSupportAccess={hasSupport}
           onCollapsedChange={handleAdminSidebarCollapsedChange}
@@ -202,6 +210,9 @@ export function AppShell({ children }: AppShellProps) {
               worktimePortalUrl={session?.worktime_portal_url}
               worktimeHandoffEnabled={session?.worktime_handoff_enabled}
             />
+          ) : null}
+          {currentWorkspace === "admin" ? (
+            <AdminMobileNavigation path={location.pathname} permissions={session?.permissions ?? []} />
           ) : null}
 
           <main className={isFullHeightWorkspace ? `flex min-h-0 min-w-0 flex-1 flex-col ${isStudioRoute ? "overflow-y-auto overflow-x-hidden" : "overflow-hidden"}` : `min-w-0 flex-1 ${(/^\/app\/requester\/new\/?$/.test(location.pathname) || /^\/app\/(?:admin\/)?settings\/?$/.test(location.pathname)) ? "overflow-x-clip" : "overflow-x-hidden"} px-4 py-4 md:px-5 md:py-5 xl:px-6 xl:py-6`}>

@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "playwright/test";
-import { endpointContext, endpointDeviceId, registryContext } from "./fixtures/endpoint-context";
+import { endpointContext, registryContext } from "./fixtures/endpoint-context";
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -39,7 +39,7 @@ test("operator shows Endpoint presence and preserves unknown on provider outage"
   const panel = page.getByRole("heading", { name: "Устройство и агент", exact: true }).locator("..");
   await expect(panel).toBeVisible();
   await expect(panel.getByText("Windows fixture", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "Открыть карточку устройства", exact: true })).toHaveAttribute("href", `/app/admin/device?device=${endpointDeviceId}`);
+  await expect(panel.getByRole("link", { name: "Открыть Endpoint Console", exact: true })).toHaveAttribute("href", "https://endpoint.sosnadmin.local/admin");
   await expect(panel.getByText("В сети", {exact:true})).toBeVisible();
   await expect(panel.getByText("Версия агента", {exact:true})).toBeVisible();
   await expect(panel.getByText("Версия загрузчика", {exact:true})).toBeVisible();
@@ -49,7 +49,7 @@ test("operator shows Endpoint presence and preserves unknown on provider outage"
   await page.reload();
   await expect(panel.getByText("Контекст устройства временно недоступен", { exact: true })).toBeVisible();
   await expect(panel.getByText("Неизвестно", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "Открыть карточку устройства", exact: true })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "Открыть Endpoint Console", exact: true })).toHaveAttribute("href", "https://endpoint.sosnadmin.local/admin");
   await expect(panel.getByText("Не в сети", {exact:true})).toHaveCount(0);
   await expect(panel.getByText("Нет данных", {exact:true})).toHaveCount(3);
   await panel.screenshot({ path: testInfo.outputPath("operator-endpoint-unknown-card.png") });

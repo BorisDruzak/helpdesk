@@ -328,7 +328,7 @@ export type SupportTicketDetailPayload = {
       value: string;
     }>;
   } | null;
-  observer: {
+  observer?: {
     ticket_summary_endpoint: string;
     summary: {
       ticket_id: string;
@@ -424,7 +424,7 @@ export type SupportTicketDetailPayload = {
       created_at?: string | null;
       trace_url?: string | null;
     }>;
-  };
+  } | null;
   timeline: Array<{
     message_id: string | null;
     event_id: number | null;

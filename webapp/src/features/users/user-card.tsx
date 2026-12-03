@@ -10,10 +10,12 @@ import { AccountEditor } from "./account-editor";
 import { fetchUserAccounts, type UserAccount } from "./api";
 import { emptyAccount, fieldClass, labelClass, type Person } from "./model";
 import { ProfilePanel } from "./profile-panel";
+import { UserDevicesPanel } from "./user-devices-panel";
 
 type Props = { person: Person; registry: AdminRegistryPayload; summary: AccessSummaryPayload; candidateLogin?: string; accessUnavailable?: boolean; tab?: string; onTabChange: (tab: string) => void };
 const cardTabs = [
   { value: "profile", label: "Профиль" },
+  { value: "devices", label: "Устройства" },
   { value: "account", label: "Учётная запись" },
   { value: "permissions", label: "Права и очереди" },
   { value: "password_reset", label: "Смена пароля" },
@@ -39,6 +41,7 @@ function LoadedUserCard({ person, registry, summary, candidateLogin, accounts, a
     </header>
     <div className="p-5">
       <div hidden={tab !== "profile"}><ProfilePanel person={person} registry={registry} /></div>
+      {tab === "devices" ? <UserDevicesPanel personId={person.person_id} registry={registry} /> : null}
       <div hidden={tab !== "account" && tab !== "permissions"} className="space-y-4">
         {success ? <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">Доступ сохранён</p> : null}
         <label className={labelClass}>{accounts.length > 1 ? "Выберите учётную запись" : "Способ входа"}<select aria-label={accounts.length > 1 ? "Выберите учётную запись" : "Способ входа"} className={fieldClass} value={mode} onChange={(event) => { setMode(event.target.value); setSuccess(false); }}>

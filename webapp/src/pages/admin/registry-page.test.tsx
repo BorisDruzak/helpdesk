@@ -719,7 +719,7 @@ describe("AdminRegistryPage", () => {
   it("uses a bulk dialog with department picker and preview before apply", async () => {
     renderRegistry();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Устройства" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Назначение устройств" }));
     fireEvent.click(await screen.findByLabelText("Выбрать устройство PC-01"));
     fireEvent.click(screen.getByRole("button", { name: "Назначить подразделение" }));
 

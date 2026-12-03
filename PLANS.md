@@ -1,3 +1,28 @@
+# 2026-12-03 — Helpdesk administration and management
+
+- The admin homepage shows host measurements and dependency state. Support
+  administration contains users, registration invitations and registries.
+  Services contains Studio, capabilities and scenarios. Settings contains
+  service settings, Tech Panel, the Observer journal and integrations.
+- Active device associations open from the person's card, with an Endpoint
+  Console link for the fleet. Old standalone URLs lead to the users workspace.
+- The Observer journal and the Server Debug MCP read projected traces using
+  shared filters. The ordinary ticket workspace skips the diagnostic
+  projection. Production release `4769fe43` had a healthy projector and recently
+  persisted traces on 3 December. The connected Codex MCP used a separate
+  database. Target selection and reload are documented in
+  [MCP_SERVER_DEBUG.md](docs/MCP_SERVER_DEBUG.md).
+- The management role has read-only visible ticket progress and reports, and
+  can create a service draft. Migration `170` follows SMTP migration `169`.
+  Unavailable report data returns HTTP 503 with `REPORTS_UNAVAILABLE`.
+- Workspace verification and the web build passed. The focused run passed 142
+  server/MCP and 278 frontend tests. Fifteen Playwright scenarios passed on
+  the isolated browser fixture, including responsive admin and management
+  flows. The Observer smoke used stdio to query a seeded trace and span after
+  upgrading an isolated PostgreSQL database from `169` to `170`.
+- DEV-SCANNER was occupied during the SonarQube attempts. This candidate
+  requires the reviewed release procedure for deployment.
+
 # 2026-12-02 — Координата admin and staging recovery
 
 - Restored the existing Helpdesk staging service after its post-validation stop.

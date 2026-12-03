@@ -9,6 +9,7 @@ import { AccessAuditTab, PermissionCatalogTab, RolesPermissionMatrix } from "../
 import { fetchAccessAudit, fetchAccessCatalog, fetchAccessSummary, type AccessSummaryPayload } from "../../features/access-control/api";
 import { fetchAdminRegistry, type AdminRegistryUiUser } from "../../features/admin/api";
 import { RegistryWorkspace } from "../../features/admin/registry/registry-workspace";
+import { InventoryInvitationsAction } from "../../features/admin/registry/inventory-invitations-action";
 import { CreatePersonDialog } from "../../features/users/create-person-dialog";
 import { UnlinkedAccount } from "../../features/users/unlinked-account";
 import { UserCard } from "../../features/users/user-card";
@@ -24,7 +25,7 @@ async function fetchUsersAccessSummary() {
   return data;
 }
 
-export function AdminUsersPage() {
+export function AdminUsersPage({ canManageInvitations = false }: { canManageInvitations?: boolean } = {}) {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState(params.get("q") ?? "");
@@ -52,7 +53,7 @@ export function AdminUsersPage() {
     setParams((current) => {
       const next = new URLSearchParams(current);
       const reset = cardTab ? null : next.get("choose_for_reset");
-      for (const key of ["person_id", "login", "reset_request", "unmatched_reset", "choose_for_reset", "card_tab"]) next.delete(key);
+      for (const key of ["person_id", "login", "reset_request", "unmatched_reset", "choose_for_reset", "card_tab", "device"]) next.delete(key);
       next.set("person", id);
       next.set("tab", "people");
       if (reset) {
@@ -68,7 +69,7 @@ export function AdminUsersPage() {
     setCandidateLogin(undefined);
     setParams((current) => {
       const next = new URLSearchParams(current);
-      for (const key of ["person", "person_id", "card_tab", "reset_request", "unmatched_reset", "choose_for_reset"]) next.delete(key);
+      for (const key of ["person", "person_id", "card_tab", "reset_request", "unmatched_reset", "choose_for_reset", "device"]) next.delete(key);
       next.set("login", account.user_login);
       next.set("tab", "people");
       return next;
@@ -80,6 +81,7 @@ export function AdminUsersPage() {
     if (personId) next.set("person", personId);
     next.set("card_tab", value);
     next.delete("reset_request");
+    next.delete("device");
     if (value !== "password_reset") next.delete("unmatched_reset");
     return next;
   }, { replace: true });
@@ -92,7 +94,11 @@ export function AdminUsersPage() {
   return <section className="min-w-0 space-y-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-start gap-3"><span className="hidden rounded-xl bg-brand-50 p-2.5 text-brand-700 sm:block"><UsersRound aria-hidden="true" className="h-5 w-5" /></span><div><h1 className="text-2xl font-semibold tracking-tight text-slate-950">Пользователи</h1><p className="mt-1 text-sm text-slate-500">Профили, учётные записи и доступ сотрудников</p></div></div>
-      <div className="flex gap-2"><Button size="sm" variant="outline" leadingIcon={<RefreshCw className="h-4 w-4" />} onClick={() => void refresh()}>Обновить</Button><Button size="sm" leadingIcon={<Plus className="h-4 w-4" />} onClick={() => setCreate(true)}>Добавить пользователя</Button></div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" leadingIcon={<RefreshCw className="h-4 w-4" />} onClick={() => void refresh()}>Обновить</Button>
+        {canManageInvitations ? <InventoryInvitationsAction /> : null}
+        <Button size="sm" leadingIcon={<Plus className="h-4 w-4" />} onClick={() => setCreate(true)}>Добавить пользователя</Button>
+      </div>
     </header>
     <Tabs aria-label="Разделы пользователей" value={tab} items={workspaceTabs} onValueChange={(value) => setParams((current) => { const next = new URLSearchParams(current); next.set("tab", value); return next; }, { replace: true })} />
     {registry.isError || summary.isError || catalog.isError ? <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{summary.isError ? summary.error.message : "Не удалось обновить данные. Показаны ранее загруженные значения, черновики сохранены."}<Button className="ml-2" size="sm" variant="outline" onClick={() => void refresh()}>Повторить</Button></p> : null}

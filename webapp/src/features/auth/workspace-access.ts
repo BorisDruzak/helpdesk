@@ -1,14 +1,16 @@
 import {
   ADMIN_HOME_PATH,
+  MANAGEMENT_HOME_PATH,
   REQUESTER_HOME_PATH,
   SUPPORT_HOME_PATH,
   canAccessNavigationPath,
+  getActiveWorkspace,
   isWorkspacePath,
 } from "../../app/navigation";
 import type { WebSession } from "./api";
 import { safeWorktimeContinuation } from "./worktime-navigation";
 
-export type AppWorkspace = "support" | "admin" | "requester";
+export type AppWorkspace = "support" | "admin" | "requester" | "management";
 export const REQUEST_STUDIO_PATH = "/app/admin/request-template-studio";
 
 type WorkspaceStorage = Pick<Storage, "getItem" | "setItem">;
@@ -16,17 +18,19 @@ type WorkspaceStorage = Pick<Storage, "getItem" | "setItem">;
 const WORKSPACE_PATHS: Record<AppWorkspace, string> = {
   support: SUPPORT_HOME_PATH,
   admin: ADMIN_HOME_PATH,
+  management: MANAGEMENT_HOME_PATH,
   requester: REQUESTER_HOME_PATH
 };
 
 const WORKSPACE_HISTORY_KEYS: Record<AppWorkspace, string> = {
   support: "pc-client:last-support-path",
   admin: "pc-client:last-admin-path",
+  management: "pc-client:last-management-path",
   requester: "pc-client:last-requester-path"
 };
 
 function isWorkspace(value: string | null | undefined): value is AppWorkspace {
-  return value === "support" || value === "admin" || value === "requester";
+  return value === "support" || value === "admin" || value === "requester" || value === "management";
 }
 
 function getBrowserStorage(): WorkspaceStorage | null {
@@ -55,14 +59,16 @@ export function getWorkspacePath(workspace: AppWorkspace): string {
 }
 
 export function resolveDefaultWorkspace(session: WebSession | null): AppWorkspace | null {
-  if (isWorkspace(session?.default_workspace)) {
+  if (isWorkspace(session?.default_workspace) && hasWorkspaceAccess(session, session.default_workspace)) {
     return session.default_workspace;
   }
 
   const availableWorkspaces = Array.isArray(session?.available_workspaces)
     ? session.available_workspaces
     : [];
-  const fallbackWorkspace = availableWorkspaces.find((workspace) => isWorkspace(workspace));
+  const fallbackWorkspace = availableWorkspaces.find(
+    (workspace): workspace is AppWorkspace => isWorkspace(workspace) && hasWorkspaceAccess(session, workspace),
+  );
   return fallbackWorkspace ?? null;
 }
 
@@ -75,6 +81,9 @@ export function hasWorkspaceAccess(
   session: WebSession | null,
   workspace: AppWorkspace
 ): boolean {
+  if (workspace === "management" && session?.actor_role !== "manager" && session?.actor_role !== "admin") {
+    return false;
+  }
   const availableWorkspaces = Array.isArray(session?.available_workspaces)
     ? session.available_workspaces
     : [];
@@ -93,16 +102,11 @@ export function resolveNextWorkspacePath(
     return nextPath;
   }
 
-  if (nextPath && isWorkspacePath(nextPath, "support") && hasWorkspaceAccess(session, "support")) {
-    return canAccessNavigationPath(nextPath, session?.permissions ?? []) ? nextPath : SUPPORT_HOME_PATH;
-  }
-
-  if (nextPath && isWorkspacePath(nextPath, "admin") && hasWorkspaceAccess(session, "admin")) {
-    return canAccessNavigationPath(nextPath, session?.permissions ?? []) ? nextPath : ADMIN_HOME_PATH;
-  }
-
-  if (nextPath && isWorkspacePath(nextPath, "requester") && hasWorkspaceAccess(session, "requester")) {
-    return canAccessNavigationPath(nextPath, session?.permissions ?? []) ? nextPath : REQUESTER_HOME_PATH;
+  if (nextPath) {
+    const workspace = getActiveWorkspace(nextPath);
+    if (workspace && hasWorkspaceAccess(session, workspace)) {
+      return canAccessNavigationPath(nextPath, session?.permissions ?? []) ? nextPath : getWorkspacePath(workspace);
+    }
   }
 
   return resolveDefaultWorkspacePath(session);
@@ -137,13 +141,7 @@ export function rememberWorkspacePath(
   session: WebSession | null,
   storage: WorkspaceStorage | null | undefined = getBrowserStorage()
 ): void {
-  const workspace = isWorkspacePath(path, "admin")
-    ? "admin"
-    : isWorkspacePath(path, "support")
-      ? "support"
-      : isWorkspacePath(path, "requester")
-        ? "requester"
-        : null;
+  const workspace = getActiveWorkspace(path);
   if (!workspace || !hasWorkspaceAccess(session, workspace)) {
     return;
   }

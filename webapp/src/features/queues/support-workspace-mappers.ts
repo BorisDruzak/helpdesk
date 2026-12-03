@@ -16,8 +16,6 @@ import type {
   SupportWorkspaceClosurePlan,
   SupportWorkspaceKnowledge,
   SupportWorkspaceNextAction,
-  SupportWorkspaceObserverDiagnostic,
-  SupportWorkspaceObserverTrace,
   SupportWorkspaceOperationSummary,
   SupportWorkspacePassport,
   SupportWorkspaceQueue,
@@ -141,59 +139,6 @@ function formatDurationMs(value: number | null | undefined): string | null {
   return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 
-function compactId(value: string | null | undefined): string | null {
-  if (!value) {
-    return null;
-  }
-  return value.length > 12 ? `${value.slice(0, 8)}...` : value;
-}
-
-function observerHealthLabel(value: string | null | undefined): string {
-  switch (value) {
-    case "ok":
-      return "Норма";
-    case "running":
-      return "Есть активные операции";
-    case "error":
-      return "Есть ошибки";
-    case "empty":
-      return "Трасса не создана";
-    default:
-      return "Состояние уточняется";
-  }
-}
-
-function observerHealthTone(value: string | null | undefined): TicketBadgeTone {
-  switch (value) {
-    case "ok":
-      return "success";
-    case "running":
-      return "info";
-    case "error":
-      return "danger";
-    default:
-      return "neutral";
-  }
-}
-
-function observerStatusLabel(value: string | null | undefined): string {
-  switch (value) {
-    case "running":
-      return "В работе";
-    case "completed":
-    case "succeeded":
-    case "ok":
-      return "Завершена";
-    case "failed":
-    case "error":
-      return "Ошибка";
-    case "empty":
-      return "Нет трассы";
-    default:
-      return value || "Неизвестно";
-  }
-}
-
 function errorCategoryLabel(value: string | null | undefined): string | null {
   switch (value) {
     case "consent":
@@ -267,7 +212,6 @@ function operationMetaLabels(operation: {
       : null,
     operation.error_code ? `Код: ${operation.error_code}` : null,
     category ? `Категория: ${category}` : null,
-    compactId(operation.trace_id) ? `${operationTraceRelationLabel(operation.trace_relation)}: ${compactId(operation.trace_id)}` : null,
     operation.details_url ? "Детали API" : null,
   ].filter((label): label is string => Boolean(label));
 }
@@ -953,80 +897,6 @@ export function mapWorkspaceOperations(detail: SupportTicketDetailPayload | unde
   });
 }
 
-type ObserverTracePayload = NonNullable<SupportTicketDetailPayload["observer"]["related_traces"]>[number];
-
-function supportObserverTraceUrl(traceId: string | null | undefined, candidate: string | null | undefined): string | null {
-  if (traceId) {
-    const encodedTraceId = encodeURIComponent(traceId);
-    if (candidate?.includes("/app/admin/observer") && candidate.includes("trace_id=")) {
-      return candidate;
-    }
-    return `/app/admin/observer?trace_id=${encodedTraceId}`;
-  }
-  return candidate?.includes("/app/tickets") ? null : candidate ?? null;
-}
-
-function mapObserverTrace(trace: ObserverTracePayload): SupportWorkspaceObserverTrace {
-  return {
-    id: trace.trace_id,
-    compactId: compactId(trace.trace_id) ?? trace.trace_id,
-    title: trace.title ?? trace.tool_name ?? trace.playbook_id ?? trace.operation_id ?? trace.root_kind ?? "Observer trace",
-    status: trace.status ?? "unknown",
-    statusLabel: observerStatusLabel(trace.status),
-    rootKind: trace.root_kind ?? "unknown",
-    errorCount: trace.error_count ?? 0,
-    timeLabel: formatDateTime(trace.finished_at ?? trace.started_at),
-    traceUrl: supportObserverTraceUrl(trace.trace_id, trace.trace_url),
-  };
-}
-
-export function mapWorkspaceObserver(detail: SupportTicketDetailPayload | undefined): SupportWorkspaceObserverDiagnostic {
-  const observer = detail?.observer;
-  const summary = observer?.summary;
-  const rootTraceId = summary?.root_trace_id ?? observer?.root_trace?.trace_id ?? null;
-  const health = summary?.health_label ?? (summary?.error_trace_count ? "error" : summary?.active_trace_count ? "running" : rootTraceId ? "ok" : "empty");
-  const topSignature = summary?.top_signature ?? null;
-  return {
-    health,
-    healthLabel: observerHealthLabel(health),
-    healthTone: observerHealthTone(health),
-    summaryEndpoint: observer?.ticket_summary_endpoint ?? "",
-    rootTraceId,
-    rootTraceCompactId: compactId(rootTraceId) ?? "Нет trace",
-    rootTraceUrl: supportObserverTraceUrl(rootTraceId, summary?.root_trace_url ?? observer?.root_trace?.trace_url),
-    rootTraceStatusLabel: observerStatusLabel(summary?.root_trace_status ?? observer?.root_trace?.status),
-    rootKind: summary?.root_kind ?? observer?.root_trace?.root_kind ?? "ticket",
-    traceCount: summary?.trace_count ?? 0,
-    activeTraceCount: summary?.active_trace_count ?? 0,
-    errorTraceCount: summary?.error_trace_count ?? 0,
-    signatureCount: summary?.signature_count ?? 0,
-    latestTraceLabel: formatDateTime(summary?.latest_trace_at),
-    latestErrorLabel: summary?.latest_error_label ?? null,
-    latestErrorStage: summary?.latest_error_stage ?? null,
-    latestErrorAtLabel: summary?.latest_error_at ? formatDateTime(summary.latest_error_at) : null,
-    topSignature: topSignature
-      ? {
-          title: topSignature.title ?? topSignature.error_signature ?? "Ошибка без названия",
-          severity: topSignature.severity ?? "unknown",
-          ticketOccurrences: topSignature.ticket_occurrences_count,
-          globalOccurrences: topSignature.global_occurrences_count ?? null,
-          lastSeenLabel: topSignature.last_seen_at ? formatDateTime(topSignature.last_seen_at) : null,
-        }
-      : null,
-    activeTraces: (observer?.active_traces ?? []).map(mapObserverTrace),
-    errorTraces: (observer?.error_traces ?? []).map(mapObserverTrace),
-    relatedTraces: (observer?.related_traces ?? []).map(mapObserverTrace),
-    recentOccurrences: (observer?.recent_occurrences ?? []).map((item) => ({
-      signature: item.error_signature ?? "unknown",
-      message: item.message ?? "Ошибка без сообщения",
-      stage: item.stage ?? "unknown",
-      severity: item.severity ?? "unknown",
-      timeLabel: formatDateTime(item.created_at),
-      traceUrl: item.trace_url ?? null,
-    })),
-  };
-}
-
 export function mapWorkspaceKnowledge(knowledge: SupportTicketKnowledgeSuggestionsPayload | undefined): SupportWorkspaceKnowledge {
   const articleMatches = Object.fromEntries(
     Object.entries(knowledge?.diagnostics?.article_matches ?? {}).map(([key, value]) => [
@@ -1307,7 +1177,6 @@ export function mapSupportWorkspaceViewModel({
       tools: mapWorkspaceTools(tools, context?.device.online ?? true),
       playbooks: mapWorkspacePlaybooks(playbooks),
       operations: mapWorkspaceOperations(detail),
-      observer: mapWorkspaceObserver(detail),
       knowledge: knowledgeModel,
       passport: mapWorkspacePassport(passport, detail?.ticket.ticket_id ?? selectedTicketId, passportReadiness),
     },

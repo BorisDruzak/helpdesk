@@ -744,7 +744,7 @@ async def test_web_support_message_writes_observer_event_without_raw_text(test_c
     assert "support-test" not in serialized
     assert "raw-support-chat-token" not in serialized
 
-    detail = await test_client.get(f"/api/web/support/tickets/{ticket_id}", headers=_support_headers())
+    detail = await test_client.get(f"/api/web/support/tickets/{ticket_id}?include_observer=1", headers=_admin_headers())
     assert detail.status == 200, await detail.text()
     detail_payload = await detail.json()
     assert detail_payload["data"]["observer"]["web_flow"]["support_chat"] == "succeeded"
@@ -1084,7 +1084,7 @@ async def test_web_support_resolve_writes_status_and_confirmation_observer_event
     ):
         assert raw_value not in serialized
 
-    detail = await test_client.get(f"/api/web/support/tickets/{ticket_id}", headers=_support_headers())
+    detail = await test_client.get(f"/api/web/support/tickets/{ticket_id}?include_observer=1", headers=_admin_headers())
     assert detail.status == 200, await detail.text()
     detail_payload = await detail.json()
     assert detail_payload["data"]["observer"]["web_flow"]["support_status"] == "succeeded"
@@ -1153,7 +1153,7 @@ async def test_web_support_assign_writes_observer_event_without_raw_actor_or_rea
     for raw_value in (raw_reason, raw_comment, "support-test"):
         assert raw_value not in serialized
 
-    detail = await test_client.get(f"/api/web/support/tickets/{ticket_id}", headers=_support_headers())
+    detail = await test_client.get(f"/api/web/support/tickets/{ticket_id}?include_observer=1", headers=_admin_headers())
     assert detail.status == 200, await detail.text()
     detail_payload = await detail.json()
     assert detail_payload["data"]["observer"]["web_flow"]["support_assignment"] == "succeeded"
@@ -2465,7 +2465,11 @@ async def test_web_support_ticket_detail_includes_observer_summary(test_client, 
         )
         await session.commit()
 
-    response = await test_client.get(f"/api/web/support/tickets/{ticket_id}", headers=_support_headers())
+    default = await test_client.get(f"/api/web/support/tickets/{ticket_id}", headers=_support_headers())
+    assert default.status == 200
+    assert (await default.json())["data"].get("observer") is None
+
+    response = await test_client.get(f"/api/web/support/tickets/{ticket_id}?include_observer=1", headers=_admin_headers())
     assert response.status == 200, await response.text()
     payload = await response.json()
 
@@ -2662,6 +2666,7 @@ async def test_web_support_ticket_workspace_aggregates_detail_tools_passport_and
     assert payload["status"] == "success"
     data = payload["data"]
     assert data["detail"]["ticket"]["ticket_id"] == ticket_id
+    assert data["detail"].get("observer") is None
     assert data["tools"]["ticket_id"] == ticket_id
     assert data["playbooks"]["ticket_id"] == ticket_id
     assert data["passport"]["ticket_id"] == ticket_id

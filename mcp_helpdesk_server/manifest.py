@@ -10,6 +10,7 @@ TOOL_NAMES = [
     "helpdesk_db_health",
     "helpdesk_locate",
     "observer_debug_bundle",
+    "observer_trace_list",
     "observer_trace_detail",
     "observer_ticket_summary",
     "observer_runtime_status",

@@ -12,7 +12,7 @@ from mcp.types import TextContent, Tool
 from .manifest import SERVER_NAME, get_manifest
 from .schemas import TOOL_SCHEMAS, controlled_error, redact_and_bound, validate_tool_schemas
 from .tools.db_tools import helpdesk_db_health
-from .tools.observer_tools import observer_debug_bundle, observer_ticket_summary, observer_trace_detail
+from .tools.observer_tools import observer_debug_bundle, observer_ticket_summary, observer_trace_detail, observer_trace_list
 from .tools.runtime_tools import observer_presence_snapshot, observer_runtime_status
 from .tools.tech_tools import helpdesk_locate
 
@@ -24,6 +24,7 @@ TOOL_HANDLERS: dict[str, ToolHandler] = {
     "helpdesk_db_health": helpdesk_db_health,
     "helpdesk_locate": helpdesk_locate,
     "observer_debug_bundle": observer_debug_bundle,
+    "observer_trace_list": observer_trace_list,
     "observer_trace_detail": observer_trace_detail,
     "observer_ticket_summary": observer_ticket_summary,
     "observer_runtime_status": observer_runtime_status,
@@ -80,10 +81,11 @@ def _tool_description(name: str) -> str:
         "helpdesk_db_health": "Read-only PostgreSQL reachability check through project DB bootstrap.",
         "helpdesk_locate": "Locate ticket, device, operation or trace context from DB evidence.",
         "observer_debug_bundle": "Build a bounded read-only observer debug bundle for one locator input.",
+        "observer_trace_list": "List projected Observer traces using bounded time, status and correlation filters.",
         "observer_trace_detail": "Return observer trace detail from the service layer.",
         "observer_ticket_summary": "Return compact ticket-scoped observer summary.",
         "observer_runtime_status": "Return persisted runtime status when available, otherwise controlled partial.",
-        "observer_presence_snapshot": "Return persisted agent presence snapshots and DB last_seen evidence.",
+        "observer_presence_snapshot": "Return safe device context or fleet status from Endpoint Platform.",
         "helpdesk_mcp_manifest": "Return the helpdesk-server-debug MCP manifest.",
     }
     return descriptions.get(name, name)

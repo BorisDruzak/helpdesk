@@ -33,7 +33,7 @@ export function AdminVkTeamsPage() {
   const freshPoll = data?.last_poll_at ? Date.now() - new Date(data.last_poll_at).getTime() < 120_000 : false;
 
   return <section className="space-y-5">
-    <PageHeading eyebrow="Администрирование" title="Бот VK Teams" description="Привязки аккаунтов, входы и ошибки бота." actions={
+    <PageHeading eyebrow="Интеграции" title="Бот VK Teams" description="Привязки аккаунтов, входы и ошибки бота." actions={
       <Button size="sm" variant="outline" disabled={query.isFetching} leadingIcon={<RefreshCcw className="h-4 w-4" />}
         onClick={() => void query.refetch()}>Обновить</Button>
     } />

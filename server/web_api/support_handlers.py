@@ -3272,7 +3272,9 @@ async def _build_support_snapshot(request: web.Request, session, ticket, auth_co
     )
 
 
-async def _build_support_detail_payload(request: web.Request, session, ticket, repo, auth_context) -> SupportTicketDetailPayload:
+async def _build_support_detail_payload(
+    request: web.Request, session, ticket, repo, auth_context, *, include_observer: bool = False,
+) -> SupportTicketDetailPayload:
     chat_counters = await _chat_counters_by_ticket_ids(repo, [ticket.ticket_id])
     ticket_data = await _ticket_payload(
         session,
@@ -3280,7 +3282,7 @@ async def _build_support_detail_payload(request: web.Request, session, ticket, r
         chat_counters=chat_counters.get(ticket.ticket_id),
         include_assignment_context=True,
     )
-    observer_data = await _safe_support_observer_summary(session, ticket.ticket_id)
+    observer_data = await _safe_support_observer_summary(session, ticket.ticket_id) if include_observer else None
     timeline_payload = await _build_support_timeline_payload(
         repo,
         ticket,
@@ -3442,7 +3444,7 @@ async def _build_support_detail_payload(request: web.Request, session, ticket, r
                 SupportTicketObserverIntegrityEvent.model_validate(item)
                 for item in observer_data.get("integrity_events", [])
             ],
-        ),
+        ) if observer_data is not None else None,
         timeline=timeline,
         snapshot=snapshot,
         actions=actions,
@@ -4811,7 +4813,10 @@ async def handle_web_support_ticket_detail(request: web.Request):
             ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, allow_ticket_code=True)
             if error:
                 return error
-            payload = await _build_support_detail_payload(request, session, ticket, repo, auth_context)
+            payload = await _build_support_detail_payload(
+                request, session, ticket, repo, auth_context,
+                include_observer=request.query.get("include_observer") == "1" and auth_context.actor_role == "admin",
+            )
             if auth_context.auth_type == AuthType.OPERATOR_TOKEN:
                 from web_api.operator_handlers import operator_ticket_detail
 

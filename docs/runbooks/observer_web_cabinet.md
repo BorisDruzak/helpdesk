@@ -20,8 +20,11 @@ These events cover the web-first requester cabinet Observer overlay. They are di
 
 ## Triage
 
-1. Open `/app/admin/observer` and filter by `root_kind=requester_web`, `ticket_id` and the event `source` or `error_code` when present.
-2. Open the support ticket detail and check `observer.web_flow` plus `observer.integrity_events`.
+1. Open `/app/admin/settings/observer` and filter by `root_kind=requester_web`, `ticket_id` and the event `source` or `error_code` when present.
+2. Read the trace and integrity findings in the log. For a legacy client that
+   consumes the aggregate Observer fields, an administrator can use
+   `GET /api/web/support/tickets/{ticket_id}?include_observer=1`.
+   The standard ticket detail and workspace skip that projection.
 3. Check `server/web_api/requester_handlers.py` for the profile gate, preview and create paths.
 4. For `profile_completion_registry_unavailable` or `profile_completion_registry_invalid`, inspect the safe `registry_outcome` and `registry_code` evidence only. Check `server/domain_ports/registry.py`, `server/domain_ports/registry_contracts.py`, and composition in `DomainPortContainer.from_config()`; then check the selected `LocalRegistryAdapter`, `ExternalRegistryHttpAdapter`, or `ShadowReadRegistryPort` configuration and its redacted correlation/availability logs. Do not paste requester references, tokens, or raw external responses into Observer evidence.
 5. Check `server/tickets/ticket_context.py`, `server/tickets/diagnostic_target.py` and `server/tickets/create_flow.py` when target resolution, forged target rejection or `ticket_context_v1` is wrong.

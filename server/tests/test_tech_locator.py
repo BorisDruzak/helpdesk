@@ -177,7 +177,7 @@ async def test_operation_id_locates_operation_and_redacts_error(test_client, tes
     assert operation_match["context"]["ticket_id"] == seeded["ticket_id"]
     assert operation_match["signals"]["failed_operation"] is True
     assert "secret-token" not in str(operation_match)
-    assert any(link["href"] == f"/app/admin/observer?operation_id={seeded['operation_id']}" for link in operation_match["links"])
+    assert any(link["href"] == f"/app/admin/settings/observer?operation_id={seeded['operation_id']}" for link in operation_match["links"])
 
 
 @pytest.mark.asyncio
@@ -212,7 +212,7 @@ async def test_trace_id_locates_observer_trace(test_client, test_engine):
     trace_match = next(item for item in payload["matches"] if item["kind"] == "trace")
     assert trace_match["context"]["trace_id"] == seeded["trace_id"]
     assert trace_match["signals"]["observer_errors"] is True
-    assert any(link["href"] == f"/app/admin/observer?trace_id={seeded['trace_id']}" for link in trace_match["links"])
+    assert any(link["href"] == f"/app/admin/settings/observer?trace_id={seeded['trace_id']}" for link in trace_match["links"])
 
 
 @pytest.mark.asyncio

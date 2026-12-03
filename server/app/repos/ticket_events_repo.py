@@ -31,6 +31,7 @@ from app.db.models import (
     UiUser,
 )
 from domain_ports.registry import RequesterRef, RequesterSnapshot, requester_persistence_values
+from tickets.management_visibility import MANAGEMENT_VISIBLE_TICKET, report_ticket_source
 from tickets.statuses import ACTIVE_OPERATOR_STATUSES, TERMINAL_STATUSES
 from tickets.timer_projection import pending_sla_breaches
 from tickets.ticket_context import requester_legacy_scope_clause, requester_neutral_scope_clause
@@ -1352,7 +1353,7 @@ class TicketEventsRepo:
                 stmt = stmt.where(Ticket.device_id == filters["device_id"])
             if "status__in" in filters:
                 stmt = stmt.where(Ticket.status.in_(filters["status__in"]))
-            if "queue_id" in filters and not unified_queue_enabled():
+            if "queue_id" in filters and (filters.get("visible_in_management") or not unified_queue_enabled()):
                 stmt = stmt.where(Ticket.queue_id == filters["queue_id"])
             if "priority" in filters:
                 stmt = stmt.where(Ticket.priority == filters["priority"])
@@ -1417,6 +1418,8 @@ class TicketEventsRepo:
                         stmt = stmt.where(Ticket.ticket_code.ilike(f"%{val}%"))
             if filters.get("exclude_archived") is True:
                 stmt = stmt.where(Ticket.archived_at.is_(None))
+            if filters.get("visible_in_management") is True:
+                stmt = stmt.where(MANAGEMENT_VISIBLE_TICKET)
         
         # Ordering
         order_field = getattr(Ticket, order_by, Ticket.created_at)
@@ -1882,6 +1885,7 @@ class TicketEventsRepo:
     async def get_metrics_backlog(
         self,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> List[dict]:
         """Open tickets (NOT IN resolved, closed) grouped by queue_id, priority."""
         stmt = (
@@ -1890,6 +1894,8 @@ class TicketEventsRepo:
         )
         if queue_id is not None:
             stmt = stmt.where(Ticket.queue_id == queue_id)
+        if visible_only:
+            stmt = stmt.where(MANAGEMENT_VISIBLE_TICKET)
         stmt = stmt.group_by(Ticket.queue_id, Ticket.priority)
         result = await self.session.execute(stmt)
         return [{"queue_id": r[0], "priority": r[1], "count": r[2]} for r in result.all()]
@@ -1897,9 +1903,11 @@ class TicketEventsRepo:
     async def get_metrics_aging(
         self,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> List[dict]:
         """Open tickets by age buckets from created_at. Buckets: 0-1d, 2-3d, 4-7d, 8-14d, 15-30d, 31+d."""
-        stmt = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
             SELECT
                 CASE
                     WHEN (NOW() - created_at) <= interval '1 day' THEN '0-1d'
@@ -1910,7 +1918,7 @@ class TicketEventsRepo:
                     ELSE '31+d'
                 END AS bucket,
                 count(*)::int AS count
-            FROM tickets
+            FROM {tickets}
             WHERE status NOT IN ('resolved', 'closed')
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
             GROUP BY 1
@@ -1923,15 +1931,17 @@ class TicketEventsRepo:
         period_start: datetime,
         period_end: datetime,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> dict:
         """SLA compliance: tickets created in period; fr_breached_rate, resolution_breached_rate."""
         # Tickets created in period with FRT due
-        stmt_fr = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt_fr = text(f"""
             SELECT
                 count(*) FILTER (WHERE first_response_breached_at IS NOT NULL)::int AS breached,
                 count(*) FILTER (WHERE first_response_due_at IS NOT NULL AND first_response_at IS NULL AND first_response_breached_at IS NULL)::int AS pending,
                 count(*) FILTER (WHERE first_response_due_at IS NOT NULL)::int AS total_with_due
-            FROM tickets
+            FROM {tickets}
             WHERE created_at >= :start AND created_at < :end
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
         """)
@@ -1943,11 +1953,11 @@ class TicketEventsRepo:
         total_with_frt = row_fr[2] if row_fr else 0
         fr_breached_rate = (breached_frt / total_with_frt) if total_with_frt else None
 
-        stmt_res = text("""
+        stmt_res = text(f"""
             SELECT
                 count(*) FILTER (WHERE resolution_breached_at IS NOT NULL)::int AS breached,
                 count(*) FILTER (WHERE resolution_due_at IS NOT NULL)::int AS total_with_due
-            FROM tickets
+            FROM {tickets}
             WHERE created_at >= :start AND created_at < :end
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
         """)
@@ -1973,13 +1983,15 @@ class TicketEventsRepo:
         period_start: datetime,
         period_end: datetime,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> dict:
         """Reopen rate: tickets resolved or closed in period with reopen_count > 0 / total resolved_or_closed in period."""
-        stmt = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
             SELECT
                 count(*)::int AS total,
                 count(*) FILTER (WHERE reopen_count > 0)::int AS with_reopen
-            FROM tickets
+            FROM {tickets}
             WHERE (
                 (resolved_at >= :start AND resolved_at < :end)
                 OR (closed_at >= :start AND closed_at < :end)
@@ -2048,23 +2060,15 @@ class TicketEventsRepo:
     async def get_metrics_status_age(
         self,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> List[dict]:
         """For open tickets: avg(now - updated_at) per status."""
-        stmt = text("""
-            SELECT status,
-                   count(*)::int AS count,
-                   EXTRACT(EPOCH FROM (NOW() AT TIME ZONE 'UTC' - updated_at))::int AS avg_age_seconds
-            FROM tickets
-            WHERE status NOT IN ('resolved', 'closed')
-            AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
-            GROUP BY status, updated_at
-        """)
-        # Actually we need avg per status - one row per status with avg age
-        stmt = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
             SELECT status,
                    count(*)::int AS count,
                    avg(EXTRACT(EPOCH FROM (NOW() AT TIME ZONE 'UTC' - updated_at)))::int AS avg_age_seconds
-            FROM tickets
+            FROM {tickets}
             WHERE status NOT IN ('resolved', 'closed')
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
             GROUP BY status
@@ -2077,10 +2081,12 @@ class TicketEventsRepo:
         period_start: datetime,
         period_end: datetime,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> int:
         """Количество тикетов, закрытых в периоде (closed_at в [start, end))."""
-        stmt = text("""
-            SELECT count(*)::int FROM tickets
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
+            SELECT count(*)::int FROM {tickets}
             WHERE closed_at >= :start AND closed_at < :end
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
         """)
@@ -2093,11 +2099,13 @@ class TicketEventsRepo:
         period_start: datetime,
         period_end: datetime,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> Optional[float]:
         """Среднее время до закрытия (closed_at - created_at) в минутах по тикетам, закрытым в периоде."""
-        stmt = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
             SELECT avg(EXTRACT(EPOCH FROM (closed_at - created_at)) / 60.0)::float
-            FROM tickets
+            FROM {tickets}
             WHERE closed_at >= :start AND closed_at < :end
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
         """)

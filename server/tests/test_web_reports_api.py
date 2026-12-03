@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import web
@@ -44,26 +45,38 @@ def _support_headers() -> dict[str, str]:
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_web_reports_summary_returns_typed_fallback_when_db_is_unavailable(
+async def test_web_reports_summary_returns_service_unavailable_when_db_query_fails(
     web_reports_client,
     monkeypatch,
 ):
     @asynccontextmanager
     async def failing_session():
-        raise RuntimeError("db unavailable")
-        yield
+        session = AsyncMock()
+        session.execute.side_effect = RuntimeError("internal DB diagnostic")
+        yield session
 
     monkeypatch.setattr(reports_handlers_module, "get_session", failing_session)
 
     response = await web_reports_client.get("/api/web/reports/summary?days=7")
 
-    assert response.status == 200
+    assert response.status == 503
     payload = await response.json()
 
+    assert payload["status"] == "error"
+    assert payload["error_code"] == "REPORTS_UNAVAILABLE"
+    assert "data" not in payload
+    assert "internal DB diagnostic" not in await response.text()
+
+
+@pytest.mark.asyncio
+async def test_web_reports_summary_returns_success_for_empty_queue(test_client):
+    response = await test_client.get("/api/web/reports/summary?queue_id=999999", headers=_support_headers())
+
+    assert response.status == 200, await response.text()
+    payload = await response.json()
     assert payload["status"] == "success"
-    assert payload["data"]["period"]["days"] == 7
     assert payload["data"]["summary"]["open_backlog_count"] == 0
-    assert payload["data"]["daily_trend"] == []
+    assert payload["data"]["summary"]["closed_in_period_count"] == 0
 
 
 @pytest.mark.asyncio
