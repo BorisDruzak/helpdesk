@@ -69,6 +69,9 @@ class WebRequesterRegisterRequest(BaseModel):
     position: str = Field(default="", max_length=160)
     workplace_label: str = Field(default="", max_length=160)
     preferred_contact_method: str = Field(default="", max_length=80)
+    email: str | None = Field(default=None, max_length=254)
+    email_code: str | None = Field(default=None, max_length=32)
+    email_notifications: bool = False
     custom_fields: dict[str, str | bool | int | float | None] = Field(default_factory=dict, max_length=50)
     password: str = Field(max_length=1024)
     password_repeat: str = Field(max_length=1024)

@@ -658,10 +658,14 @@ def test_agent_runtime_cleanup_profile_covers_shared_runtime_catalogs():
 def test_full_cleanup_profile_preserves_current_table_scope():
     full_tables = test_harness.CLEANUP_TABLES_BY_PROFILE["full"]
 
-    assert len(full_tables) == 196
-    assert full_tables[:25] == (
+    assert len(full_tables) == 200
+    assert full_tables[:29] == (
         "vk_teams_browser_sessions",
         "vk_teams_conversations",
+        "mail_deliveries",
+        "mail_links",
+        "mail_registration_codes",
+        "mail_addresses",
         "vk_teams_notifications",
         "vk_teams_login_chats",
         "vk_teams_activity",

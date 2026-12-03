@@ -193,10 +193,23 @@ async def test_requester_creation_and_public_status_deliver_once_over_tls(
     assert "Обращение в работе" in content
     assert ticket_id in content
     assert all(value not in content for value in ("Секретная", "Секретное", "Служебная причина", "in_progress"))
+    message_url = f"/api/web/support/tickets/{ticket_id}/messages"
+    for visibility in ("internal", "public"):
+        payload = {"message_id": str(uuid4()), "text": "Содержание ответа остаётся в заявке", "visibility": visibility}
+        for _ in range(2):
+            reply = await test_client_light.post(message_url, headers=_support_headers(), json=payload)
+            assert reply.status == 200, await reply.text()
+        if visibility == "internal":
+            assert not await worker.process_one()
+    assert await worker.process_one()
+    assert not await worker.process_one()
+    assert len(received) == 3
+    assert str(received[-1]["Subject"]) == f"Ответ на обращение {code}"
+    assert "Содержание ответа" not in received[-1].get_content()
     async with sessions() as session:
         results = (await session.execute(select(MailDelivery.kind, MailDelivery.status, MailDelivery.attempts)
             .where(MailDelivery.ticket_id == ticket_id))).all()
-        assert set(results) == {("ticket_created", "accepted", 2), ("ticket_status", "uncertain", 1)}
+        assert set(results) == {("ticket_created", "accepted", 2), ("ticket_status", "uncertain", 1), ("ticket_reply", "accepted", 1)}
         assert await session.scalar(select(VkTeamsNotification.notification_id).join(
             TicketNotification, TicketNotification.id == VkTeamsNotification.notification_id,
         ).where(

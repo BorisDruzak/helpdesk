@@ -123,12 +123,15 @@ for (const viewport of [{width:1366,height:768},{width:1920,height:1080}]) {
 for (const viewport of [{width:1366,height:768},{width:1920,height:1080},{width:390,height:844}]) {
   test(`registration completes profile before enabling an explicit request at ${viewport.width}`, async ({page}, info) => {
     await page.setViewportSize(viewport);
+    const mailEnabled = viewport.width === 390;
     const errors: string[] = [];
     const unexpected: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     let authenticated = false;
     let registrations = 0;
     let ticketWrites = 0;
+    let mailRequests = 0;
+    let mailRequestId = "";
     const user = {user_login:"ipetrov2",actor_role:"user",auth_type:"ui_token",default_workspace:"requester",available_workspaces:["requester"],permissions:["workspace.requester.view"]};
     const departments = [{value:"legal",label:"Юридический отдел"},{value:"it",label:"Отдел информационных технологий"}];
     await page.route("**/api/**", async route => {
@@ -138,12 +141,22 @@ for (const viewport of [{width:1366,height:768},{width:1920,height:1080},{width:
       else if(path === "/api/web/session/me") {
         if(!authenticated) return route.fulfill({status:401,json:{status:"error"}});
         data=user;
-      } else if(path === "/api/web/session/registration-options") data={departments,profile_schema:{fields:[]}};
+      } else if(path === "/api/web/session/registration-options") data={departments,profile_schema:{fields:[]},
+        registration_mail_enabled:mailEnabled,registration_ticket_mail_enabled:mailEnabled};
+      else if(path === "/api/web/session/registration-mail-code") {
+        const payload = route.request().postDataJSON();
+        expect(payload.email).toBe("requester@example.test");
+        mailRequestId = payload.request_id;
+        mailRequests++;
+        return route.fulfill({status:202,json:{accepted:true}});
+      }
       else if(path === "/api/web/session/register-requester") {
         registrations++;
         const payload=route.request().postDataJSON();
         expect(payload).toMatchObject({first_name:"Иван",last_name:"Петров",department_id:"legal",phone:"1234"});
         expect(payload).not.toHaveProperty("location_id");
+        if(mailEnabled) expect(payload).toMatchObject({email:"requester@example.test",email_code:"01234567",
+          request_id:mailRequestId,email_notifications:true});
         return route.fulfill({status:201,json:{status:"success",data:{user_login:"ipetrov2",actor_role:"user",profile_complete:true}}});
       } else if(path === "/api/web/session/login") {
         expect(route.request().postDataJSON().login).toBe("ipetrov2"); authenticated=true;data=user;
@@ -185,6 +198,13 @@ for (const viewport of [{width:1366,height:768},{width:1920,height:1080},{width:
     await page.getByRole("button",{name:"Показать пароль",exact:true}).click();
     await expect(page.getByLabel("Пароль",{exact:true})).toHaveAttribute("type","text");
     await page.getByRole("button",{name:"Скрыть пароль",exact:true}).click();
+    if(mailEnabled) {
+      await page.getByLabel("Почта (необязательно)").fill("requester@example.test");
+      await page.getByRole("button",{name:"Отправить код",exact:true}).click();
+      await expect(page.getByText(/Код действует 10 минут/)).toBeVisible();
+      await page.getByLabel("Код из письма").fill("01234567");
+      await page.getByLabel("Получать уведомления по заявкам на почту").check();
+    }
     const submit=page.getByRole("button",{name:"Зарегистрироваться",exact:true});
     if(viewport.width>=1366) await expect(submit).toBeInViewport();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -193,7 +213,7 @@ for (const viewport of [{width:1366,height:768},{width:1920,height:1080},{width:
     await expect(page).toHaveURL(/\/app\/requester$/);
     await expect(page.getByRole("heading",{name:"Чем можем помочь?",exact:true})).toBeVisible();
     await expect(page.getByRole("status").filter({hasText:"Ваш логин"})).toContainText("ipetrov2");
-    expect(registrations).toBe(1);expect(ticketWrites).toBe(0);
+    expect(registrations).toBe(1);expect(ticketWrites).toBe(0);expect(mailRequests).toBe(mailEnabled ? 1 : 0);
     await page.screenshot({path:info.outputPath("home.png"),fullPage:true});
     await page.getByRole("main").getByRole("link",{name:"Создать обращение",exact:true}).first().click();
     await expect(page).toHaveURL(/\/app\/requester\/new$/);

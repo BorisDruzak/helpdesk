@@ -1,5 +1,6 @@
 
 import json
+from uuid import UUID
 
 from aiohttp import web
 from loguru import logger
@@ -7,13 +8,16 @@ from loguru import logger
 from app.db import get_session
 from app.repos.ui_actor_memberships import ui_actor_membership_ids
 from app.repos.ui_users_repo import normalize_user_login
+import config as config_module
 from auth.context import AuthType
+from auth.middleware import _same_origin_error
 from auth.password_service import PasswordPolicyError
 from auth.rate_limit import check_rate_limit, client_ip
 from mail_service import accounts
 from mail_service.config import MailConfig, normalize_address
 from mail_service.models import MailAddress
 from mail_service.queue import queue_public_request
+from mail_service.registration import issue_code
 
 
 CONFIG_KEY = web.AppKey("koordinata_mail_config", MailConfig)
@@ -129,6 +133,30 @@ async def handle_mail_recovery_request(request):
                 await queue_public_request(session, config, login)
         except Exception:
             logger.warning("[mail] recovery request could not be queued")
+    return _response({"accepted": True}, 202)
+
+
+async def handle_registration_mail_code(request):
+    config = request.app.get(CONFIG_KEY)
+    if config is None or not config_module.WEB_SELF_REGISTRATION_ENABLED or _same_origin_error(request):
+        return _response({"error": "Подтверждение почты недоступно."}, 403)
+    body = await _body(request)
+    email = normalize_address(body.get("email"))
+    try:
+        request_id = str(UUID(str(body.get("request_id"))))
+    except ValueError:
+        return _response({"error": "Обновите страницу регистрации."}, 400)
+    if email is None or not config.allows_recipient(email):
+        return _response({"error": "Укажите доступный адрес почты."}, 400)
+    if (not check_rate_limit("signup_mail_ip", client_ip(request), limit=8, window_seconds=60)
+            or not check_rate_limit("signup_mail_total", "all", limit=120, window_seconds=60)):
+        return _response({"error": "Слишком много попыток. Повторите позже."}, 429)
+    try:
+        async with get_session() as session:
+            await issue_code(session, config, request_id, email)
+    except Exception:
+        logger.warning("[mail] registration code could not be queued")
+        return _response({"error": "Не удалось отправить код. Повторите позже."}, 503)
     return _response({"accepted": True}, 202)
 
 

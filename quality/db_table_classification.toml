@@ -66,7 +66,7 @@ reason = "VK Teams grants, account links and activity are created per isolated t
 [[rules]]
 name = "Koordinata mail runtime rows"
 classification = "ephemeral_test_data"
-tables = ["mail_addresses", "mail_deliveries", "mail_links"]
+tables = ["mail_addresses", "mail_deliveries", "mail_links", "mail_registration_codes"]
 reason = "Mailbox ownership, recovery proofs, and the delivery queue are generated in isolated test runs."
 
 [[rules]]

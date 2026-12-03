@@ -273,7 +273,7 @@ from web_api.endpoint_tool_handlers import (
 )
 from web_api.mail_handlers import (
     handle_mail_confirm, handle_mail_recovery_request, handle_mail_reset,
-    handle_mail_settings, handle_update_mail_settings,
+    handle_mail_settings, handle_registration_mail_code, handle_update_mail_settings,
 )
 from web_api.session_handlers import (
     handle_web_session_login,
@@ -635,6 +635,7 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/session/mail/recovery', handle_mail_recovery_request),
         web.post('/api/web/session/mail/confirm', handle_mail_confirm),
         web.post('/api/web/session/mail/reset', handle_mail_reset),
+        web.post('/api/web/session/registration-mail-code', handle_registration_mail_code),
         web.get('/api/web/profile/mail', handle_mail_settings),
         web.post('/api/web/profile/mail', handle_update_mail_settings),
         web.post('/api/web/session/logout', handle_web_session_logout),

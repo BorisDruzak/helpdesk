@@ -1302,6 +1302,7 @@ FULL_CLEANUP_TABLES = (
     "vk_teams_conversations",
     "mail_deliveries",
     "mail_links",
+    "mail_registration_codes",
     "mail_addresses",
     "vk_teams_notifications",
     "vk_teams_login_chats",
