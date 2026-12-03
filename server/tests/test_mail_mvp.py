@@ -28,16 +28,19 @@ def test_email_registration_fields_and_public_support_reply_projection():
 @pytest.mark.asyncio
 async def test_signup_code_proves_email_and_is_consumed_with_account(test_engine):
     from cryptography.fernet import Fernet
-    from auth.requester_registration import register_requester
+    from auth.requester_registration import RegistrationEmailRequired, register_requester
     from mail_service.config import MailConfig
     from mail_service.models import MailAddress, MailDelivery, MailRegistrationCode
     from mail_service.registration import InvalidRegistrationCode, issue_code
     from tests.test_requester_registration_db import fixture
 
-    maker, payload = await fixture(test_engine)
+    maker, payload = await fixture(test_engine, with_mail=False)
     email = "signup@example.test"
     config = MailConfig("localhost", 465, "implicit", "portal@example.test", "https://portal.example.test",
                         Fernet(Fernet.generate_key()))
+    async with maker.begin() as session:
+        with pytest.raises(RegistrationEmailRequired):
+            await register_requester(session, payload)
     async with maker.begin() as session:
         await issue_code(session, config, payload["request_id"], email)
         await issue_code(session, config, payload["request_id"], email)
@@ -47,6 +50,8 @@ async def test_signup_code_proves_email_and_is_consumed_with_account(test_engine
         assert len(code) == 8 and code.isascii() and code.isdigit()
 
     async with maker.begin() as session:
+        with pytest.raises(InvalidRegistrationCode):
+            await register_requester(session, {**payload, "email": email})
         wrong_code = f"{(int(code) + 1) % 100_000_000:08d}"
         with pytest.raises(InvalidRegistrationCode):
             await register_requester(session, {**payload, "email": email, "email_code": wrong_code})

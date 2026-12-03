@@ -18,6 +18,8 @@ from config import WEB_SESSION_COOKIE_HTTPONLY, WEB_SESSION_COOKIE_SAMESITE, WEB
 from observer.web_event_writer import write_web_cabinet_observer_event
 from registry.inventory_directory import inventory_enabled, registration_search_enabled
 from registry.password_reset_service import PasswordResetRequestService
+from mail_service.config import normalize_address
+from mail_service.registration import InvalidRegistrationCode, check_code, confirm_registration_address
 from vk_teams.config import SETTINGS_KEY as VK_TEAMS_SETTINGS_KEY
 from web_api.mail_handlers import CONFIG_KEY as MAIL_CONFIG_KEY
 from web_api.dto.common import SuccessResponse, json_model_response
@@ -363,18 +365,29 @@ async def handle_web_session_register(request):
     if not check_rate_limit("web_session_register", f"{client_ip(request)}:{login}", limit=5, window_seconds=60):
         return rate_limited_response()
 
-    async with get_session() as session:
-        try:
+    email = normalize_address(payload.email)
+    if email is None:
+        return _registration_email_required()
+    if payload.request_id is None or payload.email_code is None:
+        return _registration_code_invalid()
+    from auth.requester_registration import RegistrationConflict
+    try:
+        async with get_session() as session:
+            try:
+                challenge = await check_code(session, str(payload.request_id), email, payload.email_code)
+            except InvalidRegistrationCode:
+                return _registration_code_invalid()
             user = await UiUsersRepo(session).create_user(
-                login,
-                hash_password(payload.password),
-                actor_role="user",
-                actor_id=login,
+                login, hash_password(payload.password), actor_role="user", actor_id=login, commit=False,
             )
-        except ValueError as exc:
-            if "already exists" in str(exc).lower():
-                return _error("Пользователь с таким логином уже существует.", "LOGIN_ALREADY_EXISTS", status=409)
-            return _error("Не удалось создать аккаунт.", "VALIDATION_ERROR", status=400)
+            if not await confirm_registration_address(session, challenge, login, False):
+                raise RegistrationConflict("Не удалось подтвердить адрес для этого аккаунта. Укажите другой адрес.")
+    except RegistrationConflict as exc:
+        return _error(str(exc), "REGISTRATION_CONFLICT", status=409)
+    except ValueError as exc:
+        if "already exists" in str(exc).lower():
+            return _error("Пользователь с таким логином уже существует.", "LOGIN_ALREADY_EXISTS", status=409)
+        return _error("Не удалось создать аккаунт.", "VALIDATION_ERROR", status=400)
 
     await _write_web_session_observer_event(
         request,
@@ -397,6 +410,18 @@ async def handle_web_session_register(request):
         ),
         status=201,
     )
+
+
+def _registration_email_required():
+    message = "Укажите корректный адрес почты."
+    return web.json_response({"status": "error", "error": message, "error_code": "REGISTRATION_EMAIL_REQUIRED",
+                              "details": {"email": message}}, status=400)
+
+
+def _registration_code_invalid():
+    message = "Проверьте код подтверждения или запросите новый."
+    return web.json_response({"status": "error", "error": message, "error_code": "REGISTRATION_EMAIL_CODE_INVALID",
+                              "details": {"email_code": message}}, status=400)
 
 
 async def handle_web_registration_options(request):
@@ -442,8 +467,7 @@ async def handle_web_requester_register(request):
         payload = WebRequesterRegisterRequest.model_validate(await request.json())
     except (ValidationError, ValueError):
         return _error("Проверьте поля регистрации.", "VALIDATION_ERROR", status=400)
-    from auth.requester_registration import register_requester, RegistrationConflict
-    from mail_service.registration import InvalidRegistrationCode
+    from auth.requester_registration import register_requester, RegistrationConflict, RegistrationEmailRequired
     from requester.identity_service import RequesterProfileValidationError
     try:
         async with get_session() as session:
@@ -451,9 +475,9 @@ async def handle_web_requester_register(request):
                 result = await register_requester(session, payload.model_dump(mode="json"))
             except InvalidRegistrationCode:
                 # Commit the failed attempt without starting account creation.
-                message = "Проверьте код подтверждения или запросите новый."
-                return web.json_response({"status": "error", "error": message, "error_code": "REGISTRATION_EMAIL_CODE_INVALID",
-                                          "details": {"email_code": message}}, status=400)
+                return _registration_code_invalid()
+    except RegistrationEmailRequired:
+        return _registration_email_required()
     except RegistrationConflict as exc:
         return _error(str(exc), "REGISTRATION_CONFLICT", status=409)
     except PasswordPolicyError as exc:

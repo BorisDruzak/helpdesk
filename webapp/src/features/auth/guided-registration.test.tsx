@@ -69,18 +69,34 @@ async function contacts(position?:string) {
   if(position) fireEvent.change(screen.getByLabelText("Должность"),{target:{value:position}});
   fireEvent.click(screen.getByRole("button", {name:"Продолжить"}));
 }
-async function password() {
+async function password(fillMail = true) {
   fireEvent.change(await screen.findByLabelText("Пароль", {exact:true}), {target:{value:"Long-registration-password-43!"}});
   fireEvent.change(screen.getByLabelText("Повторите пароль"), {target:{value:"Long-registration-password-43!"}});
+  if(fillMail && !screen.getByLabelText<HTMLInputElement>("Почта").value) {
+    fireEvent.change(screen.getByLabelText("Почта"), {target:{value:"requester@example.test"}});
+  }
+  if(fillMail && !screen.getByLabelText<HTMLInputElement>("Код из письма").value) {
+    fireEvent.change(screen.getByLabelText("Код из письма"), {target:{value:"01234567"}});
+  }
   fireEvent.click(screen.getByRole("button", {name:"Зарегистрироваться"}));
 }
 afterEach(() => {vi.unstubAllGlobals(); sessionStorage.clear();});
 
 describe("guided employee registration", () => {
+  it("requires an email and its code before creating any account", async () => {
+    const requests = install({mail:true});
+    show(); await names(); await contacts();
+    await password(false);
+    expect(await screen.findByText("Укажите почту.", {selector:"span"})).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Почта"), {target:{value:"requester@example.test"}});
+    fireEvent.click(screen.getByRole("button", {name:"Зарегистрироваться"}));
+    expect(await screen.findByText("Код состоит из восьми цифр.")).toBeInTheDocument();
+    expect(requests.mock.calls.some(([url]) => String(url).endsWith("/register-requester"))).toBe(false);
+  });
   it("requests a code, verifies it with signup, and keeps it out of the retry draft", async () => {
     const requests = install({mail:true, failOnce:true});
     show(); await names(); await contacts();
-    fireEvent.change(screen.getByLabelText("Почта (необязательно)"), {target:{value:"requester@example.test"}});
+    fireEvent.change(screen.getByLabelText("Почта"), {target:{value:"requester@example.test"}});
     fireEvent.click(screen.getByRole("button", {name:"Отправить код"}));
     expect(await screen.findByText(/Код действует 10 минут/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Код из письма"), {target:{value:"01234567"}});
@@ -248,7 +264,9 @@ describe("guided employee registration", () => {
     const calls = requests.mock.calls.filter(([input]) => String(input).endsWith("/register-requester"));
     expect(calls).toHaveLength(2);
     expect(JSON.parse(String(calls[1][1]?.body)).position).toBe("Инженер");
-    expect(JSON.parse(String(calls[0][1]?.body))).toEqual(JSON.parse(String(calls[1][1]?.body)));
+    const {email_code, ...original} = JSON.parse(String(calls[0][1]?.body));
+    expect(email_code).toBe("01234567");
+    expect(JSON.parse(String(calls[1][1]?.body))).toEqual(original);
   });
 });
 
@@ -282,7 +300,9 @@ it("uses the selected invitation and asks for the code again after an uncertain 
   await screen.findByTestId("destination");
   const attempts = requests.mock.calls.filter(([url])=>String(url).endsWith("/register-requester"));
   expect(attempts).toHaveLength(2);
-  expect(JSON.parse(String(attempts[1][1]?.body))).toEqual(JSON.parse(String(attempts[0][1]?.body)));
+  const {email_code, ...original} = JSON.parse(String(attempts[0][1]?.body));
+  expect(email_code).toBe("01234567");
+  expect(JSON.parse(String(attempts[1][1]?.body))).toEqual(original);
   expect(JSON.parse(String(attempts[1][1]?.body))).toMatchObject({inventory_invite_code:code, department_id:"real"});
 });
 

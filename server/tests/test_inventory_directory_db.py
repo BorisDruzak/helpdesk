@@ -225,8 +225,12 @@ async def test_inventory_invitation_endpoint_discloses_only_the_selected_employe
 
     issued_again = await issue()
     final_code = (await issued_again.json())["data"]["code"]
+    from tests.test_requester_registration_db import seed_mail_contact
+
+    async with async_sessionmaker(test_engine)() as session, session.begin():
+        contact = await seed_mail_contact(session, str(uuid4()))
     registration = {
-        "request_id": str(uuid4()), "first_name": "employee", "last_name": "Fixture",
+        **contact, "first_name": "employee", "last_name": "Fixture",
         "department_id": department_id, "phone": "1234", "inventory_invite_code": final_code,
         "password": "Long-fixture-password-43!", "password_repeat": "Long-fixture-password-43!",
     }

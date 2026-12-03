@@ -28,6 +28,10 @@ class RegistrationConflict(ValueError):
     pass
 
 
+class RegistrationEmailRequired(ValueError):
+    pass
+
+
 def clean_registration_name(value: str, *, optional: bool = False) -> str:
     name = " ".join(unicodedata.normalize("NFC", str(value or "")).split())
     if (not name and optional):
@@ -71,7 +75,7 @@ async def register_requester(session, payload: dict) -> dict:
     material = profile
     email = normalize_address(payload.get("email"))
     if payload.get("email") and email is None:
-        raise InvalidRegistrationCode
+        raise RegistrationEmailRequired
     notifications = payload.get("email_notifications") is True
     if email:
         material = {**material, "verified_email": email, "email_notifications": notifications}
@@ -93,7 +97,9 @@ async def register_requester(session, payload: dict) -> dict:
                 or not verify_password(password, user.password_hash)):
             raise RegistrationConflict("Не удалось продолжить регистрацию. Используйте вход в существующий аккаунт.")
         return {"user_login": receipt.user_login, "actor_role": "user", "profile_complete": True, "replayed": True}
-    challenge = await check_code(session, request_id, email, payload.get("email_code")) if email else None
+    if not email:
+        raise RegistrationEmailRequired
+    challenge = await check_code(session, request_id, email, payload.get("email_code"))
     invitation = None
     if digest is not None:
         try:
@@ -125,7 +131,7 @@ async def register_requester(session, payload: dict) -> dict:
             raise RequesterProfileValidationError("Заполните обязательные поля профиля.")
         if invitation is not None:
             await consume_inventory_invite(session, invitation, result["profile"]["person_id"], login)
-        if challenge and not await confirm_registration_address(session, challenge, login, notifications):
+        if not await confirm_registration_address(session, challenge, login, notifications):
             raise RegistrationConflict("Не удалось подтвердить адрес для этого аккаунта. Укажите другой адрес.")
         session.add(WebRequesterRegistration(request_id=request_id, user_login=login,
             person_id=result["profile"]["person_id"], profile_fingerprint=fingerprint))

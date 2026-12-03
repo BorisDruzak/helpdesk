@@ -113,8 +113,11 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
       return showErrors("Введите код приглашения.");
     }
     const mail = uncertain && attempt.submission ? attempt.submission.mail
-      : options?.registration_mail_enabled && email.trim()
-        ? {email: email.trim(), notifications: Boolean(options.registration_ticket_mail_enabled && emailNotifications)} : undefined;
+      : email.trim()
+        ? {email: email.trim(), notifications: Boolean(options?.registration_ticket_mail_enabled && emailNotifications)} : undefined;
+    if (!attempt.user_login && !uncertain && !mail) {
+      return showErrors("Укажите почту.", {email: "Укажите почту."});
+    }
     if (!attempt.user_login && mail && !uncertain && !/^\d{8}$/.test(emailCode)) {
       return showErrors("Введите код из письма.", {email_code: "Код состоит из восьми цифр."});
     }
@@ -243,18 +246,20 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
         <PasswordInput label="Пароль" aria-invalid={errors.password ? true : undefined} autoComplete={attempt.user_login ? "current-password" : "new-password"} maxLength={1024} value={password} onChange={event=>setPassword(event.target.value)} hint="Не менее 12 символов."/>
         {!attempt.user_login ? <PasswordInput label="Повторите пароль" toggleLabel="повтор пароля" aria-invalid={errors.password_repeat ? true : undefined} autoComplete="new-password" maxLength={1024} value={repeat} onChange={event=>setRepeat(event.target.value)}/> : null}
       </div> : null}
-      {!attempt.user_login && step === 2 && (options.registration_mail_enabled || attempt.submission?.mail) ? (
+      {!attempt.user_login && step === 2 ? (
         <div className="space-y-3 border-t pt-4">
           <label className="block space-y-1 text-sm font-medium">
-            Почта (необязательно)
-            <Input type="email" autoComplete="email" maxLength={254} aria-invalid={Boolean(errors.email)} value={email}
+            Почта
+            <Input aria-label="Почта" type="email" required autoComplete="email" maxLength={254} aria-invalid={Boolean(errors.email)} value={email}
               readOnly={uncertain} onChange={event => {
                 setEmail(event.target.value);
                 setEmailCode("");
                 setEmailSent(false);
               }}/>
+            {errors.email ? <span className="block text-rose-700">{errors.email}</span> : null}
           </label>
-          <p className="text-xs text-slate-600">Подтверждённая почта нужна для самостоятельного восстановления пароля.</p>
+          <p className="text-xs text-slate-600">Для регистрации подтвердите почту кодом из письма.</p>
+          {!options.registration_mail_enabled && !emailCode && !uncertain ? <p role="status" className="text-sm text-slate-600">Отправка кода временно недоступна. Повторите позже или обратитесь в поддержку.</p> : null}
           {email.trim() ? <>
             <Button type="button" variant="outline" disabled={emailPending || !options.registration_mail_enabled} onClick={() => void sendEmailCode()}>
               {emailPending ? "Отправляем…" : emailSent ? "Отправить код повторно" : "Отправить код"}
@@ -262,7 +267,7 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
             {emailSent ? <p role="status" className="text-sm">Проверьте почту. Код действует 10 минут. Повторная отправка доступна через минуту.</p> : null}
             <label className="block space-y-1 text-sm font-medium">
               Код из письма
-              <Input inputMode="numeric" autoComplete="one-time-code" maxLength={8} aria-invalid={Boolean(errors.email_code)} value={emailCode}
+              <Input required inputMode="numeric" autoComplete="one-time-code" maxLength={8} aria-invalid={Boolean(errors.email_code)} value={emailCode}
                 onChange={event => setEmailCode(event.target.value.replace(/\D/g, "").slice(0, 8))}/>
               {errors.email_code ? <span className="block text-rose-700">{errors.email_code}</span> : null}
             </label>
