@@ -5,7 +5,14 @@ import json
 
 import pytest
 
-from playbooks.catalog_diagnostics import NEW_SERVICE_ENTRIES, _PROFILES, catalog_diagnostic_playbook, recipe_digest, scenario_check_plan
+from playbooks.catalog_diagnostics import (
+    CATALOG_WEBSITE_HOSTS,
+    NEW_SERVICE_ENTRIES,
+    _PROFILES,
+    catalog_diagnostic_playbook,
+    recipe_digest,
+    scenario_check_plan,
+)
 from diagnostics.providers import catalog_diagnostics
 from diagnostics.providers.catalog_diagnostics import _recipe, run_sources
 from diagnostics.providers.ui_vpn_monitor import _website
@@ -55,6 +62,20 @@ def test_browser_scenario_uses_only_registered_site_profiles(entered, profile, m
     plan = scenario_check_plan(browser)
     assert plan.recipe_profiles == ("network_control", profile)
     assert plan.monitor == monitor
+
+
+def test_direct_website_entries_keep_independent_network_control():
+    checked_profiles = set()
+    for offering, entries in _PROFILES.items():
+        for entry, (_, profile) in entries.items():
+            if profile not in CATALOG_WEBSITE_HOSTS:
+                continue
+            plan = scenario_check_plan(ticket(offering, entry))
+            if plan.network:
+                assert plan.recipe_profiles[:2] == ("network_control", profile), (offering, entry)
+                assert plan.monitor == ("websites", CATALOG_WEBSITE_HOSTS[profile])
+                checked_profiles.add(profile)
+    assert checked_profiles == CATALOG_WEBSITE_HOSTS.keys()
 
 
 def test_wrong_scenario_field_cannot_choose_a_site_probe():

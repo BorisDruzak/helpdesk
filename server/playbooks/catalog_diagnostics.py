@@ -360,7 +360,11 @@ def scenario_check_plan(ticket, fields=None):
         recipes.extend(("network_control", source))
         if entry == "resource":
             recipes.append("vipnet_resource")
-    elif network and (source in CATALOG_INTERNAL_SERVICE_TCP or source in CATALOG_FIXED_SERVICE_HOSTS):
+    elif network and (
+        source in CATALOG_INTERNAL_SERVICE_TCP
+        or source in CATALOG_FIXED_SERVICE_HOSTS
+        or source in CATALOG_WEBSITE_HOSTS
+    ):
         recipes.extend(("network_control", source))
         if source in _PUBLIC_PORTAL_PROBES:
             monitor = ("wan", "central")
