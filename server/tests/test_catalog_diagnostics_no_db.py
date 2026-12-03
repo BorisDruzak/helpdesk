@@ -444,9 +444,10 @@ async def test_print_recipe_rejects_another_service_even_if_its_digest_matches(t
     (("scan_share", "peripheral_imaging"), ("peripheral_imaging", "network_control", "network_control_https"),
      ("scan_share", "peripheral_imaging", "network_control", "network_control_https"),
      ("peripheral_imaging", "network_control", "network_control_https"), True),
-    (("network_control", "esed", "software_crypto"), ("network_control", "software_crypto"),
-     ("network_control", "esed", "software_crypto", "network_control_https"),
-     ("network_control", "software_crypto"), True),
+    (("network_control", "network_no_internet", "esed", "software_crypto"),
+     ("network_control", "network_no_internet", "software_crypto", "network_no_internet_https"),
+     ("network_control", "network_no_internet", "esed", "software_crypto", "network_control_https", "network_no_internet_https"),
+     ("network_control", "network_no_internet", "software_crypto", "network_no_internet_https"), True),
 ])
 async def test_unavailable_site_recipe_keeps_independent_control_check(
     monkeypatch, profiles, available, attempts, selected, incomplete,
@@ -753,7 +754,7 @@ def test_esed_keeps_independent_network_controls_until_a_portal_is_registered():
         problem = ticket(offering, entry)
         problem.custom_fields["request_scenario"]["answers"] = {"request_details": "https://esed.gov74.ru/"}
         plan = scenario_check_plan(problem)
-        assert plan.recipe_profiles[:2] == ("network_control", "esed")
+        assert plan.recipe_profiles[:3] == ("network_control", "network_no_internet", "esed")
         assert ("software_crypto" in plan.recipe_profiles) == ("SIGN" in signals)
         assert plan.monitor == ("wan", "central")
     assert "esed" not in build_plan("production", include_https_head=True)["helpdesk_profiles"]

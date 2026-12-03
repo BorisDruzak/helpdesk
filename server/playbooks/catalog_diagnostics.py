@@ -354,7 +354,7 @@ def scenario_check_plan(ticket, fields=None):
             recipes.append(source)
         monitor = _MONITORS.get(profile)
     elif network and source == "esed":
-        recipes.extend(("network_control", source))
+        recipes.extend(("network_control", "network_no_internet", source))
         monitor = ("wan", "central")
     elif network and source == "vipnet":
         recipes.extend(("network_control", source))

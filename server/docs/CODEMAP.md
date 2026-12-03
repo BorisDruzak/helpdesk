@@ -54,10 +54,10 @@
   description. The fixed DNS/TCP recipe and UI_VPN website observation share that target.
   EIS, MAX and VK Teams pin their public origins and read the central WAN observation
   separately. Exact public portal addresses can also select those recipes in generic
-  website intake. ESED74 retains the Helpdesk network control, WAN observation and
-  available local signals while its service-specific target is pending confirmation. OnlyOffice
-  and Nextcloud use fixed DNS/TCP and optional HTTPS probes with separate UI_VPN
-  service observations. OnlyOffice applies to explicit editor entries. General office
+  website intake. ESED74 runs independent Helpdesk and public network controls,
+  reads WAN observations, and keeps available local checks while its service-specific
+  target is pending confirmation. OnlyOffice and Nextcloud use fixed DNS/TCP and
+  optional HTTPS probes with separate UI_VPN service observations. OnlyOffice applies to explicit editor entries. General office
   file and data problems retain control connectivity until a resource profile is known.
   Telephony entries combine a fixed TCP/5060 probe of the PBX and local audio inventory
   with the independent UI_VPN SIP status.
