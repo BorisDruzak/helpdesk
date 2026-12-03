@@ -129,7 +129,7 @@
   "workplace.map_5516ad9bc1704104fad4c5e01abd4244": {
     "driver": [["PRINT"], "cups"],
     "layout": [["PRINT"], "cups"],
-    "scan_setup": [["SCAN", "NET"], "cups"],
+    "scan_setup": [["SCAN", "NET"], "scan_share"],
     "labels": [["PRINT"], "cups"],
     "secure_print": [["PRINT"], "cups"]
   },

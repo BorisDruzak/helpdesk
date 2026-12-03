@@ -38,8 +38,8 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
     specs = {profile: host for profile in _INTERNAL_CHECKS}
     if not staging:
         specs.update(_PUBLIC_TARGETS)
-        specs.update(CATALOG_INTERNAL_SERVICE_TCP)
-        specs.update(CATALOG_INTERNAL_SERVICE_HOSTS)
+        for targets in (CATALOG_INTERNAL_SERVICE_TCP, CATALOG_INTERNAL_SERVICE_HOSTS):
+            specs.update({profile: target for profile, (target, _) in targets.items()})
     if include_https_head:
         specs.update({f"{profile}_https": target for profile, target in specs.items()
                       if profile in HTTPS_RECIPE_PROFILES})
@@ -64,13 +64,15 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
             kind = CATALOG_PERIPHERAL_CHECKS[profile]
             steps = [_step(kind, "peripheral.summary", kind=kind)]
         elif profile in CATALOG_INTERNAL_SERVICE_TCP:
-            steps = [_step("connect", "tcp.connect", target=target, port=443, timeout_ms=3000)]
+            _, port = CATALOG_INTERNAL_SERVICE_TCP[profile]
+            steps = [_step("connect", "tcp.connect", target=target, port=port, timeout_ms=3000)]
         elif profile.endswith("_https"):
             steps = [_step("head", "https.head", target=target, timeout_ms=5000)]
         else:
             steps = [_step("resolve", "dns.resolve", target=target, family="any")]
             if profile != "network_name_resolution":
-                steps.append(_step("connect", "tcp.connect", target=target, port=443, timeout_ms=3000))
+                _, port = CATALOG_INTERNAL_SERVICE_HOSTS.get(profile, (target, 443))
+                steps.append(_step("connect", "tcp.connect", target=target, port=port, timeout_ms=3000))
         recipe = EndpointRecipeModuleSpecV1(
             schema_version="endpoint_recipe_module_v1", module_key=key,
             supported_platforms=list(_PLATFORMS), steps=steps,
@@ -86,7 +88,7 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
             target for profile, target in specs.items()
             if target is not None and profile not in CATALOG_INTERNAL_SERVICE_TCP
         }),
-        "target_ipv4_addresses": sorted(CATALOG_INTERNAL_SERVICE_TCP.values()) if not staging else [],
+        "target_ipv4_addresses": sorted(target for target, _ in CATALOG_INTERNAL_SERVICE_TCP.values()) if not staging else [],
     }
 
 

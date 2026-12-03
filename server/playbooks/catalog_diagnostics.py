@@ -83,11 +83,13 @@ _WAN = {
     "local": "transit:opnsense-to-openvpn-vlan50", "name_resolution": "internal-dns-entrypoint",
 }
 CATALOG_INTERNAL_SERVICE_HOSTS = {
-    "endpoint": "endpoint.sosnadmin.local",
+    "endpoint": ("endpoint.sosnadmin.local", 443),
+    "directum": ("directumserver.sosnadmin.local", 80),
 }
 CATALOG_INTERNAL_SERVICE_TCP = {
-    "acti": "192.168.100.45",
-    "registry": "192.168.100.12",
+    "acti": ("192.168.100.45", 443),
+    "registry": ("192.168.100.12", 443),
+    "cups": ("192.168.100.17", 631),
 }
 CATALOG_RECIPE_TITLES = {
     "network_control": "Внутренний контрольный адрес Helpdesk",
@@ -111,6 +113,8 @@ CATALOG_RECIPE_TITLES.update({
 CATALOG_RECIPE_TITLES.update({
     "acti": "Доступность ACTI по TCP/443",
     "registry": "Доступность Реестровой системы по TCP/443",
+    "directum": "Доступность точки входа Directum",
+    "cups": "Доступность сервера печати CUPS",
 })
 CATALOG_RECIPE_TITLES["printer"] = "Служба и очередь печати на рабочем месте"
 CATALOG_RECIPE_TITLES.update({

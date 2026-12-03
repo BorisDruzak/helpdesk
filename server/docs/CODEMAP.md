@@ -47,7 +47,9 @@
   plan keeps its own target. UI_VPN warnings retain warning severity in ticket evidence.
   `deploy/helpdesk_ui_vpn_observations/` packages the separate UI_VPN-side
   snapshot exporter and scoped HTTPS listener. The Helpdesk monitor connector
-  reads the fixed service and website views.
+  reads the fixed service and website views. Directum combines a fixed DNS and TCP/80
+  probe with its UI_VPN observation, and network printing reaches the registered CUPS
+  server on TCP/631. Scan-to-folder uses a separate, optional share profile.
 
 - `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
   fixed IPv4 destination over HTTPS. It projects the route status and timestamp

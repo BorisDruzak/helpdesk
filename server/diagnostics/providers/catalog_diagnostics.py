@@ -123,16 +123,18 @@ async def _recipe(modules, profile):
         if actual != expected:
             raise ValueError("unexpected catalog peripheral probe")
     if profile in CATALOG_INTERNAL_SERVICE_TCP:
+        target, port = CATALOG_INTERNAL_SERVICE_TCP[profile]
         expected = [("connect", {
-            "target": {"kind": "literal", "value": CATALOG_INTERNAL_SERVICE_TCP[profile]},
-            "port": {"kind": "literal", "value": 443},
+            "target": {"kind": "literal", "value": target},
+            "port": {"kind": "literal", "value": port},
             "timeout_ms": {"kind": "literal", "value": 3000},
         })]
         actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
         if actual != expected:
             raise ValueError("unexpected catalog internal service probe")
-    service_host = CATALOG_INTERNAL_SERVICE_HOSTS.get(base_profile)
-    if service_host is not None:
+    service = CATALOG_INTERNAL_SERVICE_HOSTS.get(base_profile)
+    if service is not None:
+        service_host, service_port = service
         expected_capabilities = ("https.head",) if profile != base_profile else ("dns.resolve", "tcp.connect")
         if tuple(step.capability for step in manifest.recipe.steps) != expected_capabilities:
             raise ValueError("unexpected catalog internal service probe")
@@ -142,7 +144,7 @@ async def _recipe(modules, profile):
                 raise ValueError("unexpected catalog internal service probe")
             if step.capability == "tcp.connect":
                 port = step.parameters.get("port")
-                if port is None or port.kind != "literal" or port.value != 443:
+                if port is None or port.kind != "literal" or port.value != service_port:
                     raise ValueError("unexpected catalog internal service probe")
     for step in manifest.recipe.steps:
         if step.capability == "service.status":
@@ -223,7 +225,10 @@ async def _queue_endpoint(ticket_id, plan, sessions):
                                           device_ref=device.external_id, caller_key=f"scenario:{key}")
     message = "Проверки агента поставлены в очередь. Результаты появятся в истории инструментов Endpoint."
     if incomplete:
-        message += " Часть активных проверок цели недоступна или пока без профиля."
+        if "scan_share" in plan.recipe_profiles and "recipe:scan_share" not in recipes:
+            message += " Для проверки рабочей папки сканирования нужен её настроенный профиль."
+        else:
+            message += " Часть активных проверок цели недоступна или пока без профиля."
     return ("queued", message)
 
 

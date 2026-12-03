@@ -441,6 +441,9 @@ async def test_print_recipe_rejects_another_service_even_if_its_digest_matches(t
     (("acti", "peripheral_camera"), ("peripheral_camera", "network_control", "network_control_https"),
      ("acti", "peripheral_camera", "network_control", "network_control_https"),
      ("peripheral_camera", "network_control", "network_control_https"), True),
+    (("scan_share", "peripheral_imaging"), ("peripheral_imaging", "network_control", "network_control_https"),
+     ("scan_share", "peripheral_imaging", "network_control", "network_control_https"),
+     ("peripheral_imaging", "network_control", "network_control_https"), True),
 ])
 async def test_unavailable_site_recipe_keeps_independent_control_check(
     monkeypatch, profiles, available, attempts, selected, incomplete,
@@ -570,3 +573,53 @@ def test_endpoint_root_response_reports_transport_without_claiming_service_healt
     assert status == expected
     assert f"HTTP {http_status}" in summary
     assert ("корневой адрес" in summary) == (expected == "info")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("profile", "target", "number", "capabilities"), [
+    ("directum", "directumserver.sosnadmin.local", 80, ["dns.resolve", "tcp.connect"]),
+    ("cups", "192.168.100.17", 631, ["tcp.connect"]),
+])
+async def test_registered_service_recipe_uses_its_own_host_and_port(
+    tmp_path, monkeypatch, profile, target, number, capabilities,
+):
+    production = build_plan("production", include_https_head=True)
+    pin = production["helpdesk_profiles"][profile]
+    assert f"{profile}_https" not in production["helpdesk_profiles"]
+    assert profile not in build_plan("staging")["helpdesk_profiles"]
+    module = next(item for item in production["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    steps = module["recipe"]["steps"]
+    assert [step["capability"] for step in steps] == capabilities
+    for step in steps:
+        assert step["parameters"]["target"] == {"kind": "literal", "value": target}
+    assert steps[-1]["parameters"]["port"] == {"kind": "literal", "value": number}
+
+    pins = tmp_path / "profiles.json"
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", str(pins))
+    pins.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    module.update(module_key=pin["module_key"], state="published")
+    manifest = ModuleVersionViewV1.model_validate(module)
+    port = SimpleNamespace(read_module_version=AsyncMock(return_value=manifest))
+    assert (await _recipe(port, profile)).recipe == manifest.recipe
+
+    steps[-1]["parameters"]["port"]["value"] = 443
+    manifest = ModuleVersionViewV1.model_validate(module)
+    pin["recipe_sha256"] = recipe_digest(manifest.recipe)
+    pins.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    port.read_module_version.return_value = manifest
+    with pytest.raises(ValueError, match="unexpected catalog internal service probe"):
+        await _recipe(port, profile)
+
+
+@pytest.mark.parametrize(("entry", "signals", "profiles", "monitor"), [
+    ("card", ["WEB"], ("network_control", "directum"), ("services", "role:directum")),
+    ("offline", ["PRINT", "NET"], ("network_control", "cups", "printer"), ("services", "dopamine-cups-web")),
+    ("scan_setup", ["SCAN", "NET"], ("scan_share", "peripheral_imaging"), None),
+])
+def test_directum_printing_and_scanning_request_their_own_checks(entry, signals, profiles, monitor):
+    offering, = [code for code, entries in _PROFILES.items()
+                 if entry in entries and entries[entry][0] == signals
+                 and entries[entry][1] in {"directum", "cups", "scan_share"}]
+    plan = scenario_check_plan(ticket(offering, entry))
+    assert plan.recipe_profiles == profiles
+    assert plan.monitor == monitor
