@@ -7,6 +7,9 @@ import pytest
 from sqlalchemy import select, update
 
 
+pytestmark = pytest.mark.db_cleanup("full")
+
+
 @pytest.mark.asyncio
 async def test_ownership_reset_links_are_bound_and_single_use(test_engine, monkeypatch):
     from app.db.models import UiToken, UiUser

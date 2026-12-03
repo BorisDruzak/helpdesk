@@ -21,6 +21,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.conftest import TEST_UI_USER_PREFIX
 
 
+pytestmark = pytest.mark.db_cleanup("full")
+
+
 @pytest_asyncio.fixture(params=["starttls", "implicit"])
 async def smtp_receiver(tmp_path, monkeypatch, request):
     """Loopback-only SMTP receiver with a trusted, ephemeral test certificate."""
