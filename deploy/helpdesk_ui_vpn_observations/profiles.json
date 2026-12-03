@@ -4,6 +4,7 @@
     "role:directum",
     "role:file_server",
     "role:onlyoffice",
+    "role:nextcloud",
     "dopamine-cups-web",
     "endpoint-platform-health",
     "helpdesk-production-health",

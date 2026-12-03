@@ -77,6 +77,7 @@ _MONITORS = {
     "files": ("services", "role:file_server"),
     "cups": ("services", "dopamine-cups-web"),
     "office": ("services", "role:onlyoffice"),
+    "nextcloud": ("services", "role:nextcloud"),
     "sip": ("services", "ucm6302-pbx-sip"),
     "acti": ("services", "role:acti"),
     "registry": ("services", "registry-engine-health"),
@@ -96,6 +97,8 @@ _PUBLIC_PORTAL_PROBES = {
 CATALOG_FIXED_SERVICE_HOSTS = {
     "endpoint": ("endpoint.sosnadmin.local", 443),
     "directum": ("directumserver.sosnadmin.local", 80),
+    "office": ("office.sosnadmin.local", 443),
+    "nextcloud": ("cloud.sosnadmin.local", 443),
     **_BUDGET_WEBSITES,
     **_PUBLIC_PORTAL_PROBES,
 }
@@ -103,6 +106,7 @@ CATALOG_INTERNAL_SERVICE_TCP = {
     "acti": ("192.168.100.45", 443),
     "registry": ("192.168.100.12", 443),
     "cups": ("192.168.100.17", 631),
+    "sip": ("192.168.0.221", 5060),
 }
 CATALOG_RECIPE_TITLES = {
     "network_control": "Внутренний контрольный адрес Helpdesk",
@@ -120,6 +124,8 @@ CATALOG_RECIPE_TITLES = {
     "mail": "Доступность веб-почты Mail",
     "max": "Доступность веб-версии MAX",
     "vkteams": "Доступность узла VK Teams",
+    "office": "Доступность сервера OnlyOffice",
+    "nextcloud": "Доступность сервера Nextcloud",
 }
 HTTPS_RECIPE_PROFILES = frozenset(CATALOG_RECIPE_TITLES) - {"network_name_resolution"}
 CATALOG_RECIPE_TITLES.update({
@@ -130,6 +136,7 @@ CATALOG_RECIPE_TITLES.update({
     "registry": "Доступность Реестровой системы по TCP/443",
     "directum": "Доступность точки входа Directum",
     "cups": "Доступность сервера печати CUPS",
+    "sip": "Доступность TCP/5060 АТС Grandstream",
     "eis": "Доступность публичного портала ЕИС",
     "budget_planning": "Доступность бюджетного планирования",
     "budget_registration": "Доступность регистрации в Электронном бюджете",
@@ -290,9 +297,10 @@ def scenario_check_plan(ticket, fields=None):
         website = _reported_site_profile(offering, entry, scenario, _BUDGET_SITE_PROFILES)
         recipes.extend(("network_control", website or "budget"))
         monitor = _MONITORS[website] if website else ("wan", "central")
-    elif network and source == "esed":
-        recipes.extend(("network_control", "esed"))
-        monitor = ("wan", "central")
+    elif network and source in {"esed", "office_resource"}:
+        recipes.extend(("network_control", source))
+        if source == "esed":
+            monitor = ("wan", "central")
     elif network and (source in CATALOG_INTERNAL_SERVICE_TCP or source in CATALOG_FIXED_SERVICE_HOSTS):
         recipes.extend(("network_control", source))
         if source in _PUBLIC_PORTAL_PROBES:

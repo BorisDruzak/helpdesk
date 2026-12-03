@@ -245,7 +245,7 @@ def test_diagnostics_preserves_independent_control_for_internal_service(scenario
     assert plan.monitor == ("services", monitor)
 
 
-@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 14)])
+@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 16)])
 def test_https_profiles_add_independent_fixed_probes(environment, count):
     baseline = build_plan(environment)
     extended = build_plan(environment, include_https_head=True)
@@ -582,6 +582,9 @@ def test_endpoint_root_response_reports_transport_without_claiming_service_healt
 @pytest.mark.parametrize(("profile", "target", "number", "capabilities"), [
     ("directum", "directumserver.sosnadmin.local", 80, ["dns.resolve", "tcp.connect"]),
     ("cups", "192.168.100.17", 631, ["tcp.connect"]),
+    ("sip", "192.168.0.221", 5060, ["tcp.connect"]),
+    ("office", "office.sosnadmin.local", 443, ["dns.resolve", "tcp.connect"]),
+    ("nextcloud", "cloud.sosnadmin.local", 443, ["dns.resolve", "tcp.connect"]),
     ("budget_planning", "ssl.budgetplan.minfin.ru", 80, ["dns.resolve", "tcp.connect"]),
     ("budget_registration", "reg-gp.minfin.ru", 443, ["dns.resolve", "tcp.connect"]),
     ("budget_certificate", "sobi.cert.roskazna.ru", 443, ["dns.resolve", "tcp.connect"]),
@@ -752,3 +755,28 @@ def test_esed_keeps_independent_network_controls_until_a_portal_is_registered():
         assert ("software_crypto" in plan.recipe_profiles) == ("SIGN" in signals)
         assert plan.monitor == ("wan", "central")
     assert "esed" not in build_plan("production", include_https_head=True)["helpdesk_profiles"]
+
+
+@pytest.mark.parametrize(("offering", "entry", "profile", "local", "monitor"), [
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "onlyoffice", "office", (), "role:onlyoffice"),
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "coedit", "office", (), "role:onlyoffice"),
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "onlyoffice_export", "office", (), "role:onlyoffice"),
+    ("workplace.map_b29cc631be0e149937d0e8e1aaf6d99a", "sync", "nextcloud", ("software_nextcloud",), "role:nextcloud"),
+    ("access.map_7ea01aa08f6d58f379f0dc8af3adab53", "nextcloud", "nextcloud", (), "role:nextcloud"),
+    ("access.map_7ea01aa08f6d58f379f0dc8af3adab53", "directum", "directum", (), "role:directum"),
+    ("network.map_d1b7c07d183bf69006d2d57abe2800ec", "cant_call", "sip", ("peripheral_audio",), "ucm6302-pbx-sip"),
+    ("network.map_d1b7c07d183bf69006d2d57abe2800ec", "no_ring", "sip", ("peripheral_audio",), "ucm6302-pbx-sip"),
+    ("network.map_d1b7c07d183bf69006d2d57abe2800ec", "audio", "sip", ("peripheral_audio",), "ucm6302-pbx-sip"),
+    ("network.map_d1b7c07d183bf69006d2d57abe2800ec", "softphone", "sip", ("peripheral_audio",), "ucm6302-pbx-sip"),
+])
+def test_internal_product_checks_preserve_control_and_independent_monitor(offering, entry, profile, local, monitor):
+    plan = scenario_check_plan(ticket(offering, entry))
+    assert plan.recipe_profiles == ("network_control", profile, *local)
+    assert plan.monitor == ("services", monitor)
+
+
+@pytest.mark.parametrize("entry", ["save", "word_merge", "office_readonly", "excel_refresh"])
+def test_office_document_without_a_registered_resource_does_not_probe_onlyoffice(entry):
+    plan = scenario_check_plan(ticket("workplace.map_8eff232166472b34e46aa56c244725e1", entry))
+    assert plan.recipe_profiles[:2] == ("network_control", "office_resource")
+    assert plan.monitor is None
