@@ -64,6 +64,9 @@
   ViPNet uses a fixed `route.get` source-address inference, independent Helpdesk
   connectivity and the UI_VPN routing observation. Protected resource availability
   remains a separate check that requires a confirmed service target.
+  Published scan, office and share fields may select an allowlisted SMB server by
+  UNC path or SMB URL. Only the server profile reaches the fixed TCP/445 recipe
+  and corresponding UI_VPN observation. Share names and paths remain in the ticket.
 
 - `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
   fixed IPv4 destination over HTTPS. It projects the route status and timestamp

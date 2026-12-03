@@ -3,6 +3,7 @@
     "role:acti",
     "role:directum",
     "role:file_server",
+    "centralized-file-service",
     "role:onlyoffice",
     "role:nextcloud",
     "dopamine-cups-web",

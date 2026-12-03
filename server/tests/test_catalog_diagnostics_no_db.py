@@ -583,6 +583,8 @@ def test_endpoint_root_response_reports_transport_without_claiming_service_healt
     ("directum", "directumserver.sosnadmin.local", 80, ["dns.resolve", "tcp.connect"]),
     ("cups", "192.168.100.17", 631, ["tcp.connect"]),
     ("sip", "192.168.0.221", 5060, ["tcp.connect"]),
+    ("file_antares", "192.168.100.4", 445, ["tcp.connect"]),
+    ("file_department", "192.168.100.40", 445, ["tcp.connect"]),
     ("office", "office.sosnadmin.local", 443, ["dns.resolve", "tcp.connect"]),
     ("nextcloud", "cloud.sosnadmin.local", 443, ["dns.resolve", "tcp.connect"]),
     ("budget_planning", "ssl.budgetplan.minfin.ru", 80, ["dns.resolve", "tcp.connect"]),
@@ -625,7 +627,7 @@ async def test_registered_service_recipe_uses_its_own_host_and_port(
 @pytest.mark.parametrize(("entry", "signals", "profiles", "monitor"), [
     ("card", ["WEB"], ("network_control", "directum"), ("services", "role:directum")),
     ("offline", ["PRINT", "NET"], ("network_control", "cups", "printer"), ("services", "dopamine-cups-web")),
-    ("scan_setup", ["SCAN", "NET"], ("scan_share", "peripheral_imaging"), None),
+    ("scan_setup", ["SCAN", "NET"], ("network_control", "scan_share", "peripheral_imaging"), None),
 ])
 def test_directum_printing_and_scanning_request_their_own_checks(entry, signals, profiles, monitor):
     offering, = [code for code, entries in _PROFILES.items()
@@ -841,3 +843,53 @@ def test_route_selection_is_not_reported_as_protected_service_availability(statu
     assert "192.168.100.45" not in summary
     if status == "succeeded":
         assert "Доступность ресурса проверяется отдельно" in summary
+
+
+@pytest.mark.parametrize(("offering", "entry", "field", "extra"), [
+    ("workplace.map_5516ad9bc1704104fad4c5e01abd4244", "scan_setup", "scan_setup_q1", ("peripheral_imaging",)),
+    ("workplace.map_5e96bc1ac37fd8e3e23525cbdf523717", "scan_folder", "problem_details", ("peripheral_imaging",)),
+    ("workplace.map_b29cc631be0e149937d0e8e1aaf6d99a", "access", "problem_details", ()),
+    ("workplace.map_b29cc631be0e149937d0e8e1aaf6d99a", "save", "problem_details", ()),
+    ("workplace.map_b29cc631be0e149937d0e8e1aaf6d99a", "link", "problem_details", ()),
+    ("access.map_7ea01aa08f6d58f379f0dc8af3adab53", "file_share", "entry_file_share", ()),
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "save", "save_facts", ()),
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "word_merge", "word_merge_q2", ("software_office",)),
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "office_readonly", "office_readonly_q1", ()),
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "excel_refresh", "excel_refresh_q1", ("software_office",)),
+])
+def test_file_scenarios_select_registered_servers_from_the_published_field(offering, entry, field, extra):
+    problem = ticket(offering, entry)
+    problem.custom_fields["request_scenario"]["answers"] = {field: r"Источник: \\FILESERVER\test share\document.docx"}
+    plan = scenario_check_plan(problem)
+    assert plan.recipe_profiles == ("network_control", "file_department", *extra)
+    assert plan.monitor == ("services", "centralized-file-service")
+
+
+@pytest.mark.parametrize(("answer", "profile", "monitor"), [
+    (r"\\ANTARES\test", "file_antares", "role:file_server"),
+    ("smb://fileserver.sosnadmin.local/team", "file_department", "centralized-file-service"),
+    (r"\\192.168.100.4\abc и \\antares.sosnadmin.local\def", "file_antares", "role:file_server"),
+    (r"\\192.168.100.4\abc и \\192.168.100.40\def", None, None),
+    (r"\\192.168.100.4\abc и \\other.invalid\def", None, None),
+    (r"\\antares.sosnadmin.local.example.test\abc", None, None),
+    (r"C:\Other\test", None, None),
+    (r"\\?\UNC\ANTARES\test", None, None),
+    ("smb://user@192.168.100.4/test", None, None),
+    ("smb://192.168.100.4:446/test", None, None),
+    ("https://192.168.100.4/path", None, None),
+    ("smb://192.168.100.4/", None, None),
+])
+def test_file_selector_matches_only_explicit_unambiguous_smb_servers(answer, profile, monitor):
+    problem = ticket("workplace.map_b29cc631be0e149937d0e8e1aaf6d99a", "access")
+    problem.custom_fields["request_scenario"]["answers"] = {"problem_details": answer}
+    plan = scenario_check_plan(problem)
+    assert plan.recipe_profiles == (("network_control", profile) if profile else ("network_control",))
+    assert plan.monitor == (("services", monitor) if monitor else None)
+
+
+def test_file_selector_ignores_path_in_an_unrelated_field():
+    problem = ticket("workplace.map_5516ad9bc1704104fad4c5e01abd4244", "scan_setup")
+    problem.custom_fields["request_scenario"]["answers"] = {"device_location": r"\\ANTARES\test"}
+    plan = scenario_check_plan(problem)
+    assert plan.recipe_profiles == ("network_control", "scan_share", "peripheral_imaging")
+    assert plan.monitor is None

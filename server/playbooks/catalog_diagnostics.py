@@ -1,6 +1,7 @@
 """Fixed diagnostics profiles for confirmed Request Studio entries."""
 
 import json
+import re
 from hashlib import sha256
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,6 +76,8 @@ _MONITORS = {
     "endpoint": ("services", "endpoint-platform-health"),
     "helpdesk": ("services", "helpdesk-production-health"),
     "files": ("services", "role:file_server"),
+    "file_antares": ("services", "role:file_server"),
+    "file_department": ("services", "centralized-file-service"),
     "cups": ("services", "dopamine-cups-web"),
     "office": ("services", "role:onlyoffice"),
     "nextcloud": ("services", "role:nextcloud"),
@@ -107,6 +110,8 @@ CATALOG_INTERNAL_SERVICE_TCP = {
     "registry": ("192.168.100.12", 443),
     "cups": ("192.168.100.17", 631),
     "sip": ("192.168.0.221", 5060),
+    "file_antares": ("192.168.100.4", 445),
+    "file_department": ("192.168.100.40", 445),
 }
 CATALOG_ROUTE_PROBES = {
     "vipnet": {"target": "172.20.59.1", "port": 443, "family": "ipv4", "timeout_ms": 3000},
@@ -140,6 +145,8 @@ CATALOG_RECIPE_TITLES.update({
     "directum": "Доступность точки входа Directum",
     "cups": "Доступность сервера печати CUPS",
     "sip": "Доступность TCP/5060 АТС Grandstream",
+    "file_antares": "Доступность SMB-порта сервера Antares",
+    "file_department": "Доступность SMB-порта сервера Fileserver",
     "vipnet": "Выбор маршрута ОС до контрольного адреса ViPNet",
     "eis": "Доступность публичного портала ЕИС",
     "budget_planning": "Доступность бюджетного планирования",
@@ -215,6 +222,30 @@ _SITE_REPORT_FIELDS = {
 }
 
 
+_FILE_REPORT_FIELDS = {
+    ("workplace.map_5516ad9bc1704104fad4c5e01abd4244", "scan_setup"): "scan_setup_q1",
+    ("workplace.map_5e96bc1ac37fd8e3e23525cbdf523717", "scan_folder"): "problem_details",
+    **{(_NEXTCLOUD_OFFERING, entry): "problem_details" for entry in ("access", "save", "link")},
+    ("access.map_7ea01aa08f6d58f379f0dc8af3adab53", "file_share"): "entry_file_share",
+    (_OFFICE_OFFERING, "save"): "save_facts",
+    (_OFFICE_OFFERING, "word_merge"): "word_merge_q2",
+    (_OFFICE_OFFERING, "office_readonly"): "office_readonly_q1",
+    (_OFFICE_OFFERING, "excel_refresh"): "excel_refresh_q1",
+}
+_FILE_PATH_PROFILES = {
+    "antares": "file_antares",
+    "antares.sosnadmin.local": "file_antares",
+    CATALOG_INTERNAL_SERVICE_TCP["file_antares"][0]: "file_antares",
+    "fileserver": "file_department",
+    "fileserver.sosnadmin.local": "file_department",
+    CATALOG_INTERNAL_SERVICE_TCP["file_department"][0]: "file_department",
+}
+_SMB_PATH = re.compile(
+    r"(?<![\w\\/:])(?:\\\\([^\\/\s]+)\\(?=[^\\/\s])|smb://([^\\/\s?#]+)/(?=[^\\/\s?#]))",
+    re.IGNORECASE,
+)
+
+
 def recipe_digest(recipe):
     payload = json.dumps(recipe.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return sha256(payload.encode("ascii")).hexdigest()
@@ -243,6 +274,18 @@ def _reported_site_profile(offering, entry, scenario, sites):
         return profile
     except ValueError:
         return None
+
+
+def _reported_file_profile(scenario, field):
+    answers = scenario.get("answers")
+    entered = answers.get(field) if isinstance(answers, dict) else None
+    if not isinstance(entered, str):
+        return None
+    profiles = {
+        _FILE_PATH_PROFILES.get((match[1] or match[2]).casefold().removesuffix("."))
+        for match in _SMB_PATH.finditer(entered)
+    }
+    return next(iter(profiles)) if len(profiles) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -284,6 +327,7 @@ def scenario_check_plan(ticket, fields=None):
     network = bool(set(signals) & _NETWORK)
     monitor = _MONITORS.get(source) if network or source in {"cups", "endpoint", "helpdesk"} else None
     recipes = []
+    file_field = _FILE_REPORT_FIELDS.get((offering, entry))
     if source == "wan":
         profile = _WAN.get(entry)
         monitor = ("services", profile) if profile else None
@@ -301,10 +345,17 @@ def scenario_check_plan(ticket, fields=None):
         website = _reported_site_profile(offering, entry, scenario, _BUDGET_SITE_PROFILES)
         recipes.extend(("network_control", website or "budget"))
         monitor = _MONITORS[website] if website else ("wan", "central")
-    elif network and source in {"esed", "office_resource"}:
+    elif network and file_field:
+        profile = _reported_file_profile(scenario, file_field)
+        recipes.append("network_control")
+        if profile:
+            recipes.append(profile)
+        elif source in {"scan_share", "office_resource"}:
+            recipes.append(source)
+        monitor = _MONITORS.get(profile)
+    elif network and source == "esed":
         recipes.extend(("network_control", source))
-        if source == "esed":
-            monitor = ("wan", "central")
+        monitor = ("wan", "central")
     elif network and source == "vipnet":
         recipes.extend(("network_control", source))
         if entry == "resource":
