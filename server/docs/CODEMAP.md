@@ -34,11 +34,13 @@
   `diagnostics/providers/catalog_diagnostics.py` verifies the
   Registry binding and creates Endpoint tool intents independently of UI_VPN
   monitor reads. `diagnostics/catalog_endpoint_evidence.py` projects terminal
-  automatic Endpoint results onto the operating ticket.
+  automatic Endpoint results onto the operating ticket. The webapp diagnostics
+  panel renders scenario summaries and terminal results from the ticket overview.
   The tool reconciler can use an unchanged provider snapshot only when its
   device and profile match and the observation time equals collection completion.
   `scripts/plan_catalog_agent_network_recipes.py` prepares bounded network,
-  print and known software recipes for Endpoint release and pinned Helpdesk profile bindings.
+  print, peripheral inventory and known software recipes for Endpoint release and pinned
+  Helpdesk profile bindings.
   `deploy/helpdesk_ui_vpn_observations/` packages the separate UI_VPN-side
   snapshot exporter and scoped HTTPS listener. The Helpdesk monitor connector
   reads the fixed service and website views.

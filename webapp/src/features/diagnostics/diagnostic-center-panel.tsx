@@ -283,11 +283,36 @@ export function DiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) 
     refetchInterval: query => vpnWorkflowIsActive(query.state.data?.vpn_workflow) ? 2500 : false,
   });
   const workflow = overviewQuery.data?.vpn_workflow;
+  const automaticEvidence = overviewQuery.data?.latest_evidence.filter(item =>
+    item.kind === "catalog.diagnostics" || item.kind === "catalog.endpoint_result",
+  ) ?? [];
   return (
     <div className="space-y-5">
       {workflow && <VpnDiagnosticWorkflowPanel key={`${session?.user_login ?? ""}:${ticketId}`} ticketId={ticketId} workflow={workflow} />}
       {feature.data?.features.includes("endpoint_tools_workspace")
-        ? <EndpointToolsPanel ticketId={ticketId} />
+        ? <>
+            {automaticEvidence.length > 0 && (
+              <section aria-label="Автоматические проверки" className="space-y-3 rounded-xl border border-border bg-white p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-semibold text-slate-950">Автоматические проверки</h2>
+                  <Button size="sm" variant="outline" onClick={() => void overviewQuery.refetch()}>
+                    Обновить результаты
+                  </Button>
+                </div>
+                {automaticEvidence.map(item => (
+                  <article key={item.id} className="break-words rounded-lg bg-surface-subtle p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="text-sm font-medium text-slate-950">{item.title}</h3>
+                      <Badge tone={statusTone(item.status)}>{label(item.status)}</Badge>
+                    </div>
+                    {item.summary && <p className="mt-1 text-sm text-slate-700">{item.summary}</p>}
+                    <p className="mt-1 text-xs text-slate-500">{formatDateTime(item.observed_at)}</p>
+                  </article>
+                ))}
+              </section>
+            )}
+            <EndpointToolsPanel ticketId={ticketId} />
+          </>
         : <LegacyDiagnosticCenterPanel ticketId={ticketId} overviewQuery={overviewQuery} />}
     </div>
   );

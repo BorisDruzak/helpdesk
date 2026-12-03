@@ -16,6 +16,60 @@ async function openTools(page:Page) {
  const inspector=page.getByTestId("support-inspector-panel");if(!await inspector.isVisible())await page.getByRole("button",{name:"Inspector",exact:true}).click();
  await page.getByRole("button",{name:"Инструменты",exact:true}).click();await page.getByRole("tab",{name:"Диагностика",exact:true}).click();await expect(page.getByRole("heading",{name:"Инструменты Endpoint"})).toBeVisible();
 }
+test("operator can read the automatic display inventory result", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("response", response => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+  });
+  await page.route("**/api/web/session/vk-teams/capability", route => route.fulfill({
+    json: { status: "success", data: { enabled: false } },
+  }));
+  const fixture = await installEndpointToolsFixture(page);
+  const now = "2026-12-03T10:00:00Z";
+  const moduleKey = "helpdesk.staging.peripheral.display";
+  const deviceId = fixture.catalog.device_ref!;
+  fixture.runs.set("display-check", {
+    schema_version: "endpoint_tool_run_v1", run_id: "display-check", ticket_id: "ticket-1",
+    device_ref: deviceId, kind: "module", module_key: moduleKey, version: "1.0.0", profile: null,
+    inputs: {}, status: "succeeded", remote_ref: "display-operation", error_code: null,
+    created_at: now, batch_id: null, attached_steps: [],
+    safe_result: {
+      schema_version: "endpoint_module_operation_v1", operation_id: "display-operation", device_id: deviceId,
+      module_key: moduleKey, version: "1.0.0", status: "succeeded", created_at: now,
+      deadline_at: now, expected_step_count: 1, steps: [{
+        sequence: 0, capability: "peripheral.summary", status: "succeeded", safe_result: {
+          schema_version: "peripheral_summary_result_v1", kind: "display", source: "windows_pnp",
+          status: "succeeded", detected_count: 3, problem_count: 0, collected_at: now,
+        },
+      }],
+    },
+  });
+  const summary = "Дисплеи — обнаружено 3, с ошибками Windows 0.";
+  await page.route("**/api/web/support/tickets/ticket-1/diagnostics/overview", async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    payload.data.latest_evidence = [{
+      id: "display-evidence", kind: "catalog.endpoint_result", status: "ok",
+      title: "Дисплеи в системной инвентаризации", summary, observed_at: now,
+      source_type: "operation", source_id: "display-check", perspective: "device", domain: "support",
+    }];
+    await route.fulfill({ response, json: payload });
+  });
+  await login(page);
+  await openTools(page);
+  await expect(page.getByText(summary, { exact: true })).toBeVisible();
+  await page.getByText("История запусков", { exact: true }).click();
+  await page.getByRole("button", { name: /helpdesk\.staging\.peripheral\.display/ }).click();
+  const details = page.getByRole("region", { name: "Выбранный результат" });
+  await expect(details.getByText("Дисплеи", { exact: true })).toBeVisible();
+  await expect(details.getByText("3", { exact: true })).toBeVisible();
+  await expect(details.getByText("С ошибками Windows", { exact: true })).toBeVisible();
+  await expect(details.getByText("0", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+  await details.screenshot({ path: info.outputPath("automatic-display-inventory.png") });
+});
 for (const width of [1366, 1920]) {
  test(`VPN workflow follows Endpoint presence and keeps results at ${width}`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: width === 1366 ? 768 : 1080 });

@@ -119,6 +119,33 @@ CATALOG_SOFTWARE_CHECKS = {
     "software_nextcloud": (("nextcloud", "Nextcloud"),),
     "software_acti": (("acti_sync", "ACTI Sync"),),
 }
+PERIPHERAL_LABELS = {
+    "audio": "Аудиоустройства",
+    "camera": "Видеоустройства",
+    "display": "Дисплеи",
+    "imaging": "Устройства обработки изображений",
+    "usb": "USB-устройства",
+}
+CATALOG_PERIPHERAL_CHECKS = {f"peripheral_{kind}": kind for kind in PERIPHERAL_LABELS}
+CATALOG_RECIPE_TITLES.update({
+    profile: f"{PERIPHERAL_LABELS[kind]} в системной инвентаризации"
+    for profile, kind in CATALOG_PERIPHERAL_CHECKS.items()
+})
+_MEDIA_CHECKS = {
+    "audio": ("audio",),
+    "call": ("audio", "camera"),
+    "camera": ("camera",),
+    "cant_call": ("audio",),
+    "media_permissions": ("audio", "camera"),
+    "microphone": ("audio",),
+    "no_ring": ("audio",),
+    "presentation": ("display",),
+    "projector": ("display",),
+    "screen": ("display",),
+    "softphone": ("audio",),
+    "speaker": ("audio",),
+    "usb": ("usb",),
+}
 _BROWSER_OFFERING = "workplace.map_37e149857377b49e3b0fa04d68f71463"
 _OFFICE_OFFERING = "workplace.map_8eff232166472b34e46aa56c244725e1"
 _DIRECTUM_OFFERING = "section_0a4ff0f2b90f.map_3b56d162ee5b17a7610f29e6f69ffcfe"
@@ -202,6 +229,10 @@ def scenario_check_plan(ticket, fields=None):
         recipes.append("network_control")
     if "PRINT" in signals:
         recipes.append("printer")
+    if "SCAN" in signals:
+        recipes.append("peripheral_imaging")
+    if "MEDIA" in signals:
+        recipes.extend(f"peripheral_{kind}" for kind in _MEDIA_CHECKS.get(entry, ()))
     if "SIGN" in signals:
         recipes.append("software_crypto")
     if "APP" in signals:

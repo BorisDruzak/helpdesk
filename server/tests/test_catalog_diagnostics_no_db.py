@@ -124,6 +124,48 @@ def test_original_catalog_and_new_services_have_unique_plans():
     assert expected[0]["params_template_json"] == {}
 
 
+def test_every_media_and_scan_entry_has_a_peripheral_check():
+    cases = []
+    for offering, entries in _PROFILES.items():
+        for entry, (signals, _) in entries.items():
+            if "MEDIA" in signals or "SCAN" in signals:
+                profiles = scenario_check_plan(ticket(offering, entry)).recipe_profiles
+                assert any(profile.startswith("peripheral_") for profile in profiles), (offering, entry)
+                cases.append((offering, entry))
+    assert len(cases) == 19
+
+
+def test_peripheral_recipes_have_only_fixed_device_classes():
+    plan = build_plan("production", include_peripheral=True)
+    bindings = plan["helpdesk_profiles"]
+    for kind in ("audio", "camera", "display", "imaging", "usb"):
+        pin = bindings[f"peripheral_{kind}"]
+        recipe = next(item["recipe"] for item in plan["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+        assert recipe["inputs"] == []
+        assert recipe["steps"] == [{
+            "step_id": kind, "capability": "peripheral.summary",
+            "parameters": {"kind": {"kind": "literal", "value": kind}},
+        }]
+
+
+@pytest.mark.parametrize(("detected", "problems", "source", "expected"), [
+    (3, 0, "windows_pnp", "ok"), (1, 1, "windows_pnp", "warning"),
+    (0, None, "linux_sysfs", "warning"),
+])
+def test_operator_peripheral_evidence_distinguishes_detection_from_problems(detected, problems, source, expected):
+    observed = {"kind": "camera", "detected_count": detected, "problem_count": problems,
+                "status": "succeeded", "source": source}
+    projection = SimpleNamespace(status="succeeded", safe_result={"steps": [
+        {"capability": "peripheral.summary", "status": "succeeded", "safe_result": observed},
+    ]})
+    run = SimpleNamespace(request=SimpleNamespace(kind="module"))
+    status, summary = _summarize(run, projection)
+    assert status == expected
+    assert "Видеоустройства" in summary and f"обнаружено {detected}" in summary
+    if problems is not None:
+        assert f"с ошибками Windows {problems}" in summary
+
+
 def test_staging_recipes_have_one_fixed_target_and_no_inputs():
     plan = build_plan("staging")
     assert plan["target_hostnames"] == ["helpdesk-staging.sosnadmin.local"]
@@ -299,6 +341,9 @@ async def test_print_recipe_rejects_another_service_even_if_its_digest_matches(t
     (("acti", "software_acti"), ("software_acti", "network_control", "network_control_https"),
      ("acti", "software_acti", "network_control", "network_control_https"),
      ("software_acti", "network_control", "network_control_https"), True),
+    (("acti", "peripheral_camera"), ("peripheral_camera", "network_control", "network_control_https"),
+     ("acti", "peripheral_camera", "network_control", "network_control_https"),
+     ("peripheral_camera", "network_control", "network_control_https"), True),
 ])
 async def test_unavailable_site_recipe_keeps_independent_control_check(
     monkeypatch, profiles, available, attempts, selected, incomplete,

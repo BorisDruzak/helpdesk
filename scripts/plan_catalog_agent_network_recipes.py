@@ -10,7 +10,8 @@ sys.path.insert(0, str(ROOT / "server"))
 
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
 from playbooks.catalog_diagnostics import (
-    CATALOG_RECIPE_TITLES, CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS, HTTPS_RECIPE_PROFILES, recipe_digest,
+    CATALOG_PERIPHERAL_CHECKS, CATALOG_RECIPE_TITLES, CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS,
+    HTTPS_RECIPE_PROFILES, recipe_digest,
 )
 
 
@@ -28,7 +29,8 @@ def _step(step_id, capability, **parameters):
             "parameters": {key: {"kind": "literal", "value": value} for key, value in parameters.items()}}
 
 
-def build_plan(environment, *, include_https_head=False, include_printer=False, include_software=False):
+def build_plan(environment, *, include_https_head=False, include_printer=False, include_software=False,
+               include_peripheral=False):
     if environment not in {"staging", "production"}:
         raise ValueError("unknown deployment environment")
     staging = environment == "staging"
@@ -43,6 +45,8 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
         specs["printer"] = None
     if include_software:
         specs.update(dict.fromkeys(CATALOG_SOFTWARE_CHECKS))
+    if include_peripheral:
+        specs.update(dict.fromkeys(CATALOG_PERIPHERAL_CHECKS))
     modules, bindings = [], {}
     for profile, target in specs.items():
         key = f"helpdesk.{environment}.{profile.replace('_', '.')}"
@@ -54,6 +58,9 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
             ]
         elif profile in CATALOG_SOFTWARE_CHECKS:
             steps = [_step(key, "software.find", name=name) for key, name in CATALOG_SOFTWARE_CHECKS[profile]]
+        elif profile in CATALOG_PERIPHERAL_CHECKS:
+            kind = CATALOG_PERIPHERAL_CHECKS[profile]
+            steps = [_step(kind, "peripheral.summary", kind=kind)]
         elif profile.endswith("_https"):
             steps = [_step("head", "https.head", target=target, timeout_ms=5000)]
         else:
@@ -81,9 +88,10 @@ def main():
     parser.add_argument("--include-https-head", action="store_true")
     parser.add_argument("--include-printer", action="store_true")
     parser.add_argument("--include-software", action="store_true")
+    parser.add_argument("--include-peripheral", action="store_true")
     args = parser.parse_args()
     plan = build_plan(args.environment, include_https_head=args.include_https_head, include_printer=args.include_printer,
-                      include_software=args.include_software)
+                      include_software=args.include_software, include_peripheral=args.include_peripheral)
     print(json.dumps(plan, ensure_ascii=True, indent=2))
 
 

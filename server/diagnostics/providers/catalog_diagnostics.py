@@ -21,7 +21,8 @@ from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
 from domain_ports.endpoint_tools import ToolRunRequestV1
 from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
 from playbooks.catalog_diagnostics import (
-    ACTOR_ID, CAPABILITY, CATALOG_SOFTWARE_CHECKS, HTTPS_RECIPE_PROFILES, recipe_digest, scenario_check_plan,
+    ACTOR_ID, CAPABILITY, CATALOG_PERIPHERAL_CHECKS, CATALOG_SOFTWARE_CHECKS, HTTPS_RECIPE_PROFILES,
+    recipe_digest, scenario_check_plan,
 )
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
 
@@ -32,6 +33,7 @@ _BINDING_SOURCES = {"creator_primary_agent", "affected_user_primary_agent", "req
 _MISSING = ("skipped", "Для обращения нет действующей подтверждённой привязки агента.")
 _NETWORK_STEPS = {"dns.resolve", "tcp.connect", "route.get"}
 _PRINTER_STEPS = {"service.status", "printer.list", "printer.status", "printer.queue.summary"}
+_LOCAL_PROFILES = {"printer", *CATALOG_SOFTWARE_CHECKS, *CATALOG_PERIPHERAL_CHECKS}
 
 
 async def _run_source(check):
@@ -95,6 +97,8 @@ async def _recipe(modules, profile):
         allowed = {"https.head"}
     elif profile in CATALOG_SOFTWARE_CHECKS:
         allowed = {"software.find"}
+    elif profile in CATALOG_PERIPHERAL_CHECKS:
+        allowed = {"peripheral.summary"}
     else:
         allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
     if (manifest.state != "published" or manifest.module_key != module_key or manifest.version != version
@@ -106,6 +110,12 @@ async def _recipe(modules, profile):
         actual = tuple((step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps)
         if actual != expected:
             raise ValueError("unexpected catalog software probe")
+    if profile in CATALOG_PERIPHERAL_CHECKS:
+        kind = CATALOG_PERIPHERAL_CHECKS[profile]
+        expected = [(kind, {"kind": {"kind": "literal", "value": kind}})]
+        actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
+        if actual != expected:
+            raise ValueError("unexpected catalog peripheral probe")
     for step in manifest.recipe.steps:
         if step.capability == "service.status":
             service = step.parameters.get("service_key")
@@ -129,8 +139,7 @@ async def _recipe_intents(modules, plan):
     requests = await asyncio.gather(*(_optional_recipe(modules, profile) for profile in lookups))
     by_profile = dict(zip(lookups, requests, strict=True))
     incomplete = any(by_profile[profile] is None for profile in profiles)
-    if use_control_fallback and any(by_profile[profile] is not None for profile in profiles
-                                    if profile != "printer" and profile not in CATALOG_SOFTWARE_CHECKS):
+    if use_control_fallback and any(by_profile[profile] is not None for profile in profiles if profile not in _LOCAL_PROFILES):
         del by_profile["network_control"]
         by_profile.pop("network_control_https", None)
     return {f"recipe:{profile}": request for profile, request in by_profile.items() if request is not None}, incomplete

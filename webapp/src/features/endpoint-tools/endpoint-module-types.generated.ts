@@ -69,10 +69,20 @@ export type FreeSpaceResultV1 = {
   readonly "volumes"?: ReadonlyArray<VolumeFactV1>;
 };
 
+export type HttpsHeadResultV1 = {
+  readonly "collected_at": string;
+  readonly "error_code"?: "dns_not_found" | "dns_failed" | "https_address_disallowed" | "tcp_timed_out" | "tcp_unreachable" | "tls_timed_out" | "tls_certificate_invalid" | "tls_failed" | "http_timed_out" | "http_invalid_response" | "http_failed" | null;
+  readonly "http_status"?: number | null;
+  readonly "schema_version": "https_head_result_v1";
+  readonly "status": "succeeded" | "failed";
+  readonly "target": string;
+  readonly "tls_verified": boolean;
+};
+
 export type ModuleOperationStepV1 = {
-  readonly "capability": "dns.resolve" | "network.ping" | "tcp.connect" | "route.get" | "adapter.list" | "system.service_status" | "system.resource_snapshot" | "process.list" | "process.find" | "service.list" | "service.status" | "printer.list" | "printer.status" | "printer.queue.summary" | "software.list" | "software.find" | "filesystem.free_space" | "filesystem.path_exists" | "filesystem.file_metadata" | "eventlog.query" | "eventlog.recent_errors";
+  readonly "capability": "dns.resolve" | "network.ping" | "tcp.connect" | "route.get" | "adapter.list" | "system.service_status" | "system.resource_snapshot" | "process.list" | "process.find" | "service.list" | "service.status" | "printer.list" | "printer.status" | "printer.queue.summary" | "software.list" | "software.find" | "filesystem.free_space" | "filesystem.path_exists" | "filesystem.file_metadata" | "eventlog.query" | "eventlog.recent_errors" | "https.head" | "peripheral.summary";
   readonly "error_code"?: string | null;
-  readonly "safe_result"?: DnsResolveResultV1 | NetworkPingResultV1 | TcpConnectResultV1 | RouteGetResultV1 | AdapterListResultV1 | endpoint_contracts__read_only_primitives__ServiceStatusResultV1 | SystemResourceSnapshotResultV1 | ProcessListResultV1 | ProcessFindResultV1 | ServiceListResultV1 | endpoint_contracts__service_printer_primitives__ServiceStatusResultV1 | PrinterListResultV1 | PrinterStatusResultV1 | PrinterQueueSummaryResultV1 | SoftwareListResultV1 | SoftwareFindResultV1 | FreeSpaceResultV1 | PathExistsResultV1 | FileMetadataResultV1 | EventQueryResultV1 | RecentErrorsResultV1 | null;
+  readonly "safe_result"?: DnsResolveResultV1 | NetworkPingResultV1 | TcpConnectResultV1 | HttpsHeadResultV1 | PeripheralSummaryResultV1 | RouteGetResultV1 | AdapterListResultV1 | endpoint_contracts__read_only_primitives__ServiceStatusResultV1 | SystemResourceSnapshotResultV1 | ProcessListResultV1 | ProcessFindResultV1 | ServiceListResultV1 | endpoint_contracts__service_printer_primitives__ServiceStatusResultV1 | PrinterListResultV1 | PrinterStatusResultV1 | PrinterQueueSummaryResultV1 | SoftwareListResultV1 | SoftwareFindResultV1 | FreeSpaceResultV1 | PathExistsResultV1 | FileMetadataResultV1 | EventQueryResultV1 | RecentErrorsResultV1 | null;
   readonly "sequence": number;
   readonly "status": "queued" | "delivered" | "acknowledged" | "running" | "succeeded" | "failed" | "canceled" | "expired";
 };
@@ -105,6 +115,17 @@ export type PathExistsResultV1 = {
   readonly "kind": "file" | "directory" | "other" | "missing";
   readonly "path_key": "endpoint_install_root" | "endpoint_data_root" | "endpoint_runtime_manifest";
   readonly "schema_version": "filesystem_path_exists_result_v1";
+  readonly "status": "succeeded" | "failed";
+};
+
+export type PeripheralSummaryResultV1 = {
+  readonly "collected_at": string;
+  readonly "detected_count"?: number | null;
+  readonly "error_code"?: "peripheral_inventory_failed" | "peripheral_inventory_unavailable" | null;
+  readonly "kind": "audio" | "camera" | "display" | "imaging" | "usb";
+  readonly "problem_count"?: number | null;
+  readonly "schema_version": "peripheral_summary_result_v1";
+  readonly "source"?: "windows_pnp" | "linux_sysfs" | null;
   readonly "status": "succeeded" | "failed";
 };
 

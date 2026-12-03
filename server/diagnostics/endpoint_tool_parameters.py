@@ -59,6 +59,7 @@ PARAMETERS = {
     "eventlog.query": {"profile": _PROFILE, "lookback_minutes": ("integer", 1, 60, None, True),
         "severity": ("string", None, None, ("error", "warning", "information"), False), "max_events": ("integer", 1, 32, None, True)},
     "eventlog.recent_errors": {"profile": _PROFILE, "lookback_minutes": ("integer", 1, 60, None, True)},
+    "peripheral.summary": {"kind": ("string", None, None, ("audio", "camera", "display", "imaging", "usb"), False)},
 }
 _HOSTNAME = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?\Z")
 
