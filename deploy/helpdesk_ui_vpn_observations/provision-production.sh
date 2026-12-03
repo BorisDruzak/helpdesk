@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $(id -u) != 0 || $# -lt 1 || $# -gt 2 ]]; then
-    echo "Usage (root): provision-production.sh reader CREDENTIAL_DIRECTORY | client CA_FILE [token on stdin] | discard-inactive-reader" >&2
+    echo "Usage (root): provision-production.sh reader CREDENTIAL_DIRECTORY | client CA_FILE [token on stdin] | profiles EXPECTED_CURRENT_SHA256 | discard-inactive-reader" >&2
     exit 2
 fi
 
@@ -110,6 +110,56 @@ install_client() {
     printf '%s\n' "$client_config"
 }
 
+refresh_profiles() (
+    local expected=$1
+    [[ $(hostname -s) == openvpn && "$expected" =~ ^[a-f0-9]{64}$ ]]
+    exec 9>/run/lock/helpdesk-ui-vpn-observations-production.lock
+    flock -n 9
+    local runtime=/opt/helpdesk-ui-vpn-observations
+    local shared_config=/etc/openvpn-web/helpdesk-observations
+    local current="$shared_config/profiles.json"
+    [[ -d "$shared_config" && ! -L "$shared_config" ]]
+    [[ -f "$current" && ! -L "$current" && $(stat -c %u -- "$current") == 0 ]]
+    cmp "$source_dir/ui_vpn_observations.py" "$runtime/ui_vpn_observations.py"
+    cmp "$source_dir/$exporter" "$units/$exporter"
+    cmp "$source_dir/$timer" "$units/$timer"
+
+    local digest
+    read -r digest _ < <(sha256sum -- "$current")
+    if cmp -s "$source_dir/profiles.json" "$current"; then
+        printf '%s\n' "$digest"
+        return
+    fi
+    if [[ "$digest" != "$expected" ]]; then
+        echo "Installed observation profiles do not match the expected digest" >&2
+        return 1
+    fi
+
+    local pending installed=0
+    pending=$(mktemp -d "$shared_config/.profiles.XXXXXXXX")
+    rollback_profiles() {
+        local result=$?
+        if (( result != 0 && installed )); then
+            if ! mv -T -- "$pending/previous" "$current"; then
+                printf 'Observation profile rollback file retained at %s\n' "$pending/previous" >&2
+                return
+            fi
+            systemctl restart "$exporter" || echo "Restored profiles could not be exported" >&2
+        fi
+        rm -f -- "$pending/previous" "$pending/replacement"
+        rmdir -- "$pending"
+        return "$result"
+    }
+    trap rollback_profiles EXIT
+    cp -p -- "$current" "$pending/previous"
+    install -g "$(stat -c %g -- "$current")" -m 0640 "$source_dir/profiles.json" "$pending/replacement"
+    installed=1
+    mv -T -- "$pending/replacement" "$current"
+    systemctl restart "$exporter"
+    read -r digest _ < <(sha256sum -- "$current")
+    printf '%s\n' "$digest"
+)
+
 discard_inactive_reader() {
     [[ $(hostname -s) == openvpn ]]
     exec 9>/run/lock/helpdesk-ui-vpn-observations-production.lock
@@ -132,6 +182,7 @@ discard_inactive_reader() {
 case "$1" in
     reader) [[ $# == 2 ]]; install_reader "$2" ;;
     client) [[ $# == 2 ]]; install_client "$2" ;;
+    profiles) [[ $# == 2 ]]; refresh_profiles "$2" ;;
     discard-inactive-reader) [[ $# == 1 ]]; discard_inactive_reader ;;
     *) exit 2 ;;
 esac
