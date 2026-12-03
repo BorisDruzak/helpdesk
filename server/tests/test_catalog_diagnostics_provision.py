@@ -12,6 +12,7 @@ pytestmark = pytest.mark.no_db
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("environment", "database", "expected"), [
     ("prod", "helpdesk", "helpdesk"),
+    ("prod", "helpdesk_clean_20261113", "helpdesk_clean_20261113"),
     ("pilot", "helpdesk_staging_db", "helpdesk_staging_db"),
 ])
 async def test_provision_plan_is_read_only_on_the_selected_database(monkeypatch, environment, database, expected):
@@ -30,6 +31,9 @@ async def test_provision_plan_is_read_only_on_the_selected_database(monkeypatch,
     ("prod", "helpdesk", "helpdesk_staging_db"),
     ("prod", "helpdesk_staging_db", "helpdesk"),
     ("dev", "helpdesk", "helpdesk"),
+    ("pilot", "helpdesk_clean_20261113", "helpdesk_clean_20261113"),
+    ("prod", "helpdesk_clean_20261113", "helpdesk"),
+    ("prod", "helpdesk", "helpdesk_clean_20261113"),
     ("prod", "other", "other"),
 ])
 async def test_provision_rejects_an_unapproved_target_before_locks_or_writes(monkeypatch, environment, database, expected):

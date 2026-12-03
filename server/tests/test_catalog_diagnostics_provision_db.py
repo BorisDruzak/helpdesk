@@ -32,7 +32,7 @@ async def test_selected_catalog_target_plans_and_publishes_atomically(test_engin
                                           lifecycle_status="published", visibility="public")
                 session.add(service)
             service.metadata_json = {**(service.metadata_json or {}), **defaults}
-    monkeypatch.setattr(monitored, "PRODUCTION_DATABASE", database)
+    monkeypatch.setattr(monitored, "PRODUCTION_DATABASES", frozenset({database}))
     monkeypatch.setattr(config, "APP_ENV", "prod")
     before = await counts(factory)
 

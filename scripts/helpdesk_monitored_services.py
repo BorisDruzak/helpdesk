@@ -15,7 +15,7 @@ from web_api.dto.request_scenario_admin import ScenarioPublish
 
 
 SOURCE_KEY = "phase1_business_system"
-PRODUCTION_DATABASE = "helpdesk"
+PRODUCTION_DATABASES = frozenset({"helpdesk", "helpdesk_clean_20261113"})
 DETAILS = [
     {"key": "request_details", "type": "textarea", "label": "Что произошло и какая помощь нужна?", "required": True,
      "help_text": "Укажите раздел, действие и видимую ошибку. Не указывайте пароли, коды входа или содержимое служебных документов."},
@@ -50,7 +50,7 @@ async def require_catalog_diagnostics_target(session, *, expected_database, appl
     database = await session.scalar(text("SELECT current_database()"))
     if expected_database == STAGING_DATABASE:
         require_target(database)
-    elif expected_database != PRODUCTION_DATABASE or database != PRODUCTION_DATABASE or config.APP_ENV != "prod":
+    elif expected_database not in PRODUCTION_DATABASES or database != expected_database or config.APP_ENV != "prod":
         raise ValueError("The explicit production target requires the Helpdesk database and APP_ENV=prod")
 
 

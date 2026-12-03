@@ -19,7 +19,7 @@ from app.repos.playbook_repo import PlaybookRepo
 from auth.context import AuthContext, AuthType
 from playbooks.catalog_diagnostics import PLAYBOOK_KEY, PLAYBOOK_VERSION, catalog_diagnostic_playbook, matches_catalog_diagnostic_steps
 from scripts.helpdesk_monitored_services import (
-    PRODUCTION_DATABASE, publish_monitored_services, require_catalog_diagnostics_target,
+    PRODUCTION_DATABASES, publish_monitored_services, require_catalog_diagnostics_target,
 )
 from scripts.helpdesk_phase1_catalog import STAGING_DATABASE
 
@@ -62,7 +62,8 @@ async def main():
     parser.add_argument("component", choices=("playbook", "services"))
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--fingerprint")
-    parser.add_argument("--expected-database", choices=(STAGING_DATABASE, PRODUCTION_DATABASE), default=STAGING_DATABASE)
+    parser.add_argument("--expected-database", choices=(STAGING_DATABASE, *sorted(PRODUCTION_DATABASES)),
+                        default=STAGING_DATABASE)
     opts = parser.parse_args()
     if opts.apply and opts.component == "services" and not opts.fingerprint:
         parser.error("--apply services requires the fingerprint from a fresh plan")
