@@ -9,6 +9,7 @@ from access_control.service import resolve_effective_access
 from access_control.service import resolve_session_access
 from app.db import get_session
 from app.repos.access_control_repo import AccessControlRepo
+from app.repos.ui_actor_memberships import ui_actor_membership_ids
 from app.repos.ui_users_repo import VALID_ROLES, UiUsersRepo, normalize_user_login
 from auth.middleware import WEB_SESSION_COOKIE_NAME, ensure_server_request_id, extract_auth_context, require_auth, extract_token_from_web_cookie, extract_token_from_header
 from auth.password_service import PasswordPolicyError, hash_password, validate_password_policy
@@ -18,7 +19,9 @@ from config import WEB_SESSION_COOKIE_HTTPONLY, WEB_SESSION_COOKIE_SAMESITE, WEB
 from observer.web_event_writer import write_web_cabinet_observer_event
 from registry.inventory_directory import inventory_enabled, registration_search_enabled
 from registry.password_reset_service import PasswordResetRequestService
-from mail_service.config import normalize_address
+from mail_service.accounts import eligible_account
+from mail_service.config import normalize_address, ticket_email_login_consent_required
+from mail_service.models import MailAddress
 from mail_service.registration import InvalidRegistrationCode, check_code, confirm_registration_address
 from vk_teams.config import SETTINGS_KEY as VK_TEAMS_SETTINGS_KEY
 from web_api.mail_handlers import CONFIG_KEY as MAIL_CONFIG_KEY
@@ -38,13 +41,15 @@ _LOGIN_RE = re.compile(r"^[A-Za-z0-9._@-]{3,100}$")
 
 
 async def handle_web_session_capabilities(request):
+    mail_config = request.app.get(MAIL_CONFIG_KEY)
     payload = SuccessResponse[WebSessionCapabilities](
         data=WebSessionCapabilities(
             self_registration_enabled=bool(getattr(config_module, "WEB_SELF_REGISTRATION_ENABLED", False)),
             sso_enabled=bool(getattr(config_module, "OIDC_ENABLED", False)),
             inventory_invitation_enabled=True if config_module.WEB_SELF_REGISTRATION_ENABLED and inventory_enabled() else None,
             vk_teams_enabled=True if request.app.get(VK_TEAMS_SETTINGS_KEY) is not None else None,
-            mail_recovery_enabled=True if request.app.get(MAIL_CONFIG_KEY) is not None else None,
+            mail_recovery_enabled=True if mail_config is not None else None,
+            ticket_email_login_consent_required=True if ticket_email_login_consent_required(mail_config) else None,
         ),
     )
     response = web.json_response(payload.model_dump(mode="json", exclude_none=True))
@@ -256,6 +261,21 @@ async def handle_web_session_login(request):
         )
 
     try:
+        mail_config = request.app.get(MAIL_CONFIG_KEY)
+        if actor_role == "user" and ticket_email_login_consent_required(mail_config):
+            async with get_session() as session:
+                logins = await ui_actor_membership_ids(session, login)
+                user = await eligible_account(session, logins[0], lock=True) if logins else None
+                if user is not None:
+                    if not payload.ticket_email_consent:
+                        return _error(
+                            "Отметьте получение служебных уведомлений по своим заявкам.",
+                            "TICKET_EMAIL_CONSENT_REQUIRED",
+                            status=400,
+                        )
+                    address = await session.get(MailAddress, user.user_login)
+                    if address is not None and address.confirmed_at and not address.blocked:
+                        address.ticket_notifications = True
         token = await auth_service.generate_ui_token(
             user_login=login,
             actor_role=actor_role,

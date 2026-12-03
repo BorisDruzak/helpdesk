@@ -2,12 +2,38 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginPage } from "./login-page";
+import { WebSessionApiError } from "./api";
+
+const { login } = vi.hoisted(() => ({ login: vi.fn() }));
 
 vi.mock("./session-provider", () => ({
-  useSession: () => ({ status: "anonymous", session: null, login: vi.fn() }),
+  useSession: () => ({ status: "anonymous", session: null, login }),
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  login.mockReset();
+});
+
+it("submits ticket email consent only after the requester checks the box", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    status: "success", data: { self_registration_enabled: false, ticket_email_login_consent_required: true },
+  })));
+  login.mockRejectedValueOnce(new WebSessionApiError("Отметьте получение уведомлений.", 400, "TICKET_EMAIL_CONSENT_REQUIRED"));
+  login.mockResolvedValueOnce(null);
+  render(<MemoryRouter><LoginPage /></MemoryRouter>);
+
+  const consent = await screen.findByRole("checkbox", { name: "Принимаю служебные уведомления по своим заявкам" });
+  expect(consent).not.toBeChecked();
+  fireEvent.change(screen.getByLabelText("Логин"), { target: { value: "requester" } });
+  fireEvent.change(screen.getByLabelText("Пароль"), { target: { value: "sample-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Войти" }));
+  expect(await screen.findByText("Отметьте получение уведомлений.")).toBeVisible();
+  expect(login).toHaveBeenNthCalledWith(1, { login: "requester", password: "sample-password" });
+  fireEvent.click(consent);
+  fireEvent.click(screen.getByRole("button", { name: "Войти" }));
+  expect(login).toHaveBeenNthCalledWith(2, { login: "requester", password: "sample-password", ticket_email_consent: true });
+});
 
 it("brands the login form and lets users verify their password without submitting", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));

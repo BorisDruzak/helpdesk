@@ -64,6 +64,9 @@ function PasswordLoginPage() {
   const [loginValue, setLoginValue] = useState("");
   const [passwordValue, setPasswordValue] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [ticketEmailConsent, setTicketEmailConsent] = useState(false);
+  const [serverRequiresConsent, setServerRequiresConsent] = useState(false);
+  const showTicketEmailConsent = capabilities?.ticket_email_login_consent_required || serverRequiresConsent;
   const [passwordResetLogin, setPasswordResetLogin] = useState("");
   const [showPasswordReset, setShowPasswordReset] = useState(searchParams.get("forgot_password") === "1");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -94,12 +97,14 @@ function PasswordLoginPage() {
     try {
       const nextSession = await login({
         login: loginValue,
-        password: passwordValue
+        password: passwordValue,
+        ...(ticketEmailConsent ? { ticket_email_consent: true } : {})
       });
 
       navigate(vkTeamsHandoff ? VK_TEAMS_LOGIN_PATH : resolveNextPath(nextParam, nextSession), { replace: true });
     } catch (error) {
       if (error instanceof WebSessionApiError) {
+        if (error.errorCode === "TICKET_EMAIL_CONSENT_REQUIRED") setServerRequiresConsent(true);
         setErrorMessage(error.message);
       } else {
         setErrorMessage("Не удалось выполнить вход. Повторите попытку.");
@@ -184,7 +189,10 @@ function PasswordLoginPage() {
                     id="login-username"
                     autoComplete="username"
                     name="login"
-                    onChange={(event) => setLoginValue(event.target.value)}
+                    onChange={(event) => {
+                      setLoginValue(event.target.value);
+                      setTicketEmailConsent(false);
+                    }}
                     value={loginValue}
                   />
                 </div>
@@ -212,6 +220,23 @@ function PasswordLoginPage() {
                   </button>
                 </div>
               </div>
+
+              {showTicketEmailConsent ? (
+                <div>
+                  <label className="koordinata-login__consent">
+                    <input
+                      aria-describedby="ticket-email-consent-hint"
+                      checked={ticketEmailConsent}
+                      onChange={(event) => setTicketEmailConsent(event.target.checked)}
+                      type="checkbox"
+                    />
+                    <span>Принимаю служебные уведомления по своим заявкам</span>
+                  </label>
+                  <p id="ticket-email-consent-hint" className="text-sm text-slate-600">
+                    Обязательно для входа заявителя по паролю. Письма отправляются на подтверждённый адрес.
+                  </p>
+                </div>
+              ) : null}
 
               {errorMessage ? (
                 <p aria-live="polite" className="rounded-[1rem] bg-rose-50 px-4 py-3 text-sm text-rose-700">

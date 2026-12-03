@@ -8,7 +8,8 @@ import {
   loginWebSession,
   logoutWebSession,
   navigateOidcLogout,
-  type WebSession
+  type WebSession,
+  type WebSessionCredentials
 } from "./api";
 
 
@@ -18,7 +19,7 @@ type SessionContextValue = {
   session: WebSession | null;
   status: SessionStatus;
   refreshSession: () => Promise<void>;
-  login: (credentials: { login: string; password: string }) => Promise<WebSession>;
+  login: (credentials: WebSessionCredentials) => Promise<WebSession>;
   logout: () => Promise<void>;
 };
 
@@ -77,7 +78,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     applySession(currentSession);
   }
 
-  async function login(credentials: { login: string; password: string }) {
+  async function login(credentials: WebSessionCredentials) {
     await disableBrowserPush().catch(() => {});
     const requestVersion = sessionRequestVersion.current + 1;
     sessionRequestVersion.current = requestVersion;
