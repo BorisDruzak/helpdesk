@@ -245,6 +245,7 @@ async def test_inventory_invitation_endpoint_discloses_only_the_selected_employe
 async def test_registration_selection_exposes_confirmed_workstation_only_to_staff(test_client, test_engine, monkeypatch):
     import config
     from app.db.models import DeviceUserBinding, RegistryDepartment, RegistryInventoryLink, WebRequesterRegistration
+    from tests.test_requester_registration_db import seed_mail_contact
 
     monkeypatch.setenv("HELPDESK_INVENTORY_BASE_URL", "https://fixture.invalid")
     monkeypatch.setenv("HELPDESK_INVENTORY_REGISTRATION_SEARCH_ENABLED", "true")
@@ -253,6 +254,7 @@ async def test_registration_selection_exposes_confirmed_workstation_only_to_staf
     department_id = str(uuid4())
     async with maker.begin() as session:
         session.add(RegistryDepartment(department_id=department_id, name="Fixture department", status="active"))
+        contact = await seed_mail_contact(session, str(uuid4()))
 
     employee = {"inventory_person_id": PERSON, "full_name": "Fixture employee",
                 "department": "Fixture department", "has_agent": True}
@@ -272,7 +274,7 @@ async def test_registration_selection_exposes_confirmed_workstation_only_to_staf
     monkeypatch.setattr(inventory_directory, "search_registration_people", search)
     monkeypatch.setattr(inventory_directory, "fetch_person", fetch)
     registration = {
-        "request_id": str(uuid4()), "first_name": "employee", "last_name": "Fixture",
+        **contact, "first_name": "employee", "last_name": "Fixture",
         "department_id": department_id, "phone": "1234", "inventory_employee_selected": True,
         "password": "Long-fixture-password-43!", "password_repeat": "Long-fixture-password-43!",
     }
