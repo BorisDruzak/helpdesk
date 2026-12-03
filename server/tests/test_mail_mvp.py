@@ -10,6 +10,118 @@ from sqlalchemy import select, update
 pytestmark = pytest.mark.db_cleanup("full")
 
 
+@pytest.mark.no_db
+def test_email_registration_fields_and_public_support_reply_projection():
+    from web_api.dto.session import WebRequesterRegisterRequest
+    from mail_service.ticket_events import is_public_support_reply
+    from shared.redaction import REDACTED, redact_sensitive_payload
+
+    assert {"email", "email_code"} <= set(WebRequesterRegisterRequest.model_fields)
+    assert redact_sensitive_payload({"email_code": "01234567"}) == {"email_code": REDACTED}
+    assert is_public_support_reply({"visibility": "public", "sender_role": "support", "sender_actor_id": "support"})
+    assert not is_public_support_reply({"visibility": "internal", "sender_role": "support", "sender_actor_id": "support"})
+    assert not is_public_support_reply({"visibility": "public", "sender_role": "user", "sender_actor_id": "requester"})
+    assert not is_public_support_reply({"visibility": "public", "sender_role": "support"})
+    assert not is_public_support_reply({"sender_role": "support"})
+
+
+@pytest.mark.asyncio
+async def test_signup_code_proves_email_and_is_consumed_with_account(test_engine):
+    from cryptography.fernet import Fernet
+    from auth.requester_registration import register_requester
+    from mail_service.config import MailConfig
+    from mail_service.models import MailAddress, MailDelivery, MailRegistrationCode
+    from mail_service.registration import InvalidRegistrationCode, issue_code
+    from tests.test_requester_registration_db import fixture
+
+    maker, payload = await fixture(test_engine)
+    email = "signup@example.test"
+    config = MailConfig("localhost", 465, "implicit", "portal@example.test", "https://portal.example.test",
+                        Fernet(Fernet.generate_key()))
+    async with maker.begin() as session:
+        await issue_code(session, config, payload["request_id"], email)
+        await issue_code(session, config, payload["request_id"], email)
+        deliveries = (await session.scalars(select(MailDelivery).where(MailDelivery.kind == "registration_code"))).all()
+        assert len(deliveries) == 1
+        code = config.cipher.decrypt(deliveries[0].secret).decode()
+        assert len(code) == 8 and code.isascii() and code.isdigit()
+
+    async with maker.begin() as session:
+        wrong_code = f"{(int(code) + 1) % 100_000_000:08d}"
+        with pytest.raises(InvalidRegistrationCode):
+            await register_requester(session, {**payload, "email": email, "email_code": wrong_code})
+    async with maker.begin() as session:
+        challenge = await session.get(MailRegistrationCode, payload["request_id"])
+        assert challenge.failed_attempts == 1 and challenge.consumed_at is None
+        with pytest.raises(InvalidRegistrationCode):
+            await register_requester(session, {**payload, "email": "other@example.test", "email_code": code})
+        created = await register_requester(session, {**payload, "email": email, "email_code": code, "email_notifications": True})
+        address = await session.get(MailAddress, created["user_login"])
+        assert address.email == email and address.confirmed_at and address.ticket_notifications
+        assert challenge.consumed_at
+        replay = await register_requester(session, {**payload, "email": email, "email_notifications": True})
+        assert replay["user_login"] == created["user_login"] and replay["replayed"]
+        with pytest.raises(InvalidRegistrationCode):
+            await register_requester(session, {**payload, "request_id": str(uuid4()), "email": email, "email_code": code})
+
+
+@pytest.mark.asyncio
+async def test_signup_code_limits_attempts_and_expiry(test_engine):
+    from cryptography.fernet import Fernet
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from mail_service.config import MailConfig
+    from mail_service.models import MailDelivery, MailRegistrationCode
+    from mail_service.registration import InvalidRegistrationCode, MAX_ATTEMPTS, check_code, issue_code
+
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    request_id, other_request = str(uuid4()), str(uuid4())
+    email = "code-limits@example.test"
+    config = MailConfig("localhost", 465, "implicit", "portal@example.test", "https://portal.example.test",
+                        Fernet(Fernet.generate_key()))
+    async with sessions.begin() as session:
+        await issue_code(session, config, request_id, email)
+        await issue_code(session, config, other_request, email)
+        assert await session.get(MailRegistrationCode, other_request) is None
+        job = await session.scalar(select(MailDelivery).where(MailDelivery.login == request_id))
+        code = config.cipher.decrypt(job.secret).decode()
+        wrong_code = f"{(int(code) + 1) % 100_000_000:08d}"
+        for _ in range(MAX_ATTEMPTS):
+            with pytest.raises(InvalidRegistrationCode):
+                await check_code(session, request_id, email, wrong_code)
+        with pytest.raises(InvalidRegistrationCode):
+            await check_code(session, request_id, email, code)
+        challenge = await session.get(MailRegistrationCode, request_id)
+        assert challenge.failed_attempts == MAX_ATTEMPTS
+        challenge.failed_attempts = 0
+        challenge.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        with pytest.raises(InvalidRegistrationCode):
+            await check_code(session, request_id, email, code)
+
+
+@pytest.mark.no_db
+def test_staging_recipient_scope_and_systemd_credentials(monkeypatch, tmp_path):
+    from cryptography.fernet import Fernet
+    from mail_service.config import load_config
+
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    monkeypatch.setenv("KOORDINATA_MAIL_ENABLED", "1")
+    monkeypatch.setenv("KOORDINATA_MAIL_SMTP_HOST", "localhost")
+    monkeypatch.setenv("KOORDINATA_MAIL_FROM", "portal@example.test")
+    monkeypatch.setenv("KOORDINATA_MAIL_ORIGIN", "https://portal.example.test")
+    monkeypatch.setenv("KOORDINATA_MAIL_RECIPIENT_ALLOWLIST", "pilot@example.test")
+    (tmp_path / "koordinata-smtp-user").write_text("portal@example.test\n", encoding="utf-8")
+    (tmp_path / "koordinata-smtp-password").write_text("test-app-credential\n", encoding="utf-8")
+    (tmp_path / "koordinata-mail-key").write_bytes(Fernet.generate_key() + b"\n")
+    config = load_config()
+    assert config.username == "portal@example.test"
+    assert config.password == "test-app-credential"
+    assert config.allows_recipient("pilot@example.test")
+    assert not config.allows_recipient("other@example.test")
+    monkeypatch.setenv("KOORDINATA_MAIL_RECIPIENT_ALLOWLIST", "")
+    with pytest.raises(ValueError, match="Invalid Koordinata mail configuration"):
+        load_config()
+
+
 @pytest.mark.asyncio
 async def test_ownership_reset_links_are_bound_and_single_use(test_engine, monkeypatch):
     from app.db.models import UiToken, UiUser

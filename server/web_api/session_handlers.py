@@ -421,6 +421,9 @@ async def handle_web_registration_options(request):
             data["inventory_invitation_enabled"] = True
         if registration_search_enabled():
             data["inventory_search_enabled"] = True
+        if mail_config := request.app.get(MAIL_CONFIG_KEY):
+            data["registration_mail_enabled"] = True
+            data["registration_ticket_mail_enabled"] = mail_config.ticket_mail
     response = web.json_response({"status": "success", "data": data})
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -440,10 +443,17 @@ async def handle_web_requester_register(request):
     except (ValidationError, ValueError):
         return _error("Проверьте поля регистрации.", "VALIDATION_ERROR", status=400)
     from auth.requester_registration import register_requester, RegistrationConflict
+    from mail_service.registration import InvalidRegistrationCode
     from requester.identity_service import RequesterProfileValidationError
     try:
         async with get_session() as session:
-            result = await register_requester(session, payload.model_dump(mode="json"))
+            try:
+                result = await register_requester(session, payload.model_dump(mode="json"))
+            except InvalidRegistrationCode:
+                # Commit the failed attempt without starting account creation.
+                message = "Проверьте код подтверждения или запросите новый."
+                return web.json_response({"status": "error", "error": message, "error_code": "REGISTRATION_EMAIL_CODE_INVALID",
+                                          "details": {"email_code": message}}, status=400)
     except RegistrationConflict as exc:
         return _error(str(exc), "REGISTRATION_CONFLICT", status=409)
     except PasswordPolicyError as exc:

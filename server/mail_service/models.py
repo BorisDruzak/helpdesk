@@ -41,6 +41,24 @@ class MailLink(Base):
     )
 
 
+class MailRegistrationCode(Base):
+    __tablename__ = "mail_registration_codes"
+
+    request_id: Mapped[str] = mapped_column(sa.String(36), primary_key=True)
+    version: Mapped[str] = mapped_column(sa.String(32))
+    email: Mapped[str] = mapped_column(sa.String(254))
+    code_hash: Mapped[str] = mapped_column(sa.String(160))
+    issued_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    failed_attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+
+    __table_args__ = (
+        sa.Index("ix_mail_registration_codes_email_issued", "email", "issued_at"),
+        sa.Index("ix_mail_registration_codes_expires", "expires_at"),
+    )
+
+
 class MailDelivery(Base):
     __tablename__ = "mail_deliveries"
 

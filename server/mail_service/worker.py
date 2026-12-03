@@ -8,8 +8,9 @@ from loguru import logger
 from sqlalchemy import delete, select, update
 
 from mail_service.accounts import MAX_LINK_ATTEMPTS, eligible_account, issue_recovery
-from mail_service.models import MailAddress, MailDelivery, MailLink
+from mail_service.models import MailAddress, MailDelivery, MailLink, MailRegistrationCode
 from mail_service.queue import digest, utcnow
+from mail_service.registration import MAX_ATTEMPTS
 from mail_service.ticket_events import ticket_mail_allowed
 from mail_service.transport import DeliveryResult, send_message
 
@@ -49,6 +50,7 @@ class MailWorker:
                 MailDelivery.status == "dispatching", MailDelivery.due_at <= now,
             ).values(status="uncertain", secret=None, error_code="dispatch_unconfirmed"))
             await session.execute(delete(MailLink).where(MailLink.expires_at < now - timedelta(days=1)))
+            await session.execute(delete(MailRegistrationCode).where(MailRegistrationCode.expires_at < now - timedelta(days=1)))
             await session.execute(delete(MailDelivery).where(
                 MailDelivery.expires_at < now - timedelta(days=30),
                 MailDelivery.status.not_in(("pending", "dispatching")),
@@ -87,7 +89,7 @@ class MailWorker:
             delivery = await session.get(MailDelivery, delivery_id)
             formatted = await self._message(session, delivery)
         result = DeliveryResult("skipped", "recipient_or_link_unavailable")
-        if formatted is not None:
+        if formatted is not None and self.config.allows_recipient(formatted[0]):
             recipient, subject, body = formatted
             result = await asyncio.to_thread(send_message, self.config, recipient, delivery_id, subject, body)
         await self._finish(delivery_id, result)
@@ -96,6 +98,18 @@ class MailWorker:
     async def _message(self, session, delivery: MailDelivery) -> tuple[str, str, str] | None:
         if delivery.expires_at <= utcnow():
             return None
+        if delivery.kind == "registration_code":
+            challenge = await session.get(MailRegistrationCode, delivery.login)
+            if (challenge is None or challenge.version != delivery.version or challenge.consumed_at
+                    or challenge.expires_at <= utcnow() or challenge.failed_attempts >= MAX_ATTEMPTS):
+                return None
+            try:
+                code = self.config.cipher.decrypt(delivery.secret).decode()
+            except (InvalidToken, TypeError, UnicodeError):
+                return None
+            return challenge.email, "Код подтверждения почты в ИС «Координата»", (
+                f"Код подтверждения: {code}\n\nКод действует 10 минут. Если вы не регистрируетесь, проигнорируйте письмо."
+            )
         address = await session.get(MailAddress, delivery.login)
         user = await eligible_account(session, delivery.login)
         if user is None or address is None or address.version != delivery.version or address.blocked:
@@ -129,6 +143,8 @@ class MailWorker:
         url = f"{self.config.origin}/app/requester/tickets/{quote(ticket.ticket_id, safe='')}"
         if delivery.kind == "ticket_created":
             return address.email, f"Обращение {code} принято", f"Обращение {code} принято.\n\n{url}"
+        if delivery.kind == "ticket_reply":
+            return address.email, f"Ответ на обращение {code}", f"В обращении {code} появился ответ поддержки.\n\n{url}"
         return (
             address.email, f"Изменён статус обращения {code}",
             f"Статус обращения {code}: {delivery.public_status}.\n\n{url}",

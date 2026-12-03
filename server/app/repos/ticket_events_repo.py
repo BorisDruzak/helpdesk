@@ -285,12 +285,14 @@ class TicketEventsRepo:
             if event_type in {"chat_message", "status_changed"}:
                 from tickets.browser_notifications import enqueue_event_notifications
                 await enqueue_event_notifications(self, ticket_id, event_id_result, event_type, payload)
-            if event_type == "status_changed":
+            if event_type in {"status_changed", "chat_message"}:
                 from mail_service.config import ticket_mail_enabled
                 if ticket_mail_enabled():
-                    from mail_service.ticket_events import enqueue_ticket_mail
-                    ticket = await self.get_ticket(ticket_id)
-                    await enqueue_ticket_mail(self.session, ticket, "ticket_status", str(event_id_result), payload)
+                    from mail_service.ticket_events import enqueue_ticket_mail, is_public_support_reply
+                    if event_type == "status_changed" or is_public_support_reply(payload):
+                        ticket = await self.get_ticket(ticket_id)
+                        kind = "ticket_status" if event_type == "status_changed" else "ticket_reply"
+                        await enqueue_ticket_mail(self.session, ticket, kind, str(event_id_result), payload)
             return (event_id_result, created_at_result)
         
         except IntegrityError as e:

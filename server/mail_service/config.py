@@ -1,6 +1,7 @@
 
 from dataclasses import dataclass, field
 import os
+from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
@@ -33,6 +34,10 @@ class MailConfig:
     password: str = field(default="", repr=False)
     ca_file: str | None = None
     ticket_mail: bool = False
+    recipient_allowlist: frozenset[str] | None = None
+
+    def allows_recipient(self, email: str) -> bool:
+        return self.recipient_allowlist is None or email in self.recipient_allowlist
 
 
 def enabled() -> bool:
@@ -41,6 +46,15 @@ def enabled() -> bool:
 
 def ticket_mail_enabled() -> bool:
     return enabled() and os.getenv("KOORDINATA_MAIL_TICKETS") == "1"
+
+
+def _credential(name: str, environment: str) -> str:
+    if directory := os.getenv("CREDENTIALS_DIRECTORY"):
+        try:
+            return (Path(directory) / name).read_text(encoding="utf-8").rstrip("\r\n")
+        except FileNotFoundError:
+            pass
+    return os.getenv(environment, "")
 
 
 def load_config() -> MailConfig | None:
@@ -53,9 +67,11 @@ def load_config() -> MailConfig | None:
         parsed = urlsplit(origin)
         tls = os.getenv("KOORDINATA_MAIL_TLS", "starttls")
         port = int(os.getenv("KOORDINATA_MAIL_SMTP_PORT", "465" if tls == "implicit" else "587"))
-        user = os.getenv("KOORDINATA_MAIL_SMTP_USER", "")
-        password = os.getenv("KOORDINATA_MAIL_SMTP_PASSWORD", "")
-        cipher = Fernet(os.environ["KOORDINATA_MAIL_KEY"])
+        user = _credential("koordinata-smtp-user", "KOORDINATA_MAIL_SMTP_USER")
+        password = _credential("koordinata-smtp-password", "KOORDINATA_MAIL_SMTP_PASSWORD")
+        cipher = Fernet(_credential("koordinata-mail-key", "KOORDINATA_MAIL_KEY"))
+        allowlist = os.getenv("KOORDINATA_MAIL_RECIPIENT_ALLOWLIST")
+        recipients = None if allowlist is None else frozenset(normalize_address(item) for item in allowlist.split(","))
         if (
             not host or sender is None or parsed.scheme != "https" or not parsed.hostname
             or parsed.username is not None or parsed.password is not None
@@ -64,12 +80,13 @@ def load_config() -> MailConfig | None:
             or any(character.isspace() or character == "\\" for character in origin)
             or not 1 <= port <= 65535 or tls not in {"implicit", "starttls"}
             or bool(user) != bool(password)
+            or (recipients is not None and None in recipients)
         ):
             raise ValueError
         _ = parsed.port
-    except (KeyError, ValueError, UnicodeError):
+    except (KeyError, OSError, ValueError, UnicodeError):
         raise ValueError("Invalid Koordinata mail configuration") from None
     return MailConfig(
         host, port, tls, sender, origin.rstrip("/"), cipher, user, password,
-        os.getenv("KOORDINATA_MAIL_CA_FILE") or None, ticket_mail_enabled(),
+        os.getenv("KOORDINATA_MAIL_CA_FILE") or None, ticket_mail_enabled(), recipients,
     )
