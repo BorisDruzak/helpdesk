@@ -150,7 +150,7 @@ _BROWSER_OFFERING = "workplace.map_37e149857377b49e3b0fa04d68f71463"
 _OFFICE_OFFERING = "workplace.map_8eff232166472b34e46aa56c244725e1"
 _DIRECTUM_OFFERING = "section_0a4ff0f2b90f.map_3b56d162ee5b17a7610f29e6f69ffcfe"
 _OFFICE_ENTRIES = {
-    "word", "excel", "presentation", "license", "word_numbering", "word_review",
+    "word", "excel", "presentation", "format", "license", "word_numbering", "word_review",
     "word_merge", "excel_csv", "excel_refresh", "excel_print",
 }
 _NEXTCLOUD_OFFERING = "workplace.map_b29cc631be0e149937d0e8e1aaf6d99a"
@@ -158,6 +158,8 @@ _SITE_PROFILES = {host: profile for profile, host in CATALOG_WEBSITE_HOSTS.items
 _SITE_REPORT_FIELDS = {
     **{(_BROWSER_OFFERING, entry): f"{entry}_details" for entry in ("site", "tls", "download", "form")},
     ("other.map_ddc2f7fc64d8089319e2e41525142990", "business_system"): "request_details",
+    ("other.map_9e162c1c7d796c67c9d64cdfe256a394", "undetermined"): "problem_details",
+    ("other.map_e5be59fac3e02af87cde815b2750e947", "not_found"): "free_description",
 }
 
 
@@ -206,6 +208,17 @@ def scenario_check_plan(ticket, fields=None):
     if configured is None:
         return None
     signals, source = configured
+    if signals == ["CONDITIONAL"]:
+        answers = scenario.get("answers")
+        answers = answers if isinstance(answers, dict) else {}
+        if entry == "undetermined":
+            network_issue = (
+                answers.get("catalog_area") in ("network", "online_service")
+                and answers.get("catalog_symptom") in ("unavailable", "cannot_open", "slow_unstable", "operation_error")
+            )
+        else:
+            network_issue = answers.get("problem_area") == "network"
+        signals, source = (["NET"], "webselect") if network_issue else (["PRESENCE"], "none")
     profiles = tuple(dict.fromkeys(_CONTEXTS[s] for s in signals if s in _CONTEXTS))
     network = bool(set(signals) & _NETWORK)
     monitor = _MONITORS.get(source) if network or source in {"cups", "endpoint", "helpdesk"} else None

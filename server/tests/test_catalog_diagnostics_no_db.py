@@ -73,6 +73,38 @@ def test_general_site_report_selects_a_known_portal_from_the_request_details():
     assert plan.monitor == ("websites", "frgu3.gosuslugi.ru")
 
 
+@pytest.mark.parametrize(("offering", "entry", "answers", "recipe", "monitor"), [
+    ("other.map_9e162c1c7d796c67c9d64cdfe256a394", "undetermined",
+     {"catalog_area": "online_service", "catalog_symptom": "cannot_open",
+      "problem_details": "https://pos.gosuslugi.ru Ошибка"}, "pos", ("websites", "pos.gosuslugi.ru")),
+    ("other.map_9e162c1c7d796c67c9d64cdfe256a394", "undetermined",
+     {"catalog_area": "network", "catalog_symptom": "slow_unstable",
+      "problem_details": "https://unknown.example.test"}, "network_no_internet", ("wan", "central")),
+    ("other.map_9e162c1c7d796c67c9d64cdfe256a394", "undetermined",
+     {"catalog_area": "online_service", "catalog_symptom": "sign_in",
+      "problem_details": "https://pos.gosuslugi.ru Ошибка"}, None, None),
+    ("other.map_9e162c1c7d796c67c9d64cdfe256a394", "undetermined",
+     {"catalog_area": "unknown", "catalog_symptom": "cannot_open",
+      "problem_details": "https://pos.gosuslugi.ru Ошибка"}, None, None),
+    ("other.map_e5be59fac3e02af87cde815b2750e947", "not_found",
+     {"problem_area": "network", "free_description": "https://frgu3.gosuslugi.ru Отказ"},
+     "frgu", ("websites", "frgu3.gosuslugi.ru")),
+    ("other.map_e5be59fac3e02af87cde815b2750e947", "not_found",
+     {"problem_area": "equipment", "free_description": "https://frgu3.gosuslugi.ru Отказ"}, None, None),
+])
+def test_fallback_network_probe_requires_matching_classification(offering, entry, answers, recipe, monitor):
+    report = ticket(offering, entry)
+    report.custom_fields["request_scenario"]["answers"] = answers
+    plan = scenario_check_plan(report)
+    if recipe:
+        assert plan.context_profiles == ("network_v1",)
+        assert plan.recipe_profiles == ("network_control", recipe)
+    else:
+        assert plan.signals == ("PRESENCE",)
+        assert not plan.context_profiles and not plan.recipe_profiles
+    assert plan.monitor == monitor
+
+
 @pytest.mark.parametrize(("capability", "fact", "text"), [
     ("dns.resolve", {"status": "failed", "error_code": "dns_not_found"}, "имя не разрешилось"),
     ("tcp.connect", {"status": "failed", "error_code": "tcp_timed_out"}, "время ожидания соединения истекло"),
@@ -218,6 +250,7 @@ def test_printer_profile_only_reads_the_spooler_inventory_and_queue(environment)
     ("workplace.map_37e149857377b49e3b0fa04d68f71463", "start", "software_browser"),
     ("workplace.map_58cac1275515000d23146d6f2caed0b2", "certificate", "software_crypto"),
     ("workplace.map_8eff232166472b34e46aa56c244725e1", "word", "software_office"),
+    ("workplace.map_8eff232166472b34e46aa56c244725e1", "format", "software_office"),
     ("workplace.map_b29cc631be0e149937d0e8e1aaf6d99a", "sync", "software_nextcloud"),
 ])
 def test_known_software_profile_comes_from_confirmed_scenario(offering, entry, profile):
