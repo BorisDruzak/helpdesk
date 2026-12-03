@@ -1,4 +1,5 @@
 import { expect, test } from "playwright/test";
+import { catalogFixture, registryFixture, summaryFixture } from "../src/features/users/users-fixtures";
 
 for (const viewport of [{width:390,height:844},{width:1366,height:768},{width:1920,height:1080}]) {
 test(`registration lists matches and disables existing accounts at ${viewport.width}`, async ({page}, info) => {
@@ -328,6 +329,21 @@ test("administrator issues and revokes a registration invitation in Service Mana
   const code = "synthetic-admin-invitation-".padEnd(43, "x");
   let issued = false;
   let revoked = false;
+  await page.addInitScript(() => localStorage.setItem("helpdesk-notification-intro-v1:admin", "1"));
+  for (const [path, data] of Object.entries({
+    registry: registryFixture,
+    "access/catalog": catalogFixture,
+    "access/summary": summaryFixture,
+  })) {
+    await page.route("**/api/web/admin/" + path, route => route.fulfill({ json: { status: "success", data } }));
+  }
+  await page.route("**/api/web/admin/registry/inventory-people/search", route => {
+    expect(route.request().postDataJSON()).toEqual({ query: "Тестовый Сотрудник" });
+    return route.fulfill({ json: { status: "success", data: {
+      people: [{ inventory_person_id: person, full_name: "Тестовый Сотрудник", department: "Юридический отдел", has_agent: false }],
+      refine: false,
+    } } });
+  });
   await page.route("**/api/web/notifications/push/config", route => route.fulfill({json:{
     status:"success",data:{enabled:false,public_key:null},
   }}));
@@ -357,13 +373,19 @@ test("administrator issues and revokes a registration invitation in Service Mana
   await page.getByLabel("Пароль",{exact:true}).fill("secret");
   await page.getByRole("button",{name:"Войти",exact:true}).click();
   await expect(page).toHaveURL(/\/app\/admin$/);
-  await page.goto("/app/admin/inventory-invitations");
-  await expect(page.getByRole("heading",{name:"Приглашения из инвентаризации"})).toBeVisible();
-  await page.getByRole("button",{name:"Подготовить приглашение",exact:true}).click();
-  await page.getByLabel("ID сотрудника из web_ovpn",{exact:true}).fill(person);
+  const adminNav = page.getByRole("navigation", { name: "Навигация администрирования" });
+  await adminNav.getByRole("button", { name: "Техническая поддержка", exact: true }).click();
+  await adminNav.getByRole("link", { name: "Пользователи", exact: true }).click();
+  await page.getByRole("button", { name: "Приглашения", exact: true }).click();
+  const invitations = page.getByRole("dialog", { name: "Приглашения сотрудников" });
+  await expect(invitations).toBeVisible();
+  await invitations.getByRole("button", { name: "Подготовить приглашение", exact: true }).click();
+  await invitations.getByLabel("Имя или фамилия в инвентаризации", { exact: true }).fill("Тестовый Сотрудник");
+  await invitations.getByRole("button", { name: "Найти", exact: true }).click();
+  await invitations.getByRole("radio", { name: "Тестовый Сотрудник · Юридический отдел" }).check();
   await page.getByRole("combobox",{name:"Отдел Helpdesk",exact:true}).fill("Юридический");
   await page.getByRole("option",{name:"Юридический отдел",exact:true}).click();
-  await page.getByLabel("Основание выдачи",{exact:true}).fill("Личность подтверждена");
+  await invitations.getByLabel("Основание", { exact: true }).fill("Личность подтверждена");
   await page.getByRole("button",{name:"Выдать код",exact:true}).click();
   await expect(page.getByLabel("Одноразовый код",{exact:true})).toHaveValue(code);
   await page.getByRole("button",{name:"Отозвать приглашение",exact:true}).click();
