@@ -4,6 +4,7 @@ import { RouterProvider, createBrowserRouter } from "react-router-dom";
 
 import { appRoutes } from "./app/router";
 import { SessionProvider } from "./features/auth/session-provider";
+import { captureMailLink } from "./features/auth/mail-link";
 import { captureDeviceLinkFragment } from "./features/requester/device-link-state";
 import "./styles.css";
 import { readBrowserSentryConfig } from './observability/runtime-config';
@@ -17,6 +18,7 @@ if (!container) {
 }
 
 captureDeviceLinkFragment();
+captureMailLink();
 const observability = initializeBrowserSentry(readBrowserSentryConfig(document), appRoutes, window.location.origin);
 const router = (observability?.createRouter ?? createBrowserRouter)(appRoutes);
 const root = createRoot(container, observability?.rootOptions);

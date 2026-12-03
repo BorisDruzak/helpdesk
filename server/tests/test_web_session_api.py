@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import web
@@ -14,6 +15,12 @@ import auth.middleware as auth_middleware_module
 import web_api.access_handlers as access_handlers_module
 import web_api.registry_handlers as registry_handlers_module
 import web_api.session_handlers as session_handlers_module
+
+
+def _mock_registration_mail(monkeypatch):
+    monkeypatch.setattr(session_handlers_module, "check_code", AsyncMock(return_value=object()))
+    monkeypatch.setattr(session_handlers_module, "confirm_registration_address", AsyncMock(return_value=True))
+    return {"request_id": "c71eb391-3d5d-4ed1-95c7-8fd534124fd9", "email": "requester@example.test", "email_code": "01234567"}
 
 
 @pytest.mark.asyncio
@@ -278,12 +285,14 @@ async def test_web_session_register_creates_requester_user_without_cookie_or_rol
     monkeypatch.setattr(session_handlers_module.config_module, "WEB_SELF_REGISTRATION_ENABLED", True, raising=False)
     monkeypatch.setattr(session_handlers_module, "get_session", lambda: _FakeSessionContext())
     created: dict[str, str] = {}
+    contact = _mock_registration_mail(monkeypatch)
 
     class FakeUiUsersRepo:
         def __init__(self, session):
             self.session = session
 
-        async def create_user(self, user_login, password_hash, actor_role="user", actor_id=None):
+        async def create_user(self, user_login, password_hash, actor_role="user", actor_id=None, *, commit=True):
+            assert not commit
             created.update(
                 {
                     "user_login": user_login,
@@ -305,6 +314,7 @@ async def test_web_session_register_creates_requester_user_without_cookie_or_rol
             "/api/web/session/register",
             json={
                 "login": "new.requester",
+                **contact,
                 "password": "VeryStrong123!",
                 "password_repeat": "VeryStrong123!",
             },
@@ -406,12 +416,13 @@ async def test_web_session_register_rate_limit_blocks_repeated_attempts_before_c
     monkeypatch.setattr(session_handlers_module.config_module, "WEB_SELF_REGISTRATION_ENABLED", True, raising=False)
     monkeypatch.setattr(session_handlers_module, "get_session", lambda: _FakeSessionContext())
     created_logins: list[str] = []
+    contact = _mock_registration_mail(monkeypatch)
 
     class FakeUiUsersRepo:
         def __init__(self, session):
             self.session = session
 
-        async def create_user(self, user_login, password_hash, actor_role="user", actor_id=None):
+        async def create_user(self, user_login, password_hash, actor_role="user", actor_id=None, *, commit=True):
             created_logins.append(user_login)
             return SimpleNamespace(user_login=user_login, actor_role=actor_role, is_active=True)
 
@@ -430,6 +441,7 @@ async def test_web_session_register_rate_limit_blocks_repeated_attempts_before_c
                     "/api/web/session/register",
                     json={
                         "login": "rate.limit.user",
+                        **contact,
                         "password": "VeryStrong123!",
                         "password_repeat": "VeryStrong123!",
                     },
@@ -473,6 +485,7 @@ async def test_web_session_register_rejects_actor_role_escalation_payload(monkey
 async def test_web_session_register_returns_duplicate_login_conflict(monkeypatch):
     monkeypatch.setattr(session_handlers_module.config_module, "WEB_SELF_REGISTRATION_ENABLED", True, raising=False)
     monkeypatch.setattr(session_handlers_module, "get_session", lambda: _FakeSessionContext())
+    contact = _mock_registration_mail(monkeypatch)
 
     class FakeUiUsersRepo:
         def __init__(self, session):
@@ -492,6 +505,7 @@ async def test_web_session_register_returns_duplicate_login_conflict(monkeypatch
             "/api/web/session/register",
             json={
                 "login": "new.requester",
+                **contact,
                 "password": "VeryStrong123!",
                 "password_repeat": "VeryStrong123!",
             },

@@ -11,6 +11,7 @@ class WebSessionCapabilities(BaseModel):
     sso_enabled: bool = False
     inventory_invitation_enabled: bool | None = None
     vk_teams_enabled: bool | None = None
+    mail_recovery_enabled: bool | None = None
 
 
 class WebSessionPayload(BaseModel):
@@ -43,6 +44,9 @@ class WebSessionRegisterRequest(BaseModel):
     login: str
     password: str
     password_repeat: str
+    request_id: UUID | None = None
+    email: str | None = Field(default=None, max_length=254)
+    email_code: str | None = Field(default=None, max_length=32)
 
 
 class WebSessionRegisterPayload(BaseModel):
@@ -68,6 +72,9 @@ class WebRequesterRegisterRequest(BaseModel):
     position: str = Field(default="", max_length=160)
     workplace_label: str = Field(default="", max_length=160)
     preferred_contact_method: str = Field(default="", max_length=80)
+    email: str | None = Field(default=None, max_length=254)
+    email_code: str | None = Field(default=None, max_length=32)
+    email_notifications: bool = False
     custom_fields: dict[str, str | bool | int | float | None] = Field(default_factory=dict, max_length=50)
     password: str = Field(max_length=1024)
     password_repeat: str = Field(max_length=1024)

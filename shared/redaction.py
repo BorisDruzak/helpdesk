@@ -15,6 +15,7 @@ DEFAULT_SENSITIVE_FIELD_MARKERS = {
     "bearer",
     "consent_token",
     "cookie",
+    "email_code",
     "password",
     "proxy_authorization",
     "refresh_token",

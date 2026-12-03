@@ -6,6 +6,7 @@ export type WebSession = {
   worktime_portal_url?: string | null;
   worktime_handoff_enabled?: boolean;
   vk_teams_enabled?: boolean;
+  mail_recovery_enabled?: boolean;
   default_workspace: string | null;
   available_workspaces: string[];
   permissions?: string[];
@@ -55,6 +56,7 @@ export type WebSessionCapabilities = {
   sso_enabled: boolean;
   inventory_invitation_enabled?: boolean;
   vk_teams_enabled?: boolean;
+  mail_recovery_enabled?: boolean;
 };
 
 export async function fetchSessionCapabilities(): Promise<WebSessionCapabilities> {
@@ -67,7 +69,8 @@ export async function fetchSessionCapabilities(): Promise<WebSessionCapabilities
   }
   return { self_registration_enabled: payload.data.self_registration_enabled, sso_enabled: payload.data.sso_enabled === true,
     inventory_invitation_enabled: payload.data.inventory_invitation_enabled === true,
-    vk_teams_enabled: payload.data.vk_teams_enabled === true };
+    vk_teams_enabled: payload.data.vk_teams_enabled === true,
+    mail_recovery_enabled: payload.data.mail_recovery_enabled === true };
 }
 
 export async function fetchCurrentSession(): Promise<WebSession | null> {
@@ -122,15 +125,17 @@ export async function registerWebSessionAccount(input: {
   login: string;
   password: string;
   passwordRepeat: string;
+  requestId: string;
+  email: string;
+  emailCode: string;
 }): Promise<WebSessionRegisterResult> {
-  const body: {
-    login: string;
-    password: string;
-    password_repeat: string;
-  } = {
+  const body = {
     login: input.login,
     password: input.password,
-    password_repeat: input.passwordRepeat
+    password_repeat: input.passwordRepeat,
+    request_id: input.requestId,
+    email: input.email,
+    email_code: input.emailCode,
   };
 
   const response = await fetch("/api/web/session/register", {

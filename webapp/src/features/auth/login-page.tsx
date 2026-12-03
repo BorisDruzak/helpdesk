@@ -6,6 +6,8 @@ import koordinataEmblem from "../../assets/koordinata-white-gold.svg?no-inline";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { requestPasswordReset, WebSessionApiError } from "./api";
+import { mailRequest } from "./mail-api";
+import { MailLinkPage, pendingMailLink } from "./mail-link";
 import { useSession } from "./session-provider";
 import { resolveNextWorkspacePath } from "./workspace-access";
 import { useSessionCapabilities } from "./use-session-capabilities";
@@ -49,6 +51,11 @@ function ssoErrorMessage(code: string | null) {
 }
 
 export function LoginPage() {
+  const [link] = useState(pendingMailLink);
+  return link ? <MailLinkPage link={link} /> : <PasswordLoginPage />;
+}
+
+function PasswordLoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { login, session, status } = useSession();
@@ -103,6 +110,8 @@ export function LoginPage() {
   }
 
   async function handlePasswordResetSubmit(event: FormEvent<HTMLFormElement>) {
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const useMail = capabilities?.mail_recovery_enabled && submitter?.getAttribute("value") !== "manual";
     event.preventDefault();
     setPasswordResetMessage(null);
     setPasswordResetError(null);
@@ -113,8 +122,13 @@ export function LoginPage() {
     }
     setIsPasswordResetSubmitting(true);
     try {
-      await requestPasswordReset(login);
-      setPasswordResetMessage("Заявка отправлена администратору.");
+      if (useMail) {
+        await mailRequest("/api/web/session/mail/recovery", { login });
+        setPasswordResetMessage("Если для этой учётной записи доступно восстановление по почте, мы отправим ссылку. Если письма нет, обратитесь к администратору.");
+      } else {
+        await requestPasswordReset(login);
+        setPasswordResetMessage("Заявка отправлена администратору.");
+      }
     } catch (error) {
       setPasswordResetError(error instanceof Error ? error.message : "Не удалось отправить заявку.");
     } finally {
@@ -245,8 +259,13 @@ export function LoginPage() {
                     </p>
                   ) : null}
                   <Button disabled={isPasswordResetSubmitting} size="sm" type="submit" variant="outline">
-                    {isPasswordResetSubmitting ? "Отправляем..." : "Отправить заявку"}
+                    {isPasswordResetSubmitting ? "Отправляем..." : capabilities?.mail_recovery_enabled ? "Отправить ссылку на почту" : "Отправить заявку"}
                   </Button>
+                  {capabilities?.mail_recovery_enabled ? (
+                    <Button disabled={isPasswordResetSubmitting} size="sm" type="submit" value="manual" variant="outline">
+                      Восстановить через администратора
+                    </Button>
+                  ) : null}
                 </form>
               ) : null}
               {registrationEnabled !== true ? <p role="status" className="text-center">
