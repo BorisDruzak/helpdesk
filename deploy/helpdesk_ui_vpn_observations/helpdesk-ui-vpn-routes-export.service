@@ -1,0 +1,22 @@
+[Unit]
+Description=Export central MikroTik routes for scoped Helpdesk lookups
+
+[Service]
+Type=oneshot
+User=netctl
+Group=helpdesk-ui-vpn-observations
+SupplementaryGroups=netctl
+StateDirectory=helpdesk-ui-vpn-routes
+StateDirectoryMode=0750
+ExecStart=/usr/bin/python3 -B /opt/helpdesk-ui-vpn-observations/ui_vpn_observations.py vipnet-routes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+UMask=0027
+TimeoutStartSec=10s

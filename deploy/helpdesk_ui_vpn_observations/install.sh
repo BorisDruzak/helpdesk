@@ -17,6 +17,7 @@ identity=helpdesk-ui-vpn-observations
 runtime="/opt/$identity"
 configuration=/etc/openvpn-web/helpdesk-observations
 units=/etc/systemd/system
+route_exporter=helpdesk-ui-vpn-routes-export.service
 
 [[ $(hostname -s) == "$expected_host" ]]
 /usr/bin/python3 - "$peer" "$listen" "$port" <<'PY'
@@ -33,7 +34,7 @@ PY
 [[ -d "$wheelhouse" && ! -L "$wheelhouse" ]]
 [[ -z $(ss -Hln "sport = :$port") ]]
 for path in "$runtime" "$configuration" "$units/$identity.service" "$units/$identity.service.d" \
-            "$units/$identity-export.service" "$units/$identity-export.timer"; do
+            "$units/$identity-export.service" "$units/$identity-export.timer" "$units/$route_exporter"; do
     [[ ! -e "$path" && ! -L "$path" ]]
 done
 for name in token.sha256 tls-cert.pem tls-key.pem; do
@@ -62,12 +63,12 @@ for name in token.sha256 tls-cert.pem tls-key.pem; do
 done
 printf 'HELPDESK_OBSERVATIONS_PEER=%s\nHELPDESK_OBSERVATIONS_LISTEN=%s\nHELPDESK_OBSERVATIONS_PORT=%s\n' \
        "$peer" "$listen" "$port" | install -o root -g root -m 0600 /dev/stdin "$configuration/listener.env"
-for unit in "$identity.service" "$identity-export.service" "$identity-export.timer"; do
+for unit in "$identity.service" "$identity-export.service" "$identity-export.timer" "$route_exporter"; do
     install -m 0644 "$source_dir/$unit" "$units/$unit"
 done
 install -d -m 0755 "$units/$identity.service.d"
 printf '[Service]\nIPAddressAllow=%s/32\n' "$peer" | install -m 0644 /dev/stdin "$units/$identity.service.d/10-peer.conf"
-systemd-analyze verify "$units/$identity.service" "$units/$identity-export.service" "$units/$identity-export.timer"
+systemd-analyze verify "$units/$identity.service" "$units/$identity-export.service" "$units/$identity-export.timer" "$units/$route_exporter"
 systemctl daemon-reload
 systemctl start "$identity-export.service"
 systemctl start "$identity.service"

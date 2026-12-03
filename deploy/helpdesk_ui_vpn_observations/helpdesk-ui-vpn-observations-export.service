@@ -1,5 +1,7 @@
 [Unit]
 Description=Export registered UI_VPN statuses for Helpdesk
+Wants=helpdesk-ui-vpn-routes-export.service
+After=helpdesk-ui-vpn-routes-export.service
 
 [Service]
 Type=oneshot

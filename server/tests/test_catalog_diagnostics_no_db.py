@@ -14,6 +14,7 @@ from playbooks.catalog_diagnostics import (
     scenario_check_plan,
 )
 from diagnostics.providers import catalog_diagnostics
+from diagnostics.providers import ui_vpn_monitor
 from diagnostics.providers.catalog_diagnostics import _recipe, run_sources
 from diagnostics.providers.ui_vpn_monitor import _website
 from diagnostics.catalog_endpoint_evidence import _summarize
@@ -852,6 +853,36 @@ async def test_vipnet_resource_uses_one_ipv4_inside_approved_routes(tmp_path, mo
     else:
         assert resource.inputs == {"target_ipv4": expected}
         assert [step.capability for step in resource.recipe.steps] == ["route.get"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("observed", "prefix", "age", "expected"), [
+    ("10.24.20.42", "10.24.20.0/24", 1, "ok"),
+    ("10.24.20.42", "10.24.20.0/24", 16, "stale"),
+    ("10.24.20.43", "10.24.20.0/24", 1, "unknown"),
+    ("10.24.20.42", "10.24.21.0/24", 1, "unknown"),
+])
+async def test_vipnet_observation_is_specific_to_the_requested_address(monkeypatch, observed, prefix, age, expected):
+    target = "10.24.20.42"
+    stamp = (datetime.now(timezone.utc) - timedelta(minutes=age)).isoformat()
+    fetch = AsyncMock(return_value={"data": {
+        "target": observed, "prefix": prefix, "state": "via_vipnet", "checked_at": stamp,
+    }})
+    services = AsyncMock(return_value={"vipnet-routing": ("ok", "Общая проверка проходит.")})
+    monkeypatch.setattr(ui_vpn_monitor, "_fetch", fetch)
+    monkeypatch.setattr(ui_vpn_monitor, "_services", services)
+
+    status, summary = await ui_vpn_monitor._vipnet_route(None, "https://observer.test", target)
+    assert status == expected
+    fetch.assert_awaited_once_with(None, "https://observer.test", "/api/v1/network/vipnet-route",
+                                   params={"target": target})
+    if expected == "unknown":
+        assert "адресное наблюдение для 10.24.20.42 недоступно" in summary
+        services.assert_awaited_once_with(None, "https://observer.test", {"vipnet-routing"})
+    else:
+        services.assert_not_awaited()
+        if expected == "ok":
+            assert "для 10.24.20.42 наблюдается маршрут через ViPNet" in summary
 
 
 @pytest.mark.asyncio

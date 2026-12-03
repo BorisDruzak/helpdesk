@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $(id -u) != 0 || $# -lt 1 || $# -gt 2 ]]; then
-    echo "Usage (root): provision-production.sh reader CREDENTIAL_DIRECTORY | client CA_FILE [token on stdin] | profiles EXPECTED_CURRENT_SHA256 | discard-inactive-reader" >&2
+if [[ $(id -u) != 0 || $# -lt 1 || $# -gt 3 ]]; then
+    echo "Usage (root): provision-production.sh reader CREDENTIAL_DIRECTORY | client CA_FILE [token on stdin] | profiles EXPECTED_CURRENT_SHA256 | routes EXPECTED_CODE_SHA256 EXPECTED_EXPORTER_SHA256 | discard-inactive-reader" >&2
     exit 2
 fi
 
@@ -10,6 +10,7 @@ source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 reader=helpdesk-ui-vpn-observations-production.service
 exporter=helpdesk-ui-vpn-observations-export.service
 timer=helpdesk-ui-vpn-observations-export.timer
+route_exporter=helpdesk-ui-vpn-routes-export.service
 units=/etc/systemd/system
 vpn_config=/etc/openvpn-web/helpdesk-observations-production
 client_config=/etc/helpdesk/ui-vpn-observations-production
@@ -160,6 +161,82 @@ refresh_profiles() (
     printf '%s\n' "$digest"
 )
 
+upgrade_routes() (
+    local expected_code=$1 expected_exporter=$2
+    [[ $(hostname -s) == openvpn && "$expected_code" =~ ^[a-f0-9]{64}$ && "$expected_exporter" =~ ^[a-f0-9]{64}$ ]]
+    exec 9>/run/lock/helpdesk-ui-vpn-observations-production.lock
+    flock -n 9
+    local runtime=/opt/helpdesk-ui-vpn-observations
+    local current="$runtime/ui_vpn_observations.py"
+    local old_unit="$units/$exporter"
+    local route_unit="$units/$route_exporter"
+    for path in "$current" "$old_unit"; do
+        [[ -f "$path" && ! -L "$path" && $(stat -c %u -- "$path") == 0 ]]
+    done
+    cmp "$source_dir/$reader" "$units/$reader"
+    cmp "$source_dir/$timer" "$units/$timer"
+    cmp "$source_dir/profiles.json" /etc/openvpn-web/helpdesk-observations/profiles.json
+    systemctl is-active --quiet "$reader"
+    systemctl is-active --quiet "$timer"
+    if [[ -f "$route_unit" && ! -L "$route_unit" && $(stat -c %u -- "$route_unit") == 0 ]] &&
+       cmp -s "$source_dir/ui_vpn_observations.py" "$current" &&
+       cmp -s "$source_dir/$exporter" "$old_unit" &&
+       cmp -s "$source_dir/$route_exporter" "$route_unit"; then
+        systemctl start "$route_exporter"
+        return
+    fi
+    [[ ! -e "$route_unit" && ! -L "$route_unit" ]]
+    printf '%s  %s\n%s  %s\n' "$expected_code" "$current" "$expected_exporter" "$old_unit" | sha256sum --check --status
+    local backup changed=0 reader_restarted=0
+    backup=$(mktemp -d "$runtime/.routes-upgrade.XXXXXXXX")
+    atomic_replace() {
+        local temporary
+        temporary=$(mktemp "$(dirname -- "$2")/.helpdesk-routes.XXXXXXXX")
+        if ! install -m 0644 "$1" "$temporary" || ! mv -T -- "$temporary" "$2"; then
+            rm -f -- "$temporary"
+            return 1
+        fi
+    }
+    cleanup_upgrade() {
+        local result=$?
+        if (( result != 0 && changed )); then
+            if ! atomic_replace "$backup/code" "$current" || ! atomic_replace "$backup/exporter" "$old_unit"; then
+                printf 'Observation rollback files retained at %s\n' "$backup" >&2
+                return "$result"
+            fi
+            rm -f -- "$route_unit"
+            systemctl daemon-reload || echo "Observation unit reload failed during rollback" >&2
+            if (( reader_restarted )); then
+                systemctl restart "$reader" || echo "Observation reader restart failed during rollback" >&2
+            fi
+        fi
+        rm -f -- "$backup/code" "$backup/exporter"
+        rmdir -- "$backup"
+        return "$result"
+    }
+    trap cleanup_upgrade EXIT
+    cp -- "$current" "$backup/code"
+    cp -- "$old_unit" "$backup/exporter"
+    changed=1
+    atomic_replace "$source_dir/ui_vpn_observations.py" "$current"
+    atomic_replace "$source_dir/$exporter" "$old_unit"
+    atomic_replace "$source_dir/$route_exporter" "$route_unit"
+    systemd-analyze verify "$old_unit" "$route_unit" "$units/$reader"
+    systemctl daemon-reload
+    systemctl start "$route_exporter"
+    reader_restarted=1
+    systemctl restart "$reader"
+    for attempt in {1..20}; do
+        if [[ -n $(ss -H -ltn 'src 192.168.100.30:18451') ]] && systemctl is-active --quiet "$reader"; then
+            systemctl is-active --quiet "$timer"
+            return
+        fi
+        sleep 0.25
+    done
+    echo "Production observation listener did not bind after restart" >&2
+    return 1
+)
+
 discard_inactive_reader() {
     [[ $(hostname -s) == openvpn ]]
     exec 9>/run/lock/helpdesk-ui-vpn-observations-production.lock
@@ -183,6 +260,7 @@ case "$1" in
     reader) [[ $# == 2 ]]; install_reader "$2" ;;
     client) [[ $# == 2 ]]; install_client "$2" ;;
     profiles) [[ $# == 2 ]]; refresh_profiles "$2" ;;
+    routes) [[ $# == 3 ]]; upgrade_routes "$2" "$3" ;;
     discard-inactive-reader) [[ $# == 1 ]]; discard_inactive_reader ;;
     *) exit 2 ;;
 esac

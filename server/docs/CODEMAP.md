@@ -54,7 +54,10 @@
   plan keeps its own target. UI_VPN warnings retain warning severity in ticket evidence.
   `deploy/helpdesk_ui_vpn_observations/` packages the separate UI_VPN-side
   snapshot exporter and scoped HTTPS listener. The Helpdesk monitor connector
-  reads the fixed service and website views. Directum combines a fixed DNS and TCP/80
+  reads the fixed service and website views and the scoped ViPNet route lookup.
+  A separate exporter reads the central MikroTik snapshot through netctl and
+  the HTTPS listener can return the longest matching route for one IPv4.
+  Directum combines a fixed DNS and TCP/80
   probe with its UI_VPN observation, and network printing reaches the registered CUPS
   server on TCP/631. Scan-to-folder uses a separate, optional share profile. Budget
   login and incident entries use a registered host from the initial address in the

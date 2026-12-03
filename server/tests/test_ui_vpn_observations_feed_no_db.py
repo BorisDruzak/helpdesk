@@ -1,10 +1,12 @@
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 
 import httpx
 import pytest
 
+from deploy.helpdesk_ui_vpn_observations import ui_vpn_observations
 from deploy.helpdesk_ui_vpn_observations.ui_vpn_observations import create_app, project_observations
 from playbooks.catalog_diagnostics import _MONITORS, _WAN
 
@@ -63,6 +65,60 @@ def test_production_reader_has_independent_credentials_and_an_exact_helpdesk_pee
         assert hardening in production
     assert "User=helpdesk-ui-vpn-observer-prod\n" in production
     assert "User=helpdesk-ui-vpn-observer\n" in staging
+
+
+@pytest.mark.asyncio
+async def test_protected_route_read_uses_current_central_table_without_exporting_it(tmp_path):
+    observed_at = "2026-12-03T05:30:00Z"
+    database = tmp_path / "observer.sqlite"
+    with sqlite3.connect(database) as db:
+        db.executescript(
+            "CREATE TABLE network_sources (id, name, enabled, last_status, last_collect_at);"
+            "CREATE TABLE network_routes (source_id, dst_address, gateway, active, disabled, routing_table, last_seen_at);"
+        )
+        db.execute("INSERT INTO network_sources VALUES (1, 'mikrotik-main', 1, 'ok', ?)", (observed_at,))
+        db.executemany("INSERT INTO network_routes VALUES (?, ?, ?, ?, ?, ?, ?)", [
+            (1, "10.40.2.0/24", "192.168.100.20", 1, 0, "main", observed_at),
+            (1, "10.40.2.42/32", "192.168.100.20", 1, 0, "main", observed_at),
+            (1, "10.40.2.43/32", "192.168.100.1", 1, 0, "main", observed_at),
+            (1, "10.40.2.44/32", "192.168.100.1", 0, 0, "main", observed_at),
+            (2, "10.40.2.44/32", "192.168.100.1", 1, 0, "main", observed_at),
+            (1, "10.40.2.44/32", "192.168.100.1", 1, 0, "other", observed_at),
+            (1, "10.40.2.45/32", "192.168.100.20", 1, 0, "main", observed_at),
+            (1, "10.40.2.45/32", "192.168.100.1", 1, 0, "main", observed_at),
+            (1, "0.0.0.0/0", "192.168.100.1", 1, 0, "main", observed_at),
+        ])
+    before = database.read_bytes()
+    routes = tmp_path / "routes.json"
+    routes.write_text(json.dumps(ui_vpn_observations.project_vipnet_routes(database)), encoding="utf-8")
+    assert database.read_bytes() == before
+    token = "test-marker-" * 5
+    app = create_app(tmp_path / "old.json", "192.0.2.15", hashlib.sha256(token.encode()).hexdigest(),
+                     route_source=routes)
+    auth = {"Authorization": f"Bearer {token}"}
+    path = "/api/v1/network/vipnet-route"
+    transport = httpx.ASGITransport(app=app, client=("192.0.2.15", 51000))
+    async with httpx.AsyncClient(transport=transport, base_url="https://observer.test") as client:
+        assert (await client.get(path, params={"target": "10.40.2.42"})).status_code == 401
+        assert (await client.post(path, headers=auth)).status_code == 405
+        assert (await client.get(path, headers=auth, params={"target": "10.40.2.0/24"})).status_code == 404
+        response = await client.get(path, headers=auth, params={"target": "10.40.2.42"})
+        assert response.json() == {"status": "ok", "data": {
+            "target": "10.40.2.42", "state": "via_vipnet", "prefix": "10.40.2.42/32", "checked_at": observed_at,
+        }}
+        assert (await client.get(path, headers=auth, params={"target": "10.40.2.43"})).json()["data"]["state"] == "other_route"
+        assert (await client.get(path, headers=auth, params={"target": "10.40.2.44"})).json()["data"]["state"] == "via_vipnet"
+        assert (await client.get(path, headers=auth, params={"target": "10.40.2.45"})).json()["data"]["state"] == "ambiguous"
+        assert (await client.get(path, headers=auth, params={"target": "10.40.3.1"})).json()["data"]["state"] == "not_observed"
+        routes.unlink()
+        assert (await client.get(path, headers=auth, params={"target": "10.40.2.42"})).status_code == 503
+    transport = httpx.ASGITransport(app=app, client=("192.0.2.16", 51000))
+    async with httpx.AsyncClient(transport=transport, base_url="https://observer.test") as client:
+        assert (await client.get(path, headers=auth, params={"target": "10.40.2.42"})).status_code == 403
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE network_sources SET last_collect_at='2026-12-03T05:31:00Z' WHERE id=1")
+    with pytest.raises(ValueError, match="observation incomplete"):
+        ui_vpn_observations.project_vipnet_routes(database)
 
 
 @pytest.mark.asyncio

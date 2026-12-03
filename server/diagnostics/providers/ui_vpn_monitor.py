@@ -4,6 +4,7 @@ import json
 import os
 import ssl
 from datetime import datetime, timedelta, timezone
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -121,6 +122,29 @@ async def _central_wan(client, origin):
     return status, text
 
 
+async def _vipnet_route(client, origin, target):
+    try:
+        response = await _fetch(client, origin, "/api/v1/network/vipnet-route", params={"target": target})
+        row = response["data"]
+        if row["target"] != target:
+            raise ValueError("unexpected route target")
+        status = row["state"]
+        if status != "not_observed" and IPv4Address(target) not in IPv4Network(row["prefix"]):
+            raise ValueError("unexpected route prefix")
+        outcome = {
+            "via_vipnet": ("ok", f"Центральный MikroTik: для {target} наблюдается маршрут через ViPNet."),
+            "other_route": ("warning", f"Центральный MikroTik: для {target} наблюдается другой маршрут."),
+            "ambiguous": ("warning", f"Центральный MikroTik: для {target} наблюдаются разные маршруты."),
+            "not_observed": ("unknown", f"Центральный MikroTik: маршрут ViPNet для {target} не подтверждён."),
+        }[status]
+        return _observation(outcome, row["checked_at"])
+    except (OSError, aiohttp.ClientError, TimeoutError, ValueError, TypeError, KeyError, AttributeError):
+        state, summary = (await _services(client, origin, {"vipnet-routing"}))["vipnet-routing"]
+        if state == "ok":
+            state = "unknown"
+        return state, f"UI_VPN: адресное наблюдение для {target} недоступно. {summary}"
+
+
 async def read_ui_vpn_monitor(monitor):
     if monitor is None:
         return _MISSING
@@ -150,6 +174,8 @@ async def read_ui_vpn_monitor(monitor):
                 return _website(response["data"], target)
             if kind == "services":
                 return (await _services(client, origin, {target}))[target]
+            if kind == "vipnet_route":
+                return await _vipnet_route(client, origin, target)
             if monitor == ("wan", "central"):
                 return await _central_wan(client, origin)
             return _MISSING

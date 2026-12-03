@@ -310,8 +310,10 @@ async def run_catalog_diagnostics(**kwargs):
         plan = scenario_check_plan(ticket)
     if plan is None:
         return {"status": "error", "error_code": "SCENARIO_DIAGNOSTIC_NOT_APPLICABLE"}
+    target_ipv4 = _approved_vipnet_ipv4(plan.vipnet_resource_ipv4)
+    monitor = ("vipnet_route", target_ipv4) if target_ipv4 else plan.monitor
     endpoint, vpn = await run_sources(partial(_queue_endpoint, ticket_id, plan, sessions),
-                                      partial(read_ui_vpn_monitor, plan.monitor))
+                                      partial(read_ui_vpn_monitor, monitor))
     details = {"endpoint": {"status": endpoint[0], "summary": endpoint[1]},
                "ui_vpn": {"status": vpn[0], "summary": vpn[1]}}
     summary = f"Endpoint Agent — {endpoint[1]} {vpn[1]}"
