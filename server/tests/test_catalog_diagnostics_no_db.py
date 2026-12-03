@@ -845,8 +845,8 @@ async def test_vipnet_resource_uses_one_ipv4_inside_approved_routes(tmp_path, mo
     problem = ticket(offering, "resource")
     problem.custom_fields["request_scenario"]["answers"] = {"request_details": details}
 
-    requests, _incomplete = await catalog_diagnostics._recipe_intents(modules, scenario_check_plan(problem))
-    resource = requests.get("recipe:" + profile)
+    recipe_intents, _incomplete = await catalog_diagnostics._recipe_intents(modules, scenario_check_plan(problem))
+    resource = recipe_intents.get("recipe:" + profile)
     if expected is None:
         assert resource is None
         modules.read_module_version.assert_not_awaited()
