@@ -1,4 +1,4 @@
-"""Plan or provision Request Studio diagnostics on the approved staging database."""
+"""Plan or provision Request Studio diagnostics on the selected Helpdesk database."""
 
 import argparse
 import asyncio
@@ -18,12 +18,14 @@ from app.db.models import Playbook, PlaybookStep, PlaybookVersion
 from app.repos.playbook_repo import PlaybookRepo
 from auth.context import AuthContext, AuthType
 from playbooks.catalog_diagnostics import PLAYBOOK_KEY, PLAYBOOK_VERSION, catalog_diagnostic_playbook, matches_catalog_diagnostic_steps
-from scripts.helpdesk_monitored_services import publish_monitored_services
-from scripts.helpdesk_phase1_catalog import require_target
+from scripts.helpdesk_monitored_services import (
+    PRODUCTION_DATABASE, publish_monitored_services, require_catalog_diagnostics_target,
+)
+from scripts.helpdesk_phase1_catalog import STAGING_DATABASE
 
 
-async def provision_playbook(session, *, apply):
-    require_target(await session.scalar(text("SELECT current_database()")))
+async def provision_playbook(session, *, apply, expected_database=STAGING_DATABASE):
+    await require_catalog_diagnostics_target(session, expected_database=expected_database, apply=apply)
     if apply:
         await session.execute(text("SELECT pg_advisory_xact_lock(20261203, 2)"))
     expected = catalog_diagnostic_playbook()
@@ -60,20 +62,25 @@ async def main():
     parser.add_argument("component", choices=("playbook", "services"))
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--fingerprint")
+    parser.add_argument("--expected-database", choices=(STAGING_DATABASE, PRODUCTION_DATABASE), default=STAGING_DATABASE)
     opts = parser.parse_args()
+    if opts.apply and opts.component == "services" and not opts.fingerprint:
+        parser.error("--apply services requires the fingerprint from a fresh plan")
     await init_db()
     try:
         if opts.component == "playbook":
             async with get_session() as session:
-                result = await provision_playbook(session, apply=opts.apply)
+                result = await provision_playbook(session, apply=opts.apply, expected_database=opts.expected_database)
                 if opts.apply:
                     await session.commit()
         else:
             auth = AuthContext("catalog-diagnostics-provision", "admin", AuthType.SYSTEM)
-            result = await publish_monitored_services(get_session_maker(), auth, apply=opts.apply,
-                                                     expected_fingerprint=opts.fingerprint)
+            result = await publish_monitored_services(
+                get_session_maker(), auth, apply=opts.apply, expected_fingerprint=opts.fingerprint,
+                expected_database=opts.expected_database,
+            )
             result.pop("definitions", None)
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps({**result, "database": opts.expected_database}, ensure_ascii=False))
     finally:
         await shutdown_db()
 

@@ -4,16 +4,18 @@ from copy import deepcopy
 
 from sqlalchemy import select, text
 
+import config
 from app.db.request_scenario_models import RequestStudioScenario, RequestStudioScenarioVersion
 from app.repos.request_scenario_repo import RequestScenarioRepo
 from playbooks.catalog_diagnostics import NEW_SERVICE_ENTRIES
-from scripts.helpdesk_phase1_catalog import fingerprint, read_catalog, require_target
+from scripts.helpdesk_phase1_catalog import STAGING_DATABASE, fingerprint, read_catalog, require_target
 from tickets.request_scenario_publication import ScenarioPublicationService
 from tickets.service_catalog_runtime import ServiceCatalogRuntimeResolver
 from web_api.dto.request_scenario_admin import ScenarioPublish
 
 
 SOURCE_KEY = "phase1_business_system"
+PRODUCTION_DATABASE = "helpdesk"
 DETAILS = [
     {"key": "request_details", "type": "textarea", "label": "Что произошло и какая помощь нужна?", "required": True,
      "help_text": "Укажите раздел, действие и видимую ошибку. Не указывайте пароли, коды входа или содержимое служебных документов."},
@@ -42,12 +44,24 @@ def build_definitions(source):
     return definitions
 
 
-async def publish_monitored_services(session_factory, auth, *, apply=False, expected_fingerprint=None):
+async def require_catalog_diagnostics_target(session, *, expected_database, apply):
+    if not apply:
+        await session.execute(text("SET TRANSACTION READ ONLY"))
+    database = await session.scalar(text("SELECT current_database()"))
+    if expected_database == STAGING_DATABASE:
+        require_target(database)
+    elif expected_database != PRODUCTION_DATABASE or database != PRODUCTION_DATABASE or config.APP_ENV != "prod":
+        raise ValueError("The explicit production target requires the Helpdesk database and APP_ENV=prod")
+
+
+async def publish_monitored_services(
+    session_factory, auth, *, apply=False, expected_fingerprint=None, expected_database=STAGING_DATABASE,
+):
     if not auth.is_admin() or not auth.actor_id:
         raise ValueError("A trusted admin is required")
     async with session_factory() as session:
         async with session.begin():
-            require_target(await session.scalar(text("SELECT current_database()")))
+            await require_catalog_diagnostics_target(session, expected_database=expected_database, apply=apply)
             repo = RequestScenarioRepo(session, auth)
             publisher = ScenarioPublicationService(repo)
             if apply:
@@ -66,7 +80,20 @@ async def publish_monitored_services(session_factory, auth, *, apply=False, expe
             definitions = build_definitions(version["definition"])
             current_hash = fingerprint(snapshot)
             if not apply:
-                return {"fingerprint": current_hash, "definitions": definitions, "applied": False}
+                return {
+                    "fingerprint": current_hash, "definitions": definitions, "applied": False,
+                    "services": [
+                        {
+                            "scenario_key": definition["scenario_key"],
+                            "title": definition["title"],
+                            "entries": [
+                                {"key": entry["key"], "title": entry["title"]}
+                                for entry in definition["entry_points"]
+                            ],
+                        }
+                        for definition in definitions
+                    ],
+                }
             if current_hash != expected_fingerprint:
                 raise ValueError("Catalogue changed. Obtain a fresh plan")
             published = {}
