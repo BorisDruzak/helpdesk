@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "server"))
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
 from playbooks.catalog_diagnostics import (
     CATALOG_FIXED_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP, CATALOG_PERIPHERAL_CHECKS, CATALOG_RECIPE_TITLES,
-    CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS, HTTPS_RECIPE_PROFILES, recipe_digest,
+    CATALOG_ROUTE_PROBES, CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS, HTTPS_RECIPE_PROFILES, recipe_digest,
 )
 
 
@@ -40,6 +40,7 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
         specs.update(_PUBLIC_TARGETS)
         for targets in (CATALOG_INTERNAL_SERVICE_TCP, CATALOG_FIXED_SERVICE_HOSTS):
             specs.update({profile: target for profile, (target, _) in targets.items()})
+        specs.update({profile: params["target"] for profile, params in CATALOG_ROUTE_PROBES.items()})
     if include_https_head:
         specs.update({f"{profile}_https": target for profile, target in specs.items()
                       if profile in HTTPS_RECIPE_PROFILES})
@@ -66,6 +67,8 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
         elif profile in CATALOG_INTERNAL_SERVICE_TCP:
             _, port = CATALOG_INTERNAL_SERVICE_TCP[profile]
             steps = [_step("connect", "tcp.connect", target=target, port=port, timeout_ms=3000)]
+        elif profile in CATALOG_ROUTE_PROBES:
+            steps = [_step("route", "route.get", **CATALOG_ROUTE_PROBES[profile])]
         elif profile.endswith("_https"):
             steps = [_step("head", "https.head", target=target, timeout_ms=5000)]
         else:
@@ -80,15 +83,16 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
         modules.append({"display_name": CATALOG_RECIPE_TITLES[profile], "version": "1.0.0",
                         "recipe": recipe.model_dump(mode="json")})
         bindings[profile] = {"module_key": key, "version": "1.0.0", "recipe_sha256": recipe_digest(recipe)}
+    ipv4_profiles = CATALOG_INTERNAL_SERVICE_TCP.keys() | CATALOG_ROUTE_PROBES.keys()
     return {
         "environment": environment,
         "modules": modules,
         "helpdesk_profiles": bindings,
         "target_hostnames": sorted({
             target for profile, target in specs.items()
-            if target is not None and profile not in CATALOG_INTERNAL_SERVICE_TCP
+            if target is not None and profile not in ipv4_profiles
         }),
-        "target_ipv4_addresses": sorted(target for target, _ in CATALOG_INTERNAL_SERVICE_TCP.values()) if not staging else [],
+        "target_ipv4_addresses": sorted(target for profile, target in specs.items() if profile in ipv4_profiles),
     }
 
 

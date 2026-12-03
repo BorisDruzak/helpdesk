@@ -780,3 +780,64 @@ def test_office_document_without_a_registered_resource_does_not_probe_onlyoffice
     plan = scenario_check_plan(ticket("workplace.map_8eff232166472b34e46aa56c244725e1", entry))
     assert plan.recipe_profiles[:2] == ("network_control", "office_resource")
     assert plan.monitor is None
+
+
+@pytest.mark.parametrize(("entry", "additional"), [("connection", ()), ("resource", ("vipnet_resource",))])
+def test_vipnet_uses_a_fixed_route_and_keeps_central_observation(entry, additional):
+    offering, = [code for code, entries in _PROFILES.items() if entries.get(entry, [None, None])[1] == "vipnet"]
+    problem = ticket(offering, entry)
+    problem.custom_fields["request_scenario"]["answers"] = {"request_details": "https://unregistered.invalid/"}
+    plan = scenario_check_plan(problem)
+    assert plan.recipe_profiles == ("network_control", "vipnet", *additional)
+    assert plan.monitor == ("services", "vipnet-routing")
+
+
+@pytest.mark.asyncio
+async def test_vipnet_recipe_is_a_fixed_route_selection_without_a_service_request(tmp_path, monkeypatch):
+    staging = build_plan("staging", include_https_head=True)
+    production = build_plan("production", include_https_head=True)
+    assert "vipnet" not in staging["helpdesk_profiles"]
+    assert "vipnet_https" not in production["helpdesk_profiles"]
+    assert "172.20.59.1" in production["target_ipv4_addresses"]
+    pin = production["helpdesk_profiles"]["vipnet"]
+    module = next(item for item in production["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    assert not module["recipe"]["inputs"]
+    step, = module["recipe"]["steps"]
+    assert step["capability"] == "route.get"
+    assert step["parameters"] == {
+        "target": {"kind": "literal", "value": "172.20.59.1"},
+        "port": {"kind": "literal", "value": 443},
+        "family": {"kind": "literal", "value": "ipv4"},
+        "timeout_ms": {"kind": "literal", "value": 3000},
+    }
+    file = tmp_path / "recipe-pins.json"
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", str(file))
+    module.update(module_key=pin["module_key"], state="published")
+    manifest = ModuleVersionViewV1.model_validate(module)
+    reader = SimpleNamespace(read_module_version=AsyncMock(return_value=manifest))
+    file.write_text(json.dumps({"vipnet": pin}), encoding="utf-8")
+    assert (await _recipe(reader, "vipnet")).recipe == manifest.recipe
+
+    step["parameters"]["target"]["value"] = "172.20.59.2"
+    reader.read_module_version.return_value = ModuleVersionViewV1.model_validate(module)
+    pin["recipe_sha256"] = recipe_digest(reader.read_module_version.return_value.recipe)
+    file.write_text(json.dumps({"vipnet": pin}), encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpected catalog route probe"):
+        await _recipe(reader, "vipnet")
+
+
+@pytest.mark.parametrize(("status", "fact", "severity", "expected"), [
+    ("succeeded", {"status": "succeeded", "source_ip": "192.168.100.45"}, "info", "ОС выбрала исходный адрес"),
+    ("failed", {"status": "failed", "error_code": "route_unavailable"}, "warning", "не удалось определить исходный адрес"),
+    ("failed", {"status": "failed", "error_code": "network_target_denied"}, "warning", "адрес не разрешён"),
+])
+def test_route_selection_is_not_reported_as_protected_service_availability(status, fact, severity, expected):
+    run = SimpleNamespace(request=SimpleNamespace(kind="module", module_key="helpdesk.production.vipnet"))
+    projection = SimpleNamespace(status=status, safe_result={"steps": [
+        {"capability": "route.get", "status": status, "safe_result": fact},
+    ]})
+    actual, summary = _summarize(run, projection)
+    assert actual == severity and expected in summary
+    assert "192.168.100.45" not in summary
+    if status == "succeeded":
+        assert "Доступность ресурса проверяется отдельно" in summary

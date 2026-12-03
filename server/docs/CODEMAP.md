@@ -61,6 +61,9 @@
   file and data problems retain control connectivity until a resource profile is known.
   Telephony entries combine a fixed TCP/5060 probe of the PBX and local audio inventory
   with the independent UI_VPN SIP status.
+  ViPNet uses a fixed `route.get` source-address inference, independent Helpdesk
+  connectivity and the UI_VPN routing observation. Protected resource availability
+  remains a separate check that requires a confirmed service target.
 
 - `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
   fixed IPv4 destination over HTTPS. It projects the route status and timestamp

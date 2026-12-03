@@ -33,6 +33,8 @@ _STEP_FAILURES = {
     "tcp_unreachable": "соединение недоступно",
     "network_target_disallowed": "адрес не разрешён политикой агента",
     "route_unreachable": "маршрут недоступен",
+    "route_unavailable": "не удалось определить исходный адрес для цели",
+    "network_target_denied": "адрес не разрешён политикой агента",
     "https_address_disallowed": "адрес, полученный по DNS, недоступен по политике диагностики",
     "tls_timed_out": "истекло время ожидания TLS",
     "tls_certificate_invalid": "сертификат не прошёл проверку",
@@ -92,6 +94,9 @@ def _summarize(run, projection):
             elif capability == "dns.resolve":
                 attention |= not fact["address_count"]
                 text = "имя разрешается" if fact["address_count"] else "адрес не найден"
+            elif capability == "route.get":
+                transport_only = True
+                text = "ОС выбрала исходный адрес для контрольной цели. Доступность ресурса проверяется отдельно"
             elif capability == "https.head":
                 http_status = fact["http_status"]
                 endpoint_root_response = (

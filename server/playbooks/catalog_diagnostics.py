@@ -108,6 +108,9 @@ CATALOG_INTERNAL_SERVICE_TCP = {
     "cups": ("192.168.100.17", 631),
     "sip": ("192.168.0.221", 5060),
 }
+CATALOG_ROUTE_PROBES = {
+    "vipnet": {"target": "172.20.59.1", "port": 443, "family": "ipv4", "timeout_ms": 3000},
+}
 CATALOG_RECIPE_TITLES = {
     "network_control": "Внутренний контрольный адрес Helpdesk",
     "network_local": "Внутренний доступ к Helpdesk",
@@ -137,6 +140,7 @@ CATALOG_RECIPE_TITLES.update({
     "directum": "Доступность точки входа Directum",
     "cups": "Доступность сервера печати CUPS",
     "sip": "Доступность TCP/5060 АТС Grandstream",
+    "vipnet": "Выбор маршрута ОС до контрольного адреса ViPNet",
     "eis": "Доступность публичного портала ЕИС",
     "budget_planning": "Доступность бюджетного планирования",
     "budget_registration": "Доступность регистрации в Электронном бюджете",
@@ -301,6 +305,10 @@ def scenario_check_plan(ticket, fields=None):
         recipes.extend(("network_control", source))
         if source == "esed":
             monitor = ("wan", "central")
+    elif network and source == "vipnet":
+        recipes.extend(("network_control", source))
+        if entry == "resource":
+            recipes.append("vipnet_resource")
     elif network and (source in CATALOG_INTERNAL_SERVICE_TCP or source in CATALOG_FIXED_SERVICE_HOSTS):
         recipes.extend(("network_control", source))
         if source in _PUBLIC_PORTAL_PROBES:

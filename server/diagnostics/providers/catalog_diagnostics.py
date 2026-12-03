@@ -22,7 +22,7 @@ from domain_ports.endpoint_tools import ToolRunRequestV1
 from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
 from playbooks.catalog_diagnostics import (
     ACTOR_ID, CAPABILITY, CATALOG_FIXED_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP,
-    CATALOG_PERIPHERAL_CHECKS, CATALOG_SOFTWARE_CHECKS,
+    CATALOG_PERIPHERAL_CHECKS, CATALOG_ROUTE_PROBES, CATALOG_SOFTWARE_CHECKS,
     HTTPS_RECIPE_PROFILES, recipe_digest, scenario_check_plan,
 )
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
@@ -40,6 +40,7 @@ _PROFILE_HINTS = {
     "budget": "Для адресной проверки нужен адрес подпортала Электронного бюджета.",
     "esed": "Для адресной проверки ЕСЭД74 нужен подтверждённый адрес системы.",
     "office_resource": "Для адресной проверки нужен профиль папки или источника данных.",
+    "vipnet_resource": "Для проверки ресурса ViPNet нужен его подтверждённый адрес.",
 }
 
 
@@ -109,6 +110,8 @@ async def _recipe(modules, profile):
         allowed = {"peripheral.summary"}
     elif profile in CATALOG_INTERNAL_SERVICE_TCP:
         allowed = {"tcp.connect"}
+    elif profile in CATALOG_ROUTE_PROBES:
+        allowed = {"route.get"}
     elif profile in CATALOG_FIXED_SERVICE_HOSTS:
         allowed = {"dns.resolve", "tcp.connect"}
     else:
@@ -138,6 +141,13 @@ async def _recipe(modules, profile):
         actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
         if actual != expected:
             raise ValueError("unexpected catalog internal service probe")
+    if profile in CATALOG_ROUTE_PROBES:
+        expected = [("route", {
+            key: {"kind": "literal", "value": value} for key, value in CATALOG_ROUTE_PROBES[profile].items()
+        })]
+        actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
+        if actual != expected:
+            raise ValueError("unexpected catalog route probe")
     service = CATALOG_FIXED_SERVICE_HOSTS.get(base_profile)
     if service is not None:
         service_host, service_port = service
