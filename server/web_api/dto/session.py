@@ -44,6 +44,9 @@ class WebSessionRegisterRequest(BaseModel):
     login: str
     password: str
     password_repeat: str
+    request_id: UUID | None = None
+    email: str | None = Field(default=None, max_length=254)
+    email_code: str | None = Field(default=None, max_length=32)
 
 
 class WebSessionRegisterPayload(BaseModel):

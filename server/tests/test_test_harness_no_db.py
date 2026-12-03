@@ -710,7 +710,8 @@ def test_full_cleanup_profile_preserves_current_table_scope():
 
 def test_registry_cleanup_profile_covers_sso_token_and_identity_authority():
     assert {"oidc_sessions", "oidc_flows", "identity_migration_candidates",
-            "confirmed_identity_bindings", "ui_tokens", "ui_users"} <= set(
+            "confirmed_identity_bindings", "ui_tokens", "ui_users", "mail_addresses",
+            "mail_registration_codes", "mail_deliveries"} <= set(
         test_harness.CLEANUP_TABLES_BY_PROFILE["registry_access"])
 
 

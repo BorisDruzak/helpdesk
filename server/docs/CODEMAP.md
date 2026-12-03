@@ -848,7 +848,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
 - `server/web_api/session_handlers.py` projects registration capabilities and the
   bounded public `GET /api/web/session/registration-options` schema/department
   list; `POST /api/web/session/register-requester` completes requester signup.
-  `POST /api/web/session/registration-mail-code` starts optional mailbox proof.
+  `POST /api/web/session/registration-mail-code` starts mandatory mailbox proof
+  for both public local-account creation routes.
   Neither route grants caller-selected roles, profiles or device bindings.
 - `server/auth/requester_registration.py` owns transliteration, concurrent login
   allocation and atomic account/own-profile creation through the canonical

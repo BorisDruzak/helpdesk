@@ -125,15 +125,17 @@ export async function registerWebSessionAccount(input: {
   login: string;
   password: string;
   passwordRepeat: string;
+  requestId: string;
+  email: string;
+  emailCode: string;
 }): Promise<WebSessionRegisterResult> {
-  const body: {
-    login: string;
-    password: string;
-    password_repeat: string;
-  } = {
+  const body = {
     login: input.login,
     password: input.password,
-    password_repeat: input.passwordRepeat
+    password_repeat: input.passwordRepeat,
+    request_id: input.requestId,
+    email: input.email,
+    email_code: input.emailCode,
   };
 
   const response = await fetch("/api/web/session/register", {

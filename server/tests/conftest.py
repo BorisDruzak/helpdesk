@@ -1815,6 +1815,10 @@ CLEANUP_TABLES_BY_PROFILE = {
         "tickets",
     ),
     "registry_access": _cleanup_profile_subset(
+        "mail_deliveries",
+        "mail_links",
+        "mail_registration_codes",
+        "mail_addresses",
         "oidc_sessions",
         "oidc_flows",
         "identity_migration_candidates",

@@ -28,6 +28,10 @@ class RegistrationConflict(ValueError):
     pass
 
 
+class RegistrationEmailRequired(ValueError):
+    pass
+
+
 def clean_registration_name(value: str, *, optional: bool = False) -> str:
     name = " ".join(unicodedata.normalize("NFC", str(value or "")).split())
     if (not name and optional):
@@ -72,7 +76,7 @@ async def register_requester(session, payload: dict) -> dict:
     material = {**profile, "inventory_employee_selected": True} if inventory_selected else profile
     email = normalize_address(payload.get("email"))
     if payload.get("email") and email is None:
-        raise InvalidRegistrationCode
+        raise RegistrationEmailRequired
     notifications = payload.get("email_notifications") is True
     if email:
         material = {**material, "verified_email": email, "email_notifications": notifications}
@@ -94,7 +98,9 @@ async def register_requester(session, payload: dict) -> dict:
                 or not verify_password(password, user.password_hash)):
             raise RegistrationConflict("Не удалось продолжить регистрацию. Используйте вход в существующий аккаунт.")
         return {"user_login": receipt.user_login, "actor_role": "user", "profile_complete": True, "replayed": True}
-    challenge = await check_code(session, request_id, email, payload.get("email_code")) if email else None
+    if not email:
+        raise RegistrationEmailRequired
+    challenge = await check_code(session, request_id, email, payload.get("email_code"))
     invitation = None
     if digest is not None:
         try:
@@ -133,7 +139,7 @@ async def register_requester(session, payload: dict) -> dict:
                 **(person.metadata_json or {}),
                 "inventory_registration_selection": {"full_name": person.full_name, "department_id": person.department_id},
             }
-        if challenge and not await confirm_registration_address(session, challenge, login, notifications):
+        if not await confirm_registration_address(session, challenge, login, notifications):
             raise RegistrationConflict("Не удалось подтвердить адрес для этого аккаунта. Укажите другой адрес.")
         session.add(WebRequesterRegistration(request_id=request_id, user_login=login,
             person_id=person_id, profile_fingerprint=fingerprint))
