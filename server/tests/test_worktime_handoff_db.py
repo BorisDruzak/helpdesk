@@ -11,6 +11,7 @@ import config
 from app.db.models import RegistryDepartment, RegistryPerson, RegistryPersonIdentity, UiToken, UiUser
 from auth.requester_registration import register_requester
 from auth.worktime_handoff import HandoffError, WorktimeHandoffService, pkce_challenge
+from tests.test_requester_registration_db import seed_mail_contact
 
 pytestmark=[pytest.mark.asyncio,pytest.mark.db_cleanup('registry_access')]
 CALLBACK='https://endpoint-staging.sosnadmin.local/auth/worktime/helpdesk/callback'
@@ -25,7 +26,8 @@ async def seeded(test_engine,monkeypatch):
     async with maker.begin() as session:
         department=str(uuid.uuid4());session.add(RegistryDepartment(department_id=department,name='Handoff isolated fixture',status='active',source='test',metadata_json={}))
         await session.flush()
-        signup=await register_requester(session,{'request_id':str(uuid.uuid4()),'first_name':'Тест','last_name':'Переход','department_id':department,'phone':'0000','password':'Synthetic-handoff-fixture-43!','password_repeat':'Synthetic-handoff-fixture-43!'})
+        contact = await seed_mail_contact(session, str(uuid.uuid4()))
+        signup=await register_requester(session,{**contact,'first_name':'Тест','last_name':'Переход','department_id':department,'phone':'0000','password':'Synthetic-handoff-fixture-43!','password_repeat':'Synthetic-handoff-fixture-43!'})
         session.add(UiToken(token_hash=digest,token_prefix=raw[:8],user_login=signup['user_login'],actor_role='user',auth_method='password',expires_at=datetime.now(timezone.utc)+timedelta(hours=2)))
     return maker,digest,signup['user_login']
 

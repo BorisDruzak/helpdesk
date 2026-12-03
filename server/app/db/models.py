@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import Mapped, mapped_column
 import sqlalchemy as sa
 from app.db.base import Base
+from mail_service.models import MailAddress, MailDelivery, MailLink  # noqa: F401
 from app.db.vk_teams_models import (  # noqa: F401
     VkTeamsAccountLink, VkTeamsActivity, VkTeamsBotState, VkTeamsBrowserSession, VkTeamsLoginIntent,
 )

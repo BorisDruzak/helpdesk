@@ -14,6 +14,8 @@ from auth.inventory_invitation import (
     InventoryInviteError, consume_inventory_invite, invite_digest, validate_inventory_invite,
 )
 from auth.password_service import hash_password, validate_password_policy, verify_password
+from mail_service.config import normalize_address
+from mail_service.registration import InvalidRegistrationCode, check_code, confirm_registration_address
 from requester.identity_service import RequesterIdentityResolver, RequesterProfileValidationError
 
 _RUSSIAN = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя", (
@@ -23,6 +25,10 @@ _NAME = re.compile(r"^[A-Za-zА-Яа-яЁё]+(?:[ -][A-Za-zА-Яа-яЁё]+)*$")
 
 
 class RegistrationConflict(ValueError):
+    pass
+
+
+class RegistrationEmailRequired(ValueError):
     pass
 
 
@@ -67,13 +73,19 @@ async def register_requester(session, payload: dict) -> dict:
     if len(profile["full_name"]) > 240:
         raise ValueError("ФИО должно содержать не более 240 символов.")
     material = profile
+    email = normalize_address(payload.get("email"))
+    if payload.get("email") and email is None:
+        raise RegistrationEmailRequired
+    notifications = payload.get("email_notifications") is True
+    if email:
+        material = {**material, "verified_email": email, "email_notifications": notifications}
     digest = None
     if code := payload.get("inventory_invite_code"):
         try:
             digest = invite_digest(code)
         except InventoryInviteError as exc:
             raise RegistrationConflict(str(exc)) from exc
-        material = {**profile, "inventory_invitation": digest}
+        material = {**material, "inventory_invitation": digest}
     fingerprint = hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key("requester-signup-request:" + request_id)})
     receipt = await session.get(WebRequesterRegistration, request_id)
@@ -85,6 +97,9 @@ async def register_requester(session, payload: dict) -> dict:
                 or not verify_password(password, user.password_hash)):
             raise RegistrationConflict("Не удалось продолжить регистрацию. Используйте вход в существующий аккаунт.")
         return {"user_login": receipt.user_login, "actor_role": "user", "profile_complete": True, "replayed": True}
+    if not email:
+        raise RegistrationEmailRequired
+    challenge = await check_code(session, request_id, email, payload.get("email_code"))
     invitation = None
     if digest is not None:
         try:
@@ -116,6 +131,8 @@ async def register_requester(session, payload: dict) -> dict:
             raise RequesterProfileValidationError("Заполните обязательные поля профиля.")
         if invitation is not None:
             await consume_inventory_invite(session, invitation, result["profile"]["person_id"], login)
+        if not await confirm_registration_address(session, challenge, login, notifications):
+            raise RegistrationConflict("Не удалось подтвердить адрес для этого аккаунта. Укажите другой адрес.")
         session.add(WebRequesterRegistration(request_id=request_id, user_login=login,
             person_id=result["profile"]["person_id"], profile_fingerprint=fingerprint))
         await session.flush()

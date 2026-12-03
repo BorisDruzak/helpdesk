@@ -202,6 +202,18 @@ async def on_startup(app: web.Application):
                 dispatcher = WebPushDispatcher(push_config)
                 dispatcher.start()
                 app["web_push_dispatcher"] = dispatcher
+            from mail_service.config import load_config as load_mail_config
+            from web_api.mail_handlers import CONFIG_KEY as MAIL_CONFIG_KEY
+            try:
+                mail_config = load_mail_config()
+                if mail_config is not None:
+                    from mail_service.worker import MailWorker
+                    mail_worker = MailWorker(mail_config, get_session_maker())
+                    mail_worker.start()
+                    app["mail_worker"] = mail_worker
+                    app[MAIL_CONFIG_KEY] = mail_config
+            except Exception:
+                logger.error("Koordinata mail could not start")
             from app.db.engine import get_engine
             from vk_teams.config import SETTINGS_KEY, load_settings
             from vk_teams.runner import RUNNER_KEY, VkTeamsRunner
@@ -351,6 +363,8 @@ async def on_cleanup(app: web.Application):
             await refresh_task
         except asyncio.CancelledError:
             pass
+    if "mail_worker" in app:
+        await app["mail_worker"].stop()
     if "web_push_dispatcher" in app:
         await app["web_push_dispatcher"].stop()
     from vk_teams.runner import RUNNER_KEY

@@ -279,7 +279,7 @@ class AuthTokensRepo:
 
         count = int(result.rowcount or 0)
         if count:
-            logger.info(f"[AuthTokensRepo] Revoked {count} active UI token(s): user_login={login}")
+            logger.info(f"[AuthTokensRepo] Revoked {count} active UI token(s)")
         return count
     
     async def get_ui_token_by_user(self, user_login: str) -> Optional[UiToken]:

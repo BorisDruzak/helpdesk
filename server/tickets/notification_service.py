@@ -249,6 +249,11 @@ async def notify_ticket_event(
         event_policy,
         channel_provider=channel_provider,
     )
+    if event_type == "status_changed" and channel_provider is None:
+        from mail_service.config import ticket_mail_enabled
+
+        if ticket_mail_enabled():
+            external_channel_actions = [action for action in external_channel_actions if action.channel != "email"]
     vk_enqueue = None
     if session := getattr(ticket_repo, "session", None):
         from vk_teams.config import is_enabled

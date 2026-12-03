@@ -1055,6 +1055,11 @@ async def _persist_and_initialize_ticket(
             ticket = await ticket_repo.get_ticket(ticket_id)
             custom_fields = computed_custom_fields
 
+    from mail_service.config import ticket_mail_enabled
+    if ticket_mail_enabled():
+        from mail_service.ticket_events import enqueue_ticket_mail
+        await enqueue_ticket_mail(session, ticket, "ticket_created", ticket_id)
+
     initial_message_id: Optional[str] = None
     initial_message_text = (initial_message_text if initial_message_text is not None else description).strip()
     if initial_message_text:

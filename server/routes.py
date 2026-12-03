@@ -271,6 +271,10 @@ from web_api.endpoint_tool_handlers import (
     handle_tool_catalog, handle_tool_run_create, handle_tool_run_get, handle_tool_runs_list,
     handle_tool_batch_create, handle_tool_batch_get, handle_tool_attach,
 )
+from web_api.mail_handlers import (
+    handle_mail_confirm, handle_mail_recovery_request, handle_mail_reset,
+    handle_mail_settings, handle_registration_mail_code, handle_update_mail_settings,
+)
 from web_api.session_handlers import (
     handle_web_session_login,
     handle_web_session_logout,
@@ -628,6 +632,12 @@ def setup_routes(app: web.Application) -> None:
         web.delete('/api/web/session/vk-teams/link', handle_vk_teams_link),
         web.get('/api/web/admin/vk-teams', handle_vk_teams_dashboard),
         web.post('/api/web/session/password-reset-requests', handle_web_session_password_reset_request),
+        web.post('/api/web/session/mail/recovery', handle_mail_recovery_request),
+        web.post('/api/web/session/mail/confirm', handle_mail_confirm),
+        web.post('/api/web/session/mail/reset', handle_mail_reset),
+        web.post('/api/web/session/registration-mail-code', handle_registration_mail_code),
+        web.get('/api/web/profile/mail', handle_mail_settings),
+        web.post('/api/web/profile/mail', handle_update_mail_settings),
         web.post('/api/web/session/logout', handle_web_session_logout),
         web.get('/api/web/session/me', handle_web_session_me),
         web.get('/api/web/support/bootstrap', handle_web_support_bootstrap),

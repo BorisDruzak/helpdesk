@@ -70,7 +70,7 @@ for (const flow of ["password", "registration", "authenticated", "linked"] as co
         self_registration_enabled: true, sso_enabled: true, vk_teams_enabled: true,
       };
       if (pathname === "/api/web/session/registration-options") data = {
-        departments: [{ value: "it", label: "ИТ" }], profile_schema: { fields: [] },
+        departments: [{ value: "it", label: "ИТ" }], profile_schema: { fields: [] }, registration_mail_enabled: true,
       };
       if (pathname === "/api/web/session/register-requester") {
         registered = true;
@@ -135,6 +135,8 @@ for (const flow of ["password", "registration", "authenticated", "linked"] as co
       await page.getByRole("button", { name: "Продолжить", exact: true }).click();
       await page.getByLabel("Пароль", { exact: true }).fill("fixture-password-123");
       await page.getByLabel("Повторите пароль", { exact: true }).fill("fixture-password-123");
+      await page.getByLabel("Почта", { exact: true }).fill("requester@example.test");
+      await page.getByLabel("Код из письма").fill("01234567");
       await page.getByRole("button", { name: "Зарегистрироваться", exact: true }).click();
     }
     await expect(page).toHaveURL(login);

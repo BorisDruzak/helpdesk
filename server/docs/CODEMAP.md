@@ -823,6 +823,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
 - `server/web_api/session_handlers.py` projects registration capabilities and the
   bounded public `GET /api/web/session/registration-options` schema/department
   list; `POST /api/web/session/register-requester` completes requester signup.
+  `POST /api/web/session/registration-mail-code` starts mandatory mailbox proof
+  for both public local-account creation routes.
   Neither route grants caller-selected roles, profiles or device bindings.
 - `server/auth/requester_registration.py` owns transliteration, concurrent login
   allocation and atomic account/own-profile creation through the canonical
@@ -1155,6 +1157,21 @@ and paths from the existing admin handler without altering backend contracts.
 - Migration153: ephemeral code/lease tables and OIDC return_path. Browser entry
   `/app/worktime/connect` is public/self-gated; session flag wires WorktimeLink.
 - Exact protocol/rollback: `SSO_IDENTITY.md`; no new Endpoint agent contract.
+
+## Koordinata outbound email
+
+- `server/mail_service/accounts.py` owns mailbox proof, local recovery and
+  UI-session revocation. `server/web_api/mail_handlers.py` exposes
+  `/api/web/profile/mail` and the public POST routes under `/api/web/session/mail/`.
+- `server/mail_service/registration.py` issues short-lived codes and binds
+  confirmed addresses in the requester signup transaction. Migration 169 stores
+  code attempts, independently of the already deployed recovery links.
+- `server/mail_service/ticket_events.py` enqueues requester-only create, public
+  status and public support reply mail in the originating transaction. The SMTP
+  worker owns delivery and retry independently of bell, Web Push and VK Teams.
+- The login page handles mailed links and keeps the existing administrator
+  request. The requester profile owns the verified address and email opt-in.
+  See [SMTP configuration and delivery](../../docs/KOORDINATA_SMTP.md).
 
 ## Browser notifications
 

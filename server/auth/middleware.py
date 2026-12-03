@@ -56,6 +56,10 @@ AUTH_WHITELIST = {
     "/api/web/session/registration-inventory-search",
     "/api/web/session/capabilities",
     "/api/web/session/password-reset-requests",
+    "/api/web/session/mail/recovery",
+    "/api/web/session/mail/confirm",
+    "/api/web/session/mail/reset",
+    "/api/web/session/registration-mail-code",
     "/api/web/session/me",
     "/api/health",
 }

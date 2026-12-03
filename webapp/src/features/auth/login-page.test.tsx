@@ -87,3 +87,25 @@ describe("domain login entry", () => {
     expect(screen.getByRole("button", { name: "Войти" })).toBeVisible();
   });
 });
+
+it("offers email recovery alongside the existing administrator request", async () => {
+  const request = vi.fn(async (url: string) => {
+    if (url.endsWith("/capabilities")) return Response.json({
+      status: "success",
+      data: { self_registration_enabled: false, mail_recovery_enabled: true },
+    });
+    return Response.json({ status: "success", data: { accepted: true } });
+  });
+  vi.stubGlobal("fetch", request);
+  render(<MemoryRouter initialEntries={["/app/login?forgot_password=1"]}><LoginPage /></MemoryRouter>);
+
+  const mail = await screen.findByRole("button", { name: "Отправить ссылку на почту" });
+  fireEvent.change(screen.getByLabelText("Логин для восстановления"), { target: { value: "test-requester" } });
+  fireEvent.click(mail);
+  expect(await screen.findByText(/Если для этой учётной записи доступно восстановление/)).toBeVisible();
+  expect(request).toHaveBeenCalledWith("/api/web/session/mail/recovery", expect.objectContaining({ method: "POST" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Восстановить через администратора" }));
+  expect(await screen.findByText("Заявка отправлена администратору.")).toBeVisible();
+  expect(request).toHaveBeenCalledWith("/api/web/session/password-reset-requests", expect.objectContaining({ method: "POST" }));
+});
