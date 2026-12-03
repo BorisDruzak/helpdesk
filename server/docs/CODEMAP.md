@@ -52,6 +52,8 @@
   server on TCP/631. Scan-to-folder uses a separate, optional share profile. Budget
   login and incident entries use a registered host from the initial address in the
   description. The fixed DNS/TCP recipe and UI_VPN website observation share that target.
+  EIS and MAX pin their public origins and read the central WAN observation separately.
+  Exact public portal addresses can also select those recipes in generic website intake.
 
 - `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
   fixed IPv4 destination over HTTPS. It projects the route status and timestamp

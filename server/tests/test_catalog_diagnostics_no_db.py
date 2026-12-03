@@ -245,7 +245,7 @@ def test_diagnostics_preserves_independent_control_for_internal_service(scenario
     assert plan.monitor == ("services", monitor)
 
 
-@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 12)])
+@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 13)])
 def test_https_profiles_add_independent_fixed_probes(environment, count):
     baseline = build_plan(environment)
     extended = build_plan(environment, include_https_head=True)
@@ -582,13 +582,14 @@ def test_endpoint_root_response_reports_transport_without_claiming_service_healt
     ("budget_planning", "ssl.budgetplan.minfin.ru", 80, ["dns.resolve", "tcp.connect"]),
     ("budget_registration", "reg-gp.minfin.ru", 443, ["dns.resolve", "tcp.connect"]),
     ("budget_certificate", "sobi.cert.roskazna.ru", 443, ["dns.resolve", "tcp.connect"]),
+    ("eis", "www.zakupki.gov.ru", 443, ["dns.resolve", "tcp.connect"]),
+    ("max", "web.max.ru", 443, ["dns.resolve", "tcp.connect"]),
 ])
 async def test_registered_service_recipe_uses_its_own_host_and_port(
     tmp_path, monkeypatch, profile, target, number, capabilities,
 ):
     production = build_plan("production", include_https_head=True)
     pin = production["helpdesk_profiles"][profile]
-    assert f"{profile}_https" not in production["helpdesk_profiles"]
     assert profile not in build_plan("staging")["helpdesk_profiles"]
     module = next(item for item in production["modules"] if item["recipe"]["module_key"] == pin["module_key"])
     steps = module["recipe"]["steps"]
@@ -671,3 +672,54 @@ def test_budget_signature_uses_workstation_context_without_a_network_probe():
     scenario = scenario_check_plan(problem)
     assert scenario.recipe_profiles == ("software_crypto",)
     assert scenario.monitor is None
+
+
+@pytest.mark.parametrize(("source", "entry", "additional"), [
+    ("eis", "login", ("software_crypto",)),
+    ("eis", "signature", ("software_crypto",)),
+    ("eis", "error", ()),
+    ("max", "login", ()),
+    ("max", "chat", ()),
+    ("max", "file", ()),
+    ("max", "call", ("peripheral_audio", "peripheral_camera")),
+    ("max", "notify", ("software_browser",)),
+    ("max", "screen", ("peripheral_display", "peripheral_audio")),
+    ("max", "invite", ()),
+])
+def test_eis_and_max_check_their_official_portal_and_independent_wan(source, entry, additional):
+    offering, = [code for code, entries in _PROFILES.items() if entry in entries and entries[entry][1] == source]
+    problem = ticket(offering, entry)
+    problem.custom_fields["request_scenario"]["answers"] = {"request_details": "https://untrusted.invalid/"}
+    plan = scenario_check_plan(problem)
+    assert plan.recipe_profiles == ("network_control", source, *additional)
+    assert plan.monitor == ("wan", "central")
+
+
+def test_only_max_adds_https_when_eis_has_no_verified_linux_tls_profile():
+    production = build_plan("production", include_https_head=True)
+    assert {"eis", "max", "max_https"} <= production["helpdesk_profiles"].keys()
+    assert "eis_https" not in production["helpdesk_profiles"]
+    recipe = next(item["recipe"] for item in production["modules"]
+                  if item["recipe"]["module_key"] == "helpdesk.production.max.https")
+    step, = recipe["steps"]
+    assert step["capability"] == "https.head"
+    assert step["parameters"]["target"] == {"kind": "literal", "value": "web.max.ru"}
+
+
+@pytest.mark.parametrize(("address", "profile"), [
+    ("https://www.zakupki.gov.ru/", "eis"),
+    ("https://web.max.ru/", "max"),
+])
+def test_generic_website_scenario_uses_confirmed_public_portals(address, profile):
+    problem = ticket("other.map_ddc2f7fc64d8089319e2e41525142990", "business_system")
+    problem.custom_fields["request_scenario"]["answers"] = {"request_details": address}
+    plan = scenario_check_plan(problem)
+    assert plan.recipe_profiles == ("network_control", profile)
+    assert plan.monitor == ("wan", "central")
+
+
+@pytest.mark.parametrize("entry", ["group_rights", "contacts"])
+def test_max_rights_and_contacts_do_not_run_external_probes(entry):
+    offering, = [code for code, entries in _PROFILES.items() if entry in entries and entries[entry][1] == "max"]
+    plan = scenario_check_plan(ticket(offering, entry))
+    assert plan.signals == ("NONE",) and not plan.recipe_profiles and plan.monitor is None

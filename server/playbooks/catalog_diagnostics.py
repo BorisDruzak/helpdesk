@@ -88,10 +88,15 @@ _MONITORS = {
 _WAN = {
     "local": "transit:opnsense-to-openvpn-vlan50", "name_resolution": "internal-dns-entrypoint",
 }
+_PUBLIC_PORTAL_PROBES = {
+    "eis": ("www.zakupki.gov.ru", 443),
+    "max": ("web.max.ru", 443),
+}
 CATALOG_FIXED_SERVICE_HOSTS = {
     "endpoint": ("endpoint.sosnadmin.local", 443),
     "directum": ("directumserver.sosnadmin.local", 80),
     **_BUDGET_WEBSITES,
+    **_PUBLIC_PORTAL_PROBES,
 }
 CATALOG_INTERNAL_SERVICE_TCP = {
     "acti": ("192.168.100.45", 443),
@@ -112,6 +117,7 @@ CATALOG_RECIPE_TITLES = {
     "pos": "Доступность ПОС",
     "gis": "Доступность ГИСОГД",
     "mail": "Доступность веб-почты Mail",
+    "max": "Доступность веб-версии MAX",
 }
 HTTPS_RECIPE_PROFILES = frozenset(CATALOG_RECIPE_TITLES) - {"network_name_resolution"}
 CATALOG_RECIPE_TITLES.update({
@@ -122,6 +128,7 @@ CATALOG_RECIPE_TITLES.update({
     "registry": "Доступность Реестровой системы по TCP/443",
     "directum": "Доступность точки входа Directum",
     "cups": "Доступность сервера печати CUPS",
+    "eis": "Доступность публичного портала ЕИС",
     "budget_planning": "Доступность бюджетного планирования",
     "budget_registration": "Доступность регистрации в Электронном бюджете",
     "budget_certificate": "Доступность сервиса сертификатов Электронного бюджета",
@@ -167,7 +174,7 @@ _MEDIA_CHECKS = {
     "no_ring": ("audio",),
     "presentation": ("display",),
     "projector": ("display",),
-    "screen": ("display",),
+    "screen": ("display", "audio"),
     "softphone": ("audio",),
     "speaker": ("audio",),
     "usb": ("usb",),
@@ -180,7 +187,10 @@ _OFFICE_ENTRIES = {
     "word_merge", "excel_csv", "excel_refresh", "excel_print",
 }
 _NEXTCLOUD_OFFERING = "workplace.map_b29cc631be0e149937d0e8e1aaf6d99a"
-_SITE_PROFILES = {host: profile for profile, host in CATALOG_WEBSITE_HOSTS.items()}
+_SITE_PROFILES = {
+    **{host: profile for profile, host in CATALOG_WEBSITE_HOSTS.items()},
+    **{host: profile for profile, (host, _) in _PUBLIC_PORTAL_PROBES.items()},
+}
 _BUDGET_OFFERING = f"{_SYSTEMS}.map_07b32e23b30a9aafb0c0bb2d073c34d3"
 _BUDGET_SITE_PROFILES = {host: profile for profile, (host, _) in _BUDGET_WEBSITES.items()}
 _SITE_REPORT_FIELDS = {
@@ -273,13 +283,15 @@ def scenario_check_plan(ticket, fields=None):
     elif network and source == "webselect":
         website = _reported_site_profile(offering, entry, scenario, _SITE_PROFILES)
         recipes.extend(("network_control", website or "network_no_internet"))
-        monitor = _MONITORS[website] if website else ("wan", "central")
+        monitor = _MONITORS.get(website, ("wan", "central"))
     elif network and source == "budget":
         website = _reported_site_profile(offering, entry, scenario, _BUDGET_SITE_PROFILES)
         recipes.extend(("network_control", website or "budget"))
         monitor = _MONITORS[website] if website else ("wan", "central")
     elif network and (source in CATALOG_INTERNAL_SERVICE_TCP or source in CATALOG_FIXED_SERVICE_HOSTS):
         recipes.extend(("network_control", source))
+        if source in _PUBLIC_PORTAL_PROBES:
+            monitor = ("wan", "central")
     elif network and source not in {"none", "access", "files"}:
         recipes.append(source)
     elif network:
@@ -293,7 +305,7 @@ def scenario_check_plan(ticket, fields=None):
     if "SIGN" in signals:
         recipes.append("software_crypto")
     if "APP" in signals:
-        if offering == _BROWSER_OFFERING:
+        if offering == _BROWSER_OFFERING or (source == "max" and entry == "notify"):
             recipes.append("software_browser")
         elif ((offering == _OFFICE_OFFERING and entry in _OFFICE_ENTRIES)
               or (offering == _DIRECTUM_OFFERING and entry in {"editor", "template"})):
