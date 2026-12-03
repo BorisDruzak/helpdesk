@@ -6,6 +6,7 @@ export type WebSession = {
   worktime_portal_url?: string | null;
   worktime_handoff_enabled?: boolean;
   vk_teams_enabled?: boolean;
+  mail_recovery_enabled?: boolean;
   default_workspace: string | null;
   available_workspaces: string[];
   permissions?: string[];
@@ -55,6 +56,7 @@ export type WebSessionCapabilities = {
   sso_enabled: boolean;
   inventory_invitation_enabled?: boolean;
   vk_teams_enabled?: boolean;
+  mail_recovery_enabled?: boolean;
 };
 
 export async function fetchSessionCapabilities(): Promise<WebSessionCapabilities> {
@@ -67,7 +69,8 @@ export async function fetchSessionCapabilities(): Promise<WebSessionCapabilities
   }
   return { self_registration_enabled: payload.data.self_registration_enabled, sso_enabled: payload.data.sso_enabled === true,
     inventory_invitation_enabled: payload.data.inventory_invitation_enabled === true,
-    vk_teams_enabled: payload.data.vk_teams_enabled === true };
+    vk_teams_enabled: payload.data.vk_teams_enabled === true,
+    mail_recovery_enabled: payload.data.mail_recovery_enabled === true };
 }
 
 export async function fetchCurrentSession(): Promise<WebSession | null> {

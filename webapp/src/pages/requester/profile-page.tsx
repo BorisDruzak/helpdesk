@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
 
 import { VkTeamsProfile } from "../../features/auth/vk-teams-profile";
+import { EmailSettings } from "../../features/notifications/email-settings";
 import { updateRequesterProfile } from "../../features/requester/api";
 import {
   requesterInvalidations,
@@ -228,6 +229,7 @@ export function RequesterProfilePage() {
 
       <ProfileCompletionAlert completion={completion} />
       {(!isEditing || (mode === "setup" && !isSetupRoute)) ? <VkTeamsProfile /> : null}
+      {!isEditing && detail?.account_summary?.login ? <EmailSettings login={detail.account_summary.login} /> : null}
 
       {notice ? (
         <InlineAlert aria-live="polite" role="status" tone="success">
