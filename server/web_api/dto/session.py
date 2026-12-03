@@ -11,6 +11,7 @@ class WebSessionCapabilities(BaseModel):
     sso_enabled: bool = False
     inventory_invitation_enabled: bool | None = None
     vk_teams_enabled: bool | None = None
+    mail_recovery_enabled: bool | None = None
 
 
 class WebSessionPayload(BaseModel):

@@ -1156,6 +1156,18 @@ and paths from the existing admin handler without altering backend contracts.
   `/app/worktime/connect` is public/self-gated; session flag wires WorktimeLink.
 - Exact protocol/rollback: `SSO_IDENTITY.md`; no new Endpoint agent contract.
 
+## Koordinata outbound email
+
+- `server/mail_service/accounts.py` owns mailbox proof, local recovery and
+  UI-session revocation. `server/web_api/mail_handlers.py` exposes
+  `/api/web/profile/mail` and the public POST routes under `/api/web/session/mail/`.
+- `server/mail_service/ticket_events.py` enqueues requester-only create and
+  public status mail in the originating transaction. The SMTP worker and
+  migration 168 own delivery and retry independently of bell, Web Push and VK Teams.
+- The login page handles mailed links and keeps the existing administrator
+  request. The requester profile owns the verified address and email opt-in.
+  See [SMTP configuration and delivery](../../docs/KOORDINATA_SMTP.md).
+
 ## Browser notifications
 
 - `tickets/browser_notifications.py` projects safe bell/browser messages and

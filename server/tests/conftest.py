@@ -1300,6 +1300,9 @@ def ensure_db_ready(request):
 FULL_CLEANUP_TABLES = (
     "vk_teams_browser_sessions",
     "vk_teams_conversations",
+    "mail_deliveries",
+    "mail_links",
+    "mail_addresses",
     "vk_teams_notifications",
     "vk_teams_login_chats",
     "vk_teams_activity",
