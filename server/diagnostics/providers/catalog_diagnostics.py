@@ -21,8 +21,8 @@ from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
 from domain_ports.endpoint_tools import ToolRunRequestV1
 from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
 from playbooks.catalog_diagnostics import (
-    ACTOR_ID, CAPABILITY, CATALOG_PERIPHERAL_CHECKS, CATALOG_SOFTWARE_CHECKS, HTTPS_RECIPE_PROFILES,
-    recipe_digest, scenario_check_plan,
+    ACTOR_ID, CAPABILITY, CATALOG_INTERNAL_SERVICE_TCP, CATALOG_PERIPHERAL_CHECKS, CATALOG_SOFTWARE_CHECKS,
+    HTTPS_RECIPE_PROFILES, recipe_digest, scenario_check_plan,
 )
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
 
@@ -99,6 +99,8 @@ async def _recipe(modules, profile):
         allowed = {"software.find"}
     elif profile in CATALOG_PERIPHERAL_CHECKS:
         allowed = {"peripheral.summary"}
+    elif profile in CATALOG_INTERNAL_SERVICE_TCP:
+        allowed = {"tcp.connect"}
     else:
         allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
     if (manifest.state != "published" or manifest.module_key != module_key or manifest.version != version
@@ -116,6 +118,15 @@ async def _recipe(modules, profile):
         actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
         if actual != expected:
             raise ValueError("unexpected catalog peripheral probe")
+    if profile in CATALOG_INTERNAL_SERVICE_TCP:
+        expected = [("connect", {
+            "target": {"kind": "literal", "value": CATALOG_INTERNAL_SERVICE_TCP[profile]},
+            "port": {"kind": "literal", "value": 443},
+            "timeout_ms": {"kind": "literal", "value": 3000},
+        })]
+        actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
+        if actual != expected:
+            raise ValueError("unexpected catalog internal service probe")
     for step in manifest.recipe.steps:
         if step.capability == "service.status":
             service = step.parameters.get("service_key")

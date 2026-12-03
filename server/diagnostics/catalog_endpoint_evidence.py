@@ -31,6 +31,7 @@ _STEP_FAILURES = {
     "dns_failed": "ошибка DNS",
     "tcp_timed_out": "время ожидания соединения истекло",
     "tcp_unreachable": "соединение недоступно",
+    "network_target_disallowed": "адрес не разрешён политикой агента",
     "route_unreachable": "маршрут недоступен",
     "https_address_disallowed": "адрес, полученный по DNS, недоступен по политике диагностики",
     "tls_timed_out": "истекло время ожидания TLS",

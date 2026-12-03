@@ -124,6 +124,7 @@ def test_agent_network_evidence_distinguishes_observed_failure_from_unexecuted_s
 @pytest.mark.parametrize(("capability", "code", "expected"), [
     ("dns.resolve", "dns_not_found", "имя не разрешилось"),
     ("tcp.connect", "tcp_unreachable", "соединение недоступно"),
+    ("tcp.connect", "network_target_disallowed", "адрес не разрешён политикой агента"),
     ("https.head", "tls_certificate_invalid", "сертификат не прошёл проверку"),
     ("https.head", "http_timed_out", "TLS проверен"),
 ])
@@ -211,6 +212,39 @@ def test_staging_recipes_have_one_fixed_target_and_no_inputs():
     assert not set(plan["target_hostnames"]) & set(production["target_hostnames"])
 
 
+@pytest.mark.parametrize(("profile", "target"), [("acti", "192.168.100.45"), ("registry", "192.168.100.12")])
+def test_internal_services_use_fixed_tcp_recipes_only_in_production(profile, target):
+    production = build_plan("production", include_https_head=True)
+    assert target in production["target_ipv4_addresses"] and target not in production["target_hostnames"]
+    pin = production["helpdesk_profiles"][profile]
+    recipe = next(item["recipe"] for item in production["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    assert not recipe["inputs"]
+    assert recipe["steps"] == [{
+        "step_id": "connect", "capability": "tcp.connect",
+        "parameters": {
+            "target": {"kind": "literal", "value": target},
+            "port": {"kind": "literal", "value": 443},
+            "timeout_ms": {"kind": "literal", "value": 3000},
+        },
+    }]
+    assert f"{profile}_https" not in production["helpdesk_profiles"]
+    assert profile not in build_plan("staging")["helpdesk_profiles"]
+
+
+@pytest.mark.parametrize(("scenario_key", "entry", "profile", "monitor"), [
+    ("monitored_acti", "document", "acti", "role:acti"),
+    ("monitored_registry_engine", "record", "registry", "registry-engine-health"),
+])
+def test_diagnostics_preserves_independent_control_for_internal_service(scenario_key, entry, profile, monitor):
+    from hashlib import sha256
+
+    _, service, _, _ = next(item for item in NEW_SERVICE_ENTRIES if item[0] == scenario_key)
+    offering = f"{service}.map_{sha256(scenario_key.encode()).hexdigest()[:32]}"
+    plan = scenario_check_plan(ticket(offering, entry))
+    assert {"network_control", profile} <= set(plan.recipe_profiles)
+    assert plan.monitor == ("services", monitor)
+
+
 @pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 11)])
 def test_https_profiles_add_independent_fixed_probes(environment, count):
     baseline = build_plan(environment)
@@ -257,6 +291,32 @@ def test_known_software_profile_comes_from_confirmed_scenario(offering, entry, p
     assert profile in scenario_check_plan(ticket(offering, entry)).recipe_profiles
     unknown_program = ticket("workplace.map_16997ef09ff8c1847bf72e7b6f1501ca", "install")
     assert not any(key.startswith("software_") for key in scenario_check_plan(unknown_program).recipe_profiles)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("field", "substitute"), [
+    ("target", "192.0.2.1"),
+    ("port", 8443),
+])
+async def test_fixed_internal_service_rejects_other_targets_even_if_pinned(tmp_path, monkeypatch, field, substitute):
+    profile = "acti"
+    plan = build_plan("production")
+    pin = plan["helpdesk_profiles"][profile]
+    pin_file = tmp_path / "profiles.json"
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", str(pin_file))
+    module = next(item for item in plan["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    manifest = ModuleVersionViewV1.model_validate({**module, "module_key": pin["module_key"], "state": "published"})
+    port = SimpleNamespace(read_module_version=AsyncMock(return_value=manifest))
+    pin_file.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    assert (await _recipe(port, profile)).recipe == manifest.recipe
+
+    module["recipe"]["steps"][0]["parameters"][field]["value"] = substitute
+    manifest = ModuleVersionViewV1.model_validate({**module, "module_key": pin["module_key"], "state": "published"})
+    pin["recipe_sha256"] = recipe_digest(manifest.recipe)
+    pin_file.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    port.read_module_version.return_value = manifest
+    with pytest.raises(ValueError, match="unexpected catalog internal service probe"):
+        await _recipe(port, profile)
 
 
 @pytest.mark.asyncio
@@ -366,6 +426,10 @@ async def test_print_recipe_rejects_another_service_even_if_its_digest_matches(t
     (("acti",), ("acti", "network_control", "network_control_https"),
      ("acti", "network_control", "network_control_https"), ("acti",), False),
     (("acti",), (), ("acti", "network_control", "network_control_https"), (), True),
+    (("network_control", "registry"), ("network_control", "network_control_https"),
+     ("network_control", "registry", "network_control_https"), ("network_control", "network_control_https"), True),
+    (("network_control", "registry"), ("network_control", "registry"),
+     ("network_control", "registry", "network_control_https"), ("network_control", "registry"), False),
     (("network_no_internet", "network_control"), ("network_control",),
      ("network_no_internet", "network_control", "network_no_internet_https", "network_control_https"),
      ("network_control",), True),

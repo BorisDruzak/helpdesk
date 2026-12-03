@@ -82,6 +82,10 @@ _MONITORS = {
 _WAN = {
     "local": "transit:opnsense-to-openvpn-vlan50", "name_resolution": "internal-dns-entrypoint",
 }
+CATALOG_INTERNAL_SERVICE_TCP = {
+    "acti": "192.168.100.45",
+    "registry": "192.168.100.12",
+}
 CATALOG_RECIPE_TITLES = {
     "network_control": "Внутренний контрольный адрес Helpdesk",
     "network_local": "Внутренний доступ к Helpdesk",
@@ -99,6 +103,10 @@ CATALOG_RECIPE_TITLES = {
 HTTPS_RECIPE_PROFILES = frozenset(CATALOG_RECIPE_TITLES) - {"network_name_resolution"}
 CATALOG_RECIPE_TITLES.update({
     f"{key}_https": f"{CATALOG_RECIPE_TITLES[key]} (HTTPS)" for key in HTTPS_RECIPE_PROFILES
+})
+CATALOG_RECIPE_TITLES.update({
+    "acti": "Доступность ACTI по TCP/443",
+    "registry": "Доступность Реестровой системы по TCP/443",
 })
 CATALOG_RECIPE_TITLES["printer"] = "Служба и очередь печати на рабочем месте"
 CATALOG_RECIPE_TITLES.update({
@@ -236,6 +244,8 @@ def scenario_check_plan(ticket, fields=None):
         website = _reported_site_profile(offering, entry, scenario)
         recipes.extend(("network_control", website or "network_no_internet"))
         monitor = _MONITORS[website] if website else ("wan", "central")
+    elif network and source in CATALOG_INTERNAL_SERVICE_TCP:
+        recipes.extend(("network_control", source))
     elif network and source not in {"none", "access", "files"}:
         recipes.append(source)
     elif network:

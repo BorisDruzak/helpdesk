@@ -10,8 +10,8 @@ sys.path.insert(0, str(ROOT / "server"))
 
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
 from playbooks.catalog_diagnostics import (
-    CATALOG_PERIPHERAL_CHECKS, CATALOG_RECIPE_TITLES, CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS,
-    HTTPS_RECIPE_PROFILES, recipe_digest,
+    CATALOG_INTERNAL_SERVICE_TCP, CATALOG_PERIPHERAL_CHECKS, CATALOG_RECIPE_TITLES,
+    CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS, HTTPS_RECIPE_PROFILES, recipe_digest,
 )
 
 
@@ -38,6 +38,7 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
     specs = {profile: host for profile in _INTERNAL_CHECKS}
     if not staging:
         specs.update(_PUBLIC_TARGETS)
+        specs.update(CATALOG_INTERNAL_SERVICE_TCP)
     if include_https_head:
         specs.update({f"{profile}_https": target for profile, target in specs.items()
                       if profile in HTTPS_RECIPE_PROFILES})
@@ -61,6 +62,8 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
         elif profile in CATALOG_PERIPHERAL_CHECKS:
             kind = CATALOG_PERIPHERAL_CHECKS[profile]
             steps = [_step(kind, "peripheral.summary", kind=kind)]
+        elif profile in CATALOG_INTERNAL_SERVICE_TCP:
+            steps = [_step("connect", "tcp.connect", target=target, port=443, timeout_ms=3000)]
         elif profile.endswith("_https"):
             steps = [_step("head", "https.head", target=target, timeout_ms=5000)]
         else:
@@ -78,7 +81,11 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
         "environment": environment,
         "modules": modules,
         "helpdesk_profiles": bindings,
-        "target_hostnames": sorted({target for target in specs.values() if target is not None}),
+        "target_hostnames": sorted({
+            target for profile, target in specs.items()
+            if target is not None and profile not in CATALOG_INTERNAL_SERVICE_TCP
+        }),
+        "target_ipv4_addresses": sorted(CATALOG_INTERNAL_SERVICE_TCP.values()) if not staging else [],
     }
 
 

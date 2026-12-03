@@ -41,6 +41,8 @@
   `scripts/plan_catalog_agent_network_recipes.py` prepares bounded network,
   print, peripheral inventory and known software recipes for Endpoint release and pinned
   Helpdesk profile bindings.
+  The ACTI and Registry Engine production profiles pin a literal TCP/443 target and
+  retain an independent Helpdesk control probe. The staging plan keeps its own target.
   `deploy/helpdesk_ui_vpn_observations/` packages the separate UI_VPN-side
   snapshot exporter and scoped HTTPS listener. The Helpdesk monitor connector
   reads the fixed service and website views.
