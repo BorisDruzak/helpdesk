@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "server"))
 
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
 from playbooks.catalog_diagnostics import (
-    CATALOG_INTERNAL_SERVICE_TCP, CATALOG_PERIPHERAL_CHECKS, CATALOG_RECIPE_TITLES,
+    CATALOG_INTERNAL_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP, CATALOG_PERIPHERAL_CHECKS, CATALOG_RECIPE_TITLES,
     CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS, HTTPS_RECIPE_PROFILES, recipe_digest,
 )
 
@@ -39,6 +39,7 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
     if not staging:
         specs.update(_PUBLIC_TARGETS)
         specs.update(CATALOG_INTERNAL_SERVICE_TCP)
+        specs.update(CATALOG_INTERNAL_SERVICE_HOSTS)
     if include_https_head:
         specs.update({f"{profile}_https": target for profile, target in specs.items()
                       if profile in HTTPS_RECIPE_PROFILES})

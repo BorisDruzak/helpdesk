@@ -82,6 +82,9 @@ _MONITORS = {
 _WAN = {
     "local": "transit:opnsense-to-openvpn-vlan50", "name_resolution": "internal-dns-entrypoint",
 }
+CATALOG_INTERNAL_SERVICE_HOSTS = {
+    "endpoint": "endpoint.sosnadmin.local",
+}
 CATALOG_INTERNAL_SERVICE_TCP = {
     "acti": "192.168.100.45",
     "registry": "192.168.100.12",
@@ -94,6 +97,7 @@ CATALOG_RECIPE_TITLES = {
     "network_no_internet": "Внешний контрольный сайт",
     "network_slow": "Доступ до внешнего контрольного сайта",
     "helpdesk": "Доступность Helpdesk",
+    "endpoint": "Доступность Endpoint Platform",
     "gos": "Доступность Госуслуг",
     "frgu": "Доступность ФРГУ",
     "pos": "Доступность ПОС",
@@ -244,7 +248,7 @@ def scenario_check_plan(ticket, fields=None):
         website = _reported_site_profile(offering, entry, scenario)
         recipes.extend(("network_control", website or "network_no_internet"))
         monitor = _MONITORS[website] if website else ("wan", "central")
-    elif network and source in CATALOG_INTERNAL_SERVICE_TCP:
+    elif network and (source in CATALOG_INTERNAL_SERVICE_TCP or source in CATALOG_INTERNAL_SERVICE_HOSTS):
         recipes.extend(("network_control", source))
     elif network and source not in {"none", "access", "files"}:
         recipes.append(source)

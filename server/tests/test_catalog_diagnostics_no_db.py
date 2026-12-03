@@ -245,7 +245,7 @@ def test_diagnostics_preserves_independent_control_for_internal_service(scenario
     assert plan.monitor == ("services", monitor)
 
 
-@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 11)])
+@pytest.mark.parametrize(("environment", "count"), [("staging", 4), ("production", 12)])
 def test_https_profiles_add_independent_fixed_probes(environment, count):
     baseline = build_plan(environment)
     extended = build_plan(environment, include_https_head=True)
@@ -492,3 +492,81 @@ async def test_both_providers_can_fail_without_losing_diagnostic_result():
     results = await run_sources(endpoint, vpn)
     assert [status for status, _ in results] == ["unavailable", "unavailable"]
     assert "provider raw error" not in repr(results)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["endpoint", "endpoint_https"])
+async def test_endpoint_service_uses_its_verified_origin(tmp_path, monkeypatch, profile):
+    production = build_plan("production", include_https_head=True)
+    pin = production["helpdesk_profiles"][profile]
+    assert profile not in build_plan("staging", include_https_head=True)["helpdesk_profiles"]
+    module = next(item for item in production["modules"] if item["recipe"]["module_key"] == pin["module_key"])
+    assert [step["capability"] for step in module["recipe"]["steps"]] == (
+        ["https.head"] if profile.endswith("_https") else ["dns.resolve", "tcp.connect"]
+    )
+    for step in module["recipe"]["steps"]:
+        assert step["parameters"]["target"] == {"kind": "literal", "value": "endpoint.sosnadmin.local"}
+    assert not module["recipe"]["inputs"]
+
+    profiles = tmp_path / "profiles.json"
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_RECIPES_FILE", str(profiles))
+    profiles.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    module["module_key"], module["state"] = pin["module_key"], "published"
+    port = SimpleNamespace(read_module_version=AsyncMock(return_value=ModuleVersionViewV1.model_validate(module)))
+    assert (await _recipe(port, profile)).recipe == port.read_module_version.return_value.recipe
+
+    module["recipe"]["steps"][0]["parameters"]["target"]["value"] = "helpdesk.sosnadmin.local"
+    port.read_module_version.return_value = ModuleVersionViewV1.model_validate(module)
+    pin["recipe_sha256"] = recipe_digest(port.read_module_version.return_value.recipe)
+    profiles.write_text(json.dumps({profile: pin}), encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpected catalog internal service probe"):
+        await _recipe(port, profile)
+
+
+def test_endpoint_service_keeps_the_helpdesk_control_and_vpn_observation():
+    entry, = [(code, entry) for code, entries in _PROFILES.items() for entry, config in entries.items()
+              if entry == "cant_open" and config[1] == "endpoint"]
+    plan = scenario_check_plan(ticket(*entry))
+    assert plan.recipe_profiles == ("network_control", "endpoint")
+    assert plan.monitor == ("services", "endpoint-platform-health")
+
+
+@pytest.mark.asyncio
+async def test_ui_vpn_warning_is_preserved_in_operator_evidence_without_agent(monkeypatch):
+    from contextlib import asynccontextmanager
+    import config
+
+    @asynccontextmanager
+    async def session():
+        yield SimpleNamespace(get=AsyncMock(return_value=ticket()))
+
+    monkeypatch.setattr(config, "REQUEST_SCENARIO_DIAGNOSTICS_ENABLED", True)
+    monkeypatch.setattr(catalog_diagnostics, "get_session_maker", lambda: session)
+    monkeypatch.setattr(catalog_diagnostics, "_queue_endpoint", AsyncMock(return_value=("skipped", "No agent")))
+    monitor = AsyncMock(return_value=("warning", "Registered monitor requires attention"))
+    monkeypatch.setattr(catalog_diagnostics, "read_ui_vpn_monitor", monitor)
+    result = await catalog_diagnostics.run_catalog_diagnostics(
+        actor=SimpleNamespace(actor_id=catalog_diagnostics.ACTOR_ID, actor_role="system"),
+        ticket_id="test-ticket",
+    )
+    assert result["status"] == "success"
+    assert result["diagnostic_status"] == result["evidence_preview"]["status"] == "warning"
+    assert result["output"]["endpoint"]["status"] == "skipped"
+    assert result["output"]["ui_vpn"]["status"] == "warning"
+    monitor.assert_awaited_once_with(("wan", "central"))
+
+@pytest.mark.parametrize(("module_key", "http_status", "expected"), [
+    ("helpdesk.production.endpoint.https", 404, "info"),
+    ("helpdesk.production.endpoint.https", 502, "warning"),
+    ("helpdesk.production.gos.https", 404, "warning"),
+])
+def test_endpoint_root_response_reports_transport_without_claiming_service_health(module_key, http_status, expected):
+    run = SimpleNamespace(request=SimpleNamespace(kind="module", module_key=module_key))
+    projection = SimpleNamespace(status="succeeded", safe_result={"steps": [
+        {"capability": "https.head", "status": "succeeded", "safe_result": {
+            "status": "succeeded", "tls_verified": True, "http_status": http_status,
+        }},
+    ]})
+    status, summary = _summarize(run, projection)
+    assert status == expected
+    assert f"HTTP {http_status}" in summary
+    assert ("корневой адрес" in summary) == (expected == "info")

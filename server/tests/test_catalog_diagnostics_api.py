@@ -20,7 +20,7 @@ OPERATOR = {"Authorization": "Bearer test-ui-admin-token"}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("endpoint_fails", "vpn_fails"), [(True, False), (False, True), (True, True)])
+@pytest.mark.parametrize(("endpoint_fails", "vpn_fails"), [(True, False), (False, True), (True, True), (False, False)])
 async def test_source_failure_keeps_create_message_and_status_usable(
     test_client_light, test_engine, monkeypatch, endpoint_fails, vpn_fails,
 ):
@@ -32,7 +32,7 @@ async def test_source_failure_keeps_create_message_and_status_usable(
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
     monkeypatch.setattr(catalog_diagnostics, "get_session_maker", lambda: sessions)
     endpoint = AsyncMock(side_effect=TimeoutError) if endpoint_fails else AsyncMock(return_value=("queued", "Wait for agent"))
-    vpn = AsyncMock(side_effect=PermissionError) if vpn_fails else AsyncMock(return_value=("ok", "UI_VPN confirmed"))
+    vpn = AsyncMock(side_effect=PermissionError) if vpn_fails else AsyncMock(return_value=("warning", "Registered monitor requires attention"))
     monkeypatch.setattr(catalog_diagnostics, "_queue_endpoint", endpoint)
     monkeypatch.setattr(catalog_diagnostics, "read_ui_vpn_monitor", vpn)
     async with sessions() as session, session.begin():
@@ -100,9 +100,16 @@ async def test_source_failure_keeps_create_message_and_status_usable(
         assert evidence is not None
         checks = evidence.normalized_payload["result"]["output"]
         assert checks["endpoint"]["status"] == ("unavailable" if endpoint_fails else "queued")
-        assert checks["ui_vpn"]["status"] == ("unavailable" if vpn_fails else "ok")
+        assert checks["ui_vpn"]["status"] == ("unavailable" if vpn_fails else "warning")
 
-    assert (await test_client_light.get(f"/api/web/support/tickets/{ticket_id}", headers=OPERATOR)).status == 200
+    support_url = f"/api/web/support/tickets/{ticket_id}"
+    assert (await test_client_light.get(support_url, headers=OPERATOR)).status == 200
+    response = await test_client_light.get(support_url + "/diagnostics/evidence", headers=OPERATOR)
+    assert response.status == 200, await response.text()
+    item, = [row for row in (await response.json())["evidence"] if row["kind"] == "catalog.diagnostics"]
+    assert item["status"] == "warning"
+    if not vpn_fails:
+        assert "Registered monitor requires attention" in item["summary"]
     response = await test_client_light.post(f"/api/web/requester/tickets/{ticket_id}/message", headers=OWNER,
                                             json={"text": "The issue persists"})
     assert response.status in {200, 201}, await response.text()

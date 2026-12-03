@@ -42,7 +42,9 @@
   print, peripheral inventory and known software recipes for Endpoint release and pinned
   Helpdesk profile bindings.
   The ACTI and Registry Engine production profiles pin a literal TCP/443 target and
-  retain an independent Helpdesk control probe. The staging plan keeps its own target.
+  retain an independent Helpdesk control probe. The Endpoint Platform profile pins its
+  DNS, TCP/443 and HTTPS origin and retains the same independent control probe. The staging
+  plan keeps its own target. UI_VPN warnings retain warning severity in ticket evidence.
   `deploy/helpdesk_ui_vpn_observations/` packages the separate UI_VPN-side
   snapshot exporter and scoped HTTPS listener. The Helpdesk monitor connector
   reads the fixed service and website views.

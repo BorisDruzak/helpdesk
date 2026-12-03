@@ -21,7 +21,8 @@ from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
 from domain_ports.endpoint_tools import ToolRunRequestV1
 from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
 from playbooks.catalog_diagnostics import (
-    ACTOR_ID, CAPABILITY, CATALOG_INTERNAL_SERVICE_TCP, CATALOG_PERIPHERAL_CHECKS, CATALOG_SOFTWARE_CHECKS,
+    ACTOR_ID, CAPABILITY, CATALOG_INTERNAL_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP,
+    CATALOG_PERIPHERAL_CHECKS, CATALOG_SOFTWARE_CHECKS,
     HTTPS_RECIPE_PROFILES, recipe_digest, scenario_check_plan,
 )
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
@@ -93,7 +94,8 @@ async def _recipe(modules, profile):
     manifest = await modules.read_module_version(module_key, version)
     if not isinstance(manifest, ModuleVersionViewV1):
         raise ValueError("catalog recipe unavailable")
-    if profile.removesuffix("_https") in HTTPS_RECIPE_PROFILES and profile.endswith("_https"):
+    base_profile = profile.removesuffix("_https")
+    if profile != base_profile and base_profile in HTTPS_RECIPE_PROFILES:
         allowed = {"https.head"}
     elif profile in CATALOG_SOFTWARE_CHECKS:
         allowed = {"software.find"}
@@ -101,6 +103,8 @@ async def _recipe(modules, profile):
         allowed = {"peripheral.summary"}
     elif profile in CATALOG_INTERNAL_SERVICE_TCP:
         allowed = {"tcp.connect"}
+    elif profile in CATALOG_INTERNAL_SERVICE_HOSTS:
+        allowed = {"dns.resolve", "tcp.connect"}
     else:
         allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
     if (manifest.state != "published" or manifest.module_key != module_key or manifest.version != version
@@ -127,6 +131,19 @@ async def _recipe(modules, profile):
         actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
         if actual != expected:
             raise ValueError("unexpected catalog internal service probe")
+    service_host = CATALOG_INTERNAL_SERVICE_HOSTS.get(base_profile)
+    if service_host is not None:
+        expected_capabilities = ("https.head",) if profile != base_profile else ("dns.resolve", "tcp.connect")
+        if tuple(step.capability for step in manifest.recipe.steps) != expected_capabilities:
+            raise ValueError("unexpected catalog internal service probe")
+        for step in manifest.recipe.steps:
+            target = step.parameters.get("target")
+            if target is None or target.kind != "literal" or target.value != service_host:
+                raise ValueError("unexpected catalog internal service probe")
+            if step.capability == "tcp.connect":
+                port = step.parameters.get("port")
+                if port is None or port.kind != "literal" or port.value != 443:
+                    raise ValueError("unexpected catalog internal service probe")
     for step in manifest.recipe.steps:
         if step.capability == "service.status":
             service = step.parameters.get("service_key")
@@ -230,16 +247,17 @@ async def run_catalog_diagnostics(**kwargs):
                "ui_vpn": {"status": vpn[0], "summary": vpn[1]}}
     summary = f"Endpoint Agent — {endpoint[1]} {vpn[1]}"
     source_id = f"{CAPABILITY.id}:{ticket_id}"
+    attention = {"warning", "failed", "unavailable", "stale", "offline"}
+    diagnostic_status = "warning" if endpoint[0] in attention or vpn[0] in attention else "info"
     return {
         "status": "success",
-        "diagnostic_status": "warning" if any(status in {"failed", "unavailable", "stale", "offline"}
-                                                for status, _ in (endpoint, vpn)) else "info",
+        "diagnostic_status": diagnostic_status,
         "summary": summary,
         "source_id": source_id,
         "output": details,
         "evidence_preview": DiagnosticEvidencePreview(
             kind="catalog.diagnostics", domain="support", perspective="ticket",
-            title=CAPABILITY.title, summary=summary, status="info", source_type="server_connector",
+            title=CAPABILITY.title, summary=summary, status=diagnostic_status, source_type="server_connector",
             source_id=source_id, artifact_refs=[],
         ).to_dict(),
     }

@@ -69,6 +69,7 @@ def _summarize(run, projection):
     if run.request.kind == "module" and result.get("steps"):
         lines = []
         attention = False
+        transport_only = False
         software_observed = []
         recipe = getattr(run.request, "recipe", None)
         for step in result["steps"]:
@@ -93,10 +94,18 @@ def _summarize(run, projection):
                 text = "имя разрешается" if fact["address_count"] else "адрес не найден"
             elif capability == "https.head":
                 http_status = fact["http_status"]
-                attention |= http_status >= 400
+                endpoint_root_response = (
+                    http_status == 404 and fact.get("tls_verified") is True
+                    and getattr(run.request, "module_key", None) == "helpdesk.production.endpoint.https"
+                )
                 detail = _HTTP_DETAILS.get(http_status)
-                if 300 <= http_status < 400:
-                    detail = "получено перенаправление"
+                if endpoint_root_response:
+                    transport_only = True
+                    detail = "корневой адрес ответил, состояние сервиса проверяется отдельно через UI_VPN"
+                else:
+                    attention |= http_status >= 400
+                    if 300 <= http_status < 400:
+                        detail = "получено перенаправление"
                 text = f"TLS проверен, HTTP {http_status}"
                 if detail:
                     text += f", {detail}"
@@ -132,7 +141,9 @@ def _summarize(run, projection):
                     label = _SOFTWARE_LABELS.get(recipe.steps[sequence].step_id, label)
             lines.append(f"{label} — {text}.")
         attention |= bool(software_observed) and not any(software_observed)
-        return "warning" if attention or projection.status != "succeeded" else "ok", " ".join(lines)
+        if attention or projection.status != "succeeded":
+            return "warning", " ".join(lines)
+        return ("info" if transport_only else "ok"), " ".join(lines)
     return "warning", _FAILURES.get(projection.error_code, "Агент не вернул подтверждённый результат проверки.")
 
 
