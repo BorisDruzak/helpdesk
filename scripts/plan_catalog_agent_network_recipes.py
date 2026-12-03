@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "server"))
 
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
 from playbooks.catalog_diagnostics import (
-    CATALOG_INTERNAL_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP, CATALOG_PERIPHERAL_CHECKS, CATALOG_RECIPE_TITLES,
+    CATALOG_FIXED_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP, CATALOG_PERIPHERAL_CHECKS, CATALOG_RECIPE_TITLES,
     CATALOG_SOFTWARE_CHECKS, CATALOG_WEBSITE_HOSTS, HTTPS_RECIPE_PROFILES, recipe_digest,
 )
 
@@ -38,7 +38,7 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
     specs = {profile: host for profile in _INTERNAL_CHECKS}
     if not staging:
         specs.update(_PUBLIC_TARGETS)
-        for targets in (CATALOG_INTERNAL_SERVICE_TCP, CATALOG_INTERNAL_SERVICE_HOSTS):
+        for targets in (CATALOG_INTERNAL_SERVICE_TCP, CATALOG_FIXED_SERVICE_HOSTS):
             specs.update({profile: target for profile, (target, _) in targets.items()})
     if include_https_head:
         specs.update({f"{profile}_https": target for profile, target in specs.items()
@@ -71,7 +71,7 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
         else:
             steps = [_step("resolve", "dns.resolve", target=target, family="any")]
             if profile != "network_name_resolution":
-                _, port = CATALOG_INTERNAL_SERVICE_HOSTS.get(profile, (target, 443))
+                _, port = CATALOG_FIXED_SERVICE_HOSTS.get(profile, (target, 443))
                 steps.append(_step("connect", "tcp.connect", target=target, port=port, timeout_ms=3000))
         recipe = EndpointRecipeModuleSpecV1(
             schema_version="endpoint_recipe_module_v1", module_key=key,

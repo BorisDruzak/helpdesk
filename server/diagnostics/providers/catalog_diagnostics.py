@@ -21,7 +21,7 @@ from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
 from domain_ports.endpoint_tools import ToolRunRequestV1
 from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
 from playbooks.catalog_diagnostics import (
-    ACTOR_ID, CAPABILITY, CATALOG_INTERNAL_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP,
+    ACTOR_ID, CAPABILITY, CATALOG_FIXED_SERVICE_HOSTS, CATALOG_INTERNAL_SERVICE_TCP,
     CATALOG_PERIPHERAL_CHECKS, CATALOG_SOFTWARE_CHECKS,
     HTTPS_RECIPE_PROFILES, recipe_digest, scenario_check_plan,
 )
@@ -103,7 +103,7 @@ async def _recipe(modules, profile):
         allowed = {"peripheral.summary"}
     elif profile in CATALOG_INTERNAL_SERVICE_TCP:
         allowed = {"tcp.connect"}
-    elif profile in CATALOG_INTERNAL_SERVICE_HOSTS:
+    elif profile in CATALOG_FIXED_SERVICE_HOSTS:
         allowed = {"dns.resolve", "tcp.connect"}
     else:
         allowed = _PRINTER_STEPS if profile == "printer" else _NETWORK_STEPS
@@ -132,7 +132,7 @@ async def _recipe(modules, profile):
         actual = [(step.step_id, step.model_dump(mode="json")["parameters"]) for step in manifest.recipe.steps]
         if actual != expected:
             raise ValueError("unexpected catalog internal service probe")
-    service = CATALOG_INTERNAL_SERVICE_HOSTS.get(base_profile)
+    service = CATALOG_FIXED_SERVICE_HOSTS.get(base_profile)
     if service is not None:
         service_host, service_port = service
         expected_capabilities = ("https.head",) if profile != base_profile else ("dns.resolve", "tcp.connect")
@@ -227,6 +227,8 @@ async def _queue_endpoint(ticket_id, plan, sessions):
     if incomplete:
         if "scan_share" in plan.recipe_profiles and "recipe:scan_share" not in recipes:
             message += " Для проверки рабочей папки сканирования нужен её настроенный профиль."
+        elif "budget" in plan.recipe_profiles and "recipe:budget" not in recipes:
+            message += " Для адресной проверки нужен адрес подпортала Электронного бюджета."
         else:
             message += " Часть активных проверок цели недоступна или пока без профиля."
     return ("queued", message)

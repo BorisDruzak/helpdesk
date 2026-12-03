@@ -65,6 +65,11 @@ CATALOG_WEBSITE_HOSTS = {
     "gis": "gisogd.gov74.ru",
     "mail": "e.mail.ru",
 }
+_BUDGET_WEBSITES = {
+    "budget_planning": ("ssl.budgetplan.minfin.ru", 80),
+    "budget_registration": ("reg-gp.minfin.ru", 443),
+    "budget_certificate": ("sobi.cert.roskazna.ru", 443),
+}
 _MONITORS = {
     "directum": ("services", "role:directum"),
     "endpoint": ("services", "endpoint-platform-health"),
@@ -78,13 +83,15 @@ _MONITORS = {
     "vipnet": ("services", "vipnet-routing"),
     "hiwatch": ("services", "hiwatch-web"),
     **{profile: ("websites", host) for profile, host in CATALOG_WEBSITE_HOSTS.items()},
+    **{profile: ("websites", host) for profile, (host, _) in _BUDGET_WEBSITES.items()},
 }
 _WAN = {
     "local": "transit:opnsense-to-openvpn-vlan50", "name_resolution": "internal-dns-entrypoint",
 }
-CATALOG_INTERNAL_SERVICE_HOSTS = {
+CATALOG_FIXED_SERVICE_HOSTS = {
     "endpoint": ("endpoint.sosnadmin.local", 443),
     "directum": ("directumserver.sosnadmin.local", 80),
+    **_BUDGET_WEBSITES,
 }
 CATALOG_INTERNAL_SERVICE_TCP = {
     "acti": ("192.168.100.45", 443),
@@ -115,6 +122,9 @@ CATALOG_RECIPE_TITLES.update({
     "registry": "Доступность Реестровой системы по TCP/443",
     "directum": "Доступность точки входа Directum",
     "cups": "Доступность сервера печати CUPS",
+    "budget_planning": "Доступность бюджетного планирования",
+    "budget_registration": "Доступность регистрации в Электронном бюджете",
+    "budget_certificate": "Доступность сервиса сертификатов Электронного бюджета",
 })
 CATALOG_RECIPE_TITLES["printer"] = "Служба и очередь печати на рабочем месте"
 CATALOG_RECIPE_TITLES.update({
@@ -171,7 +181,10 @@ _OFFICE_ENTRIES = {
 }
 _NEXTCLOUD_OFFERING = "workplace.map_b29cc631be0e149937d0e8e1aaf6d99a"
 _SITE_PROFILES = {host: profile for profile, host in CATALOG_WEBSITE_HOSTS.items()}
+_BUDGET_OFFERING = f"{_SYSTEMS}.map_07b32e23b30a9aafb0c0bb2d073c34d3"
+_BUDGET_SITE_PROFILES = {host: profile for profile, (host, _) in _BUDGET_WEBSITES.items()}
 _SITE_REPORT_FIELDS = {
+    **{(_BUDGET_OFFERING, entry): "request_details" for entry in ("login", "error")},
     **{(_BROWSER_OFFERING, entry): f"{entry}_details" for entry in ("site", "tls", "download", "form")},
     ("other.map_ddc2f7fc64d8089319e2e41525142990", "business_system"): "request_details",
     ("other.map_9e162c1c7d796c67c9d64cdfe256a394", "undetermined"): "problem_details",
@@ -184,20 +197,29 @@ def recipe_digest(recipe):
     return sha256(payload.encode("ascii")).hexdigest()
 
 
-def _reported_site_profile(offering, entry, scenario):
+def _reported_site_profile(offering, entry, scenario, sites):
     answers = scenario.get("answers")
     field = _SITE_REPORT_FIELDS.get((offering, entry))
     entered = answers.get(field) if field and isinstance(answers, dict) else None
     if not isinstance(entered, str) or not entered.strip():
         return None
     first = entered.split(maxsplit=1)[0].rstrip(",;")
+    explicit_scheme = "://" in first
     try:
-        target = urlsplit(first if "://" in first else f"https://{first}")
-        if target.scheme not in {"https", "http"} or target.username is not None or target.port not in {None, 443}:
+        target = urlsplit(first if explicit_scheme else f"https://{first}")
+        if target.scheme not in {"https", "http"} or target.username is not None:
             return None
+        profile = sites.get(target.hostname)
+        if profile in _BUDGET_WEBSITES:
+            _, port = _BUDGET_WEBSITES[profile]
+            scheme = "http" if port == 80 else "https"
+            if target.port not in {None, port} or (explicit_scheme and target.scheme != scheme):
+                return None
+        elif target.port not in {None, 443}:
+            return None
+        return profile
     except ValueError:
         return None
-    return _SITE_PROFILES.get(target.hostname)
 
 
 @dataclass(frozen=True)
@@ -249,10 +271,14 @@ def scenario_check_plan(ticket, fields=None):
         if entry in {"no_internet", "slow"} or not recipes and network:
             recipes.append("network_control")
     elif network and source == "webselect":
-        website = _reported_site_profile(offering, entry, scenario)
+        website = _reported_site_profile(offering, entry, scenario, _SITE_PROFILES)
         recipes.extend(("network_control", website or "network_no_internet"))
         monitor = _MONITORS[website] if website else ("wan", "central")
-    elif network and (source in CATALOG_INTERNAL_SERVICE_TCP or source in CATALOG_INTERNAL_SERVICE_HOSTS):
+    elif network and source == "budget":
+        website = _reported_site_profile(offering, entry, scenario, _BUDGET_SITE_PROFILES)
+        recipes.extend(("network_control", website or "budget"))
+        monitor = _MONITORS[website] if website else ("wan", "central")
+    elif network and (source in CATALOG_INTERNAL_SERVICE_TCP or source in CATALOG_FIXED_SERVICE_HOSTS):
         recipes.extend(("network_control", source))
     elif network and source not in {"none", "access", "files"}:
         recipes.append(source)

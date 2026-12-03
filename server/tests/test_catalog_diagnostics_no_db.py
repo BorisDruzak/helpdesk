@@ -579,6 +579,9 @@ def test_endpoint_root_response_reports_transport_without_claiming_service_healt
 @pytest.mark.parametrize(("profile", "target", "number", "capabilities"), [
     ("directum", "directumserver.sosnadmin.local", 80, ["dns.resolve", "tcp.connect"]),
     ("cups", "192.168.100.17", 631, ["tcp.connect"]),
+    ("budget_planning", "ssl.budgetplan.minfin.ru", 80, ["dns.resolve", "tcp.connect"]),
+    ("budget_registration", "reg-gp.minfin.ru", 443, ["dns.resolve", "tcp.connect"]),
+    ("budget_certificate", "sobi.cert.roskazna.ru", 443, ["dns.resolve", "tcp.connect"]),
 ])
 async def test_registered_service_recipe_uses_its_own_host_and_port(
     tmp_path, monkeypatch, profile, target, number, capabilities,
@@ -602,7 +605,7 @@ async def test_registered_service_recipe_uses_its_own_host_and_port(
     port = SimpleNamespace(read_module_version=AsyncMock(return_value=manifest))
     assert (await _recipe(port, profile)).recipe == manifest.recipe
 
-    steps[-1]["parameters"]["port"]["value"] = 443
+    steps[-1]["parameters"]["port"]["value"] = 8443
     manifest = ModuleVersionViewV1.model_validate(module)
     pin["recipe_sha256"] = recipe_digest(manifest.recipe)
     pins.write_text(json.dumps({profile: pin}), encoding="utf-8")
@@ -623,3 +626,48 @@ def test_directum_printing_and_scanning_request_their_own_checks(entry, signals,
     plan = scenario_check_plan(ticket(offering, entry))
     assert plan.recipe_profiles == profiles
     assert plan.monitor == monitor
+
+
+BUDGET = "section_0a4ff0f2b90f.map_07b32e23b30a9aafb0c0bb2d073c34d3"
+
+
+@pytest.mark.parametrize(("entered", "profile", "host", "number"), [
+    ("http://ssl.budgetplan.minfin.ru:80/ error", "budget_planning", "ssl.budgetplan.minfin.ru", 80),
+    ("reg-gp.minfin.ru/application/", "budget_registration", "reg-gp.minfin.ru", 443),
+    ("https://sobi.cert.roskazna.ru/.", "budget_certificate", "sobi.cert.roskazna.ru", 443),
+])
+def test_budget_uses_registered_customer_subportal(entered, profile, host, number):
+    problem = ticket(BUDGET, "login")
+    problem.custom_fields["request_scenario"]["answers"] = {"request_details": entered}
+    scenario = scenario_check_plan(problem)
+    assert scenario.recipe_profiles == ("network_control", profile, "software_crypto")
+    assert scenario.monitor == ("websites", host)
+
+    plan = build_plan("production", include_https_head=True)
+    pin = plan["helpdesk_profiles"][profile]
+    assert profile not in build_plan("staging")["helpdesk_profiles"]
+    assert f"{profile}_https" not in plan["helpdesk_profiles"]
+    recipe = next(m["recipe"] for m in plan["modules"] if m["recipe"]["module_key"] == pin["module_key"])
+    assert [step["capability"] for step in recipe["steps"]] == ["dns.resolve", "tcp.connect"]
+    assert all(step["parameters"]["target"] == {"kind": "literal", "value": host} for step in recipe["steps"])
+    assert recipe["steps"][-1]["parameters"]["port"] == {"kind": "literal", "value": number}
+
+
+@pytest.mark.parametrize("entered", [
+    "description", "https://ssl.budgetplan.minfin.ru/", "https://reg-gp.minfin.ru:444/",
+    "https://reg-gp.minfin.ru.invalid/", "https://u@reg-gp.minfin.ru/", "https://pos.gosuslugi.ru/",
+])
+def test_budget_rejects_unregistered_targets_and_keeps_control(entered):
+    problem = ticket(BUDGET, "error")
+    problem.custom_fields["request_scenario"]["answers"] = {"request_details": entered}
+    scenario = scenario_check_plan(problem)
+    assert scenario.recipe_profiles == ("network_control", "budget")
+    assert scenario.monitor == ("wan", "central")
+
+
+def test_budget_signature_uses_workstation_context_without_a_network_probe():
+    problem = ticket(BUDGET, "signature")
+    problem.custom_fields["request_scenario"]["answers"] = {"request_details": "https://sobi.cert.roskazna.ru/"}
+    scenario = scenario_check_plan(problem)
+    assert scenario.recipe_profiles == ("software_crypto",)
+    assert scenario.monitor is None

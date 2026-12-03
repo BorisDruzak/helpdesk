@@ -49,7 +49,9 @@
   snapshot exporter and scoped HTTPS listener. The Helpdesk monitor connector
   reads the fixed service and website views. Directum combines a fixed DNS and TCP/80
   probe with its UI_VPN observation, and network printing reaches the registered CUPS
-  server on TCP/631. Scan-to-folder uses a separate, optional share profile.
+  server on TCP/631. Scan-to-folder uses a separate, optional share profile. Budget
+  login and incident entries use a registered host from the initial address in the
+  description. The fixed DNS/TCP recipe and UI_VPN website observation share that target.
 
 - `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
   fixed IPv4 destination over HTTPS. It projects the route status and timestamp
