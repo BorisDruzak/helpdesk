@@ -81,6 +81,8 @@
 .koordinata-login__divider { display: flex; align-items: center; gap: 15px; color: #526977; font-size: 14px; }
 .koordinata-login__divider::before, .koordinata-login__divider::after { content: ""; flex: 1; border-top: 1px solid #cfdbdf; }
 .koordinata-login__form { display: grid; gap: 14px; }
+.koordinata-login__form label.koordinata-login__consent { display: flex; align-items: flex-start; gap: 8px; }
+.koordinata-login__consent input { flex: none; margin-top: 3px; accent-color: #087546; }
 .koordinata-login__form label { display: block; margin-bottom: 5px; font-size: 15px; font-weight: 650; color: #172e32; }
 .koordinata-login__field { position: relative; }
 .koordinata-login__field > svg { position: absolute; inset: 14px auto auto 14px; color: #546d78; pointer-events: none; }

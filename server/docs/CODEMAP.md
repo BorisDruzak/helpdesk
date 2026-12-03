@@ -1205,6 +1205,9 @@ and paths from the existing admin handler without altering backend contracts.
   worker owns delivery and retry independently of bell, Web Push and VK Teams.
 - The login page handles mailed links and keeps the existing administrator
   request. The requester profile owns the verified address and email opt-in.
+  `server/web_api/session_handlers.py` can require a separate ticket-email
+  acknowledgment before issuing a local requester password session. It updates
+  notifications only for an already confirmed, unblocked address.
   See [SMTP configuration and delivery](../../docs/KOORDINATA_SMTP.md).
 
 ## Browser notifications

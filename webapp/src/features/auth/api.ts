@@ -57,6 +57,7 @@ export type WebSessionCapabilities = {
   inventory_invitation_enabled?: boolean;
   vk_teams_enabled?: boolean;
   mail_recovery_enabled?: boolean;
+  ticket_email_login_consent_required?: boolean;
 };
 
 export async function fetchSessionCapabilities(): Promise<WebSessionCapabilities> {
@@ -70,7 +71,8 @@ export async function fetchSessionCapabilities(): Promise<WebSessionCapabilities
   return { self_registration_enabled: payload.data.self_registration_enabled, sso_enabled: payload.data.sso_enabled === true,
     inventory_invitation_enabled: payload.data.inventory_invitation_enabled === true,
     vk_teams_enabled: payload.data.vk_teams_enabled === true,
-    mail_recovery_enabled: payload.data.mail_recovery_enabled === true };
+    mail_recovery_enabled: payload.data.mail_recovery_enabled === true,
+    ...(payload.data.ticket_email_login_consent_required === true ? { ticket_email_login_consent_required: true } : {}) };
 }
 
 export async function fetchCurrentSession(): Promise<WebSession | null> {
@@ -95,10 +97,13 @@ export async function fetchCurrentSession(): Promise<WebSession | null> {
   return payload.data;
 }
 
-export async function loginWebSession(credentials: {
+export type WebSessionCredentials = {
   login: string;
   password: string;
-}): Promise<WebSession> {
+  ticket_email_consent?: boolean;
+};
+
+export async function loginWebSession(credentials: WebSessionCredentials): Promise<WebSession> {
   const response = await fetch("/api/web/session/login", {
     method: "POST",
     credentials: "same-origin",

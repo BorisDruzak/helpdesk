@@ -10,6 +10,67 @@ from sqlalchemy import select, update
 pytestmark = pytest.mark.db_cleanup("full")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address_state", ["confirmed", "legacy_confirmed", "unconfirmed", "absent"])
+async def test_local_requester_login_requires_mail_acknowledgment_without_verifying_address(
+    test_engine, test_app_light, monkeypatch, address_state,
+):
+    from aiohttp.test_utils import TestClient, TestServer
+    from cryptography.fernet import Fernet
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    import config as config_module
+    from app.db.models import UiToken, UiUser
+    from auth.password_service import hash_password
+    from auth.rate_limit import reset_rate_limits
+    from mail_service.config import MailConfig
+    from mail_service.models import MailAddress, MailDelivery
+    from web_api.mail_handlers import CONFIG_KEY
+
+    reset_rate_limits()
+    monkeypatch.setattr(config_module, "AUTH_UI_DB_USERS_ENABLED", True)
+    monkeypatch.setenv("KOORDINATA_MAIL_REQUIRE_LOGIN_CONSENT", "1")
+    test_app_light[CONFIG_KEY] = MailConfig(
+        "localhost", 465, "implicit", "portal@example.test", "https://portal.example.test",
+        Fernet(Fernet.generate_key()), ticket_mail=True,
+    )
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    login, password = "smtp-login-case", "test-requester-password"
+    stored_login = "SMTP-Login-Case" if address_state == "legacy_confirmed" else login
+    credentials = {"login": login, "password": password}
+    confirmed_at = datetime.now(timezone.utc) if address_state in {"confirmed", "legacy_confirmed"} else None
+    async with sessions.begin() as session:
+        session.add(UiUser(user_login=stored_login, password_hash=hash_password(password), actor_role="user"))
+        await session.flush()
+        if address_state != "absent":
+            session.add(MailAddress(login=stored_login, email="login@example.test", version="1", confirmed_at=confirmed_at))
+
+    async with TestClient(TestServer(test_app_light)) as client:
+        capabilities = await client.get("/api/web/session/capabilities")
+        assert (await capabilities.json())["data"]["ticket_email_login_consent_required"] is True
+        rejected = await client.post("/api/web/session/login", json=credentials)
+        assert rejected.status == 400
+        assert (await rejected.json())["error_code"] == "TICKET_EMAIL_CONSENT_REQUIRED"
+        assert not rejected.cookies
+        spoofed = await client.post("/api/web/session/login", json={**credentials, "ticket_email_consent": "true"})
+        assert spoofed.status == 400
+        invalid = await client.post("/api/web/session/login", json={**credentials, "password": "wrong-password"})
+        assert invalid.status == 401
+        async with sessions.begin() as session:
+            assert await session.scalar(select(UiToken).where(UiToken.user_login == login)) is None
+        accepted = await client.post("/api/web/session/login", json={**credentials, "ticket_email_consent": True})
+        assert accepted.status == 200 and accepted.cookies
+
+    async with sessions.begin() as session:
+        address = await session.get(MailAddress, stored_login)
+        if address_state == "absent":
+            assert address is None
+        else:
+            assert address.confirmed_at == confirmed_at
+            assert address.ticket_notifications is (confirmed_at is not None)
+        assert await session.scalar(select(MailDelivery.id).where(MailDelivery.login == stored_login)) is None
+
+
 @pytest.mark.no_db
 def test_email_registration_fields_and_public_support_reply_projection():
     from web_api.dto.session import WebRequesterRegisterRequest
