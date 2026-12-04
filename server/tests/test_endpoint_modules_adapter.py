@@ -151,3 +151,54 @@ async def test_result_facts_cannot_contradict_their_success(capability, schema, 
     payload["steps"][0]["safe_result"] = {"schema_version": schema, "status": "succeeded", "error_code": None,
         "collected_at": datetime.now(UTC).isoformat(), **facts}
     assert isinstance(await read_operation(payload), EndpointInvalidProjection)
+
+
+@pytest.mark.asyncio
+async def test_catalog_accepts_https_and_display_recipe_alongside_existing_tools():
+    payload = page()
+    for key, steps in (
+        ("network.dns", [{"step_id": "dns", "capability": "dns.resolve", "parameters": {}}]),
+        ("helpdesk.connectivity.display", [
+            {"step_id": "https", "capability": "https.head", "parameters": {
+                "target": {"kind": "literal", "value": "helpdesk.example.test"},
+                "timeout_ms": {"kind": "literal", "value": 5000},
+            }},
+            {"step_id": "displays", "capability": "peripheral.summary", "parameters": {
+                "kind": {"kind": "literal", "value": "display"},
+            }},
+        ]),
+    ):
+        payload["items"].append({
+            "module_key": key, "display_name": key, "version": "1.0.0",
+            "availability": "available", "reason_code": None,
+            "recipe": {"schema_version": "endpoint_recipe_module_v1", "module_key": key,
+                "inputs": [], "supported_platforms": ["windows_amd64"], "steps": steps},
+        })
+
+    catalog = await read_with_response(payload)
+    assert [item.module_key for item in catalog.items] == ["network.dns", "helpdesk.connectivity.display"]
+    assert [step.capability for step in catalog.items[1].recipe.steps] == ["https.head", "peripheral.summary"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capability,schema,facts,contradiction", [
+    ("https.head", "https_head_result_v1",
+        {"target": "helpdesk.example.test", "tls_verified": True, "http_status": 308},
+        {"tls_verified": False}),
+    ("peripheral.summary", "peripheral_summary_result_v1",
+        {"kind": "display", "source": "windows_pnp", "detected_count": 1, "problem_count": 0},
+        {"problem_count": 2}),
+])
+async def test_new_recipe_results_keep_safe_facts(capability, schema, facts, contradiction):
+    payload = operation_payload()
+    step = payload["steps"][0]
+    step["capability"] = capability
+    step["safe_result"] = {**facts, "schema_version": schema, "status": "succeeded", "error_code": None,
+        "collected_at": payload["completed_at"]}
+
+    detail = await read_operation(payload)
+    safe_result = detail.steps[0].safe_result.model_dump(mode="json")
+    assert {key: safe_result[key] for key in facts} == facts
+
+    step["safe_result"].update(contradiction)
+    assert isinstance(await read_operation(payload), EndpointInvalidProjection)
