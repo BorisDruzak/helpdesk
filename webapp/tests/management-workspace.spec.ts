@@ -43,6 +43,7 @@ test("manager uses the normal support ticket UI and keeps a legacy deep link", a
   await expect(nav.getByRole("link", { name: "Отчёты" })).toHaveAttribute("href", "/app/reports");
   await expect(nav.getByRole("link", { name: "Согласования" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Действия" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Закрепить панель", exact: true }).click();
   await page.getByRole("button", { name: /T-200001/ }).click();
   await expect(page).toHaveURL("/app/tickets/ticket-1");
   await expect(page.getByRole("heading", { name: "Ошибка синхронизации профиля" })).toBeVisible();
