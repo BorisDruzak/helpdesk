@@ -1,8 +1,8 @@
 {
-  "endpoint-device-modules-v1.json": "cfd66b6e3ee532ecb5ad38d1fe272029f9246e146ce638a3778bd6abdcd96a55",
+  "endpoint-device-modules-v1.json": "61cc3df4f3e7397c341bf8bba306941753345b081768bce651418ba3efd99c88",
   "endpoint-module-operation-create-v1.json": "74a0c1000c15ef62174fd2301e6b3d196646f9e796e14cae68cc12fcbb5014f9",
-  "endpoint-module-operation-detail-v1.json": "86ca87c290726c47fdb63d10851e08c20b9abce860dfda61db2e7b34f39bfde7",
+  "endpoint-module-operation-detail-v1.json": "f99675b230be7c47fb6cf1fa68b2b22ef26343f03dd3dc3fe723a35d59759bb8",
   "endpoint-module-operation-v1.json": "e11f132ab6b60f79d2be295e8b833fe8c705e36e337236190f02a1ed7f6a9a24",
-  "endpoint-module-version-view-v1.json": "00affcea091edd3733144e01466dbf4212f60db5c28b474bc63b72a97457632c",
-  "module-capability-catalog-v1.json": "3aac8753809f6ea87b61e54881930fa038e31b21439aac3193e77aee03788f0b"
+  "endpoint-module-version-view-v1.json": "78aee35483628582bda2e78b68850d176c4c8f69ce0b61e8e5116418ba27c214",
+  "module-capability-catalog-v1.json": "ddb894260f8c8627d51e2ff4cd60aa45fbcbf5a1d91ceb52d3043420478d433d"
 }
