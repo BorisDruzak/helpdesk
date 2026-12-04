@@ -1096,22 +1096,23 @@ export function TicketListPage() {
   const navigate = useNavigate();
   const params = useParams<{ ticketId?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const simpleQueueView = searchParams.get("view") === "actions" ? "actions" : "tickets";
   const queryClient = useQueryClient();
   const actionsRefreshing = useIsFetching({ queryKey: ["operator-command-center"] }) > 0;
   const { session } = useSession();
+  const isManager = session?.actor_role === "manager";
+  const simpleQueueView = !isManager && searchParams.get("view") === "actions" ? "actions" : "tickets";
   const panelAccount=session?.user_login??"";
   const [ticketListCollapsed,setTicketListCollapsed]=useState(()=>{
     const initial=getTicketsWorkspaceUrlState(searchParams);
-    return searchParams.get("advanced")!=="1" && (!initial.smartView || initial.smartView==="all") ? false : loadPanelPreferences(panelAccount,"support").ticketListCollapsed;
+    return isManager || searchParams.get("advanced")!=="1" && (!initial.smartView || initial.smartView==="all") ? false : loadPanelPreferences(panelAccount,"support").ticketListCollapsed;
   });
   useEffect(()=>setTicketListCollapsed(simpleMode ? false : loadPanelPreferences(panelAccount,"support").ticketListCollapsed),[panelAccount]);
   const initialUrlStateRef = useRef(getTicketsWorkspaceUrlState(searchParams));
-  const [simpleMode, setSimpleMode] = useState(() => searchParams.get("advanced") !== "1" && (!initialUrlStateRef.current.smartView || initialUrlStateRef.current.smartView === "all"));
+  const [simpleMode, setSimpleMode] = useState(() => isManager || searchParams.get("advanced") !== "1" && (!initialUrlStateRef.current.smartView || initialUrlStateRef.current.smartView === "all"));
   const [simpleFilter, setSimpleFilter] = useState<SimpleQueueFilter>("open");
   const simpleTextDraftsRef = useRef({ public: "", internal: "" });
   const simpleAttachmentDraftsRef = useRef<{ public: SupportTicketAttachmentUpload[]; internal: SupportTicketAttachmentUpload[] }>({ public: [], internal: [] });
-  const shouldKeepQueueRouteRef = useRef(initialUrlStateRef.current.shouldOpenQueue || (!params.ticketId && searchParams.get("advanced") !== "1"));
+  const shouldKeepQueueRouteRef = useRef(initialUrlStateRef.current.shouldOpenQueue || (!params.ticketId && (isManager || searchParams.get("advanced") !== "1")));
   const [scope, setScope] = useState<SupportQueueScope>("all");
   const [smartView, setSmartView] = useState(() => initialUrlStateRef.current.smartView ?? getInitialWorkspaceSelectedView("my_action"));
   const [activeQueueId, setActiveQueueId] = useState<string | null>(() => getInitialWorkspaceSelectedQueue());
@@ -1124,7 +1125,7 @@ export function TicketListPage() {
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
   const [simpleTimelineFilter, setSimpleTimelineFilter] = useState<"messages" | "internal" | "all">("messages");
   useEffect(() => { setSimpleTimelineFilter(composerMode === "internal" ? "internal" : "messages"); }, [selectedTicketId, composerMode]);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => getInitialWorkspaceRightTab());
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => isManager ? "context" : getInitialWorkspaceRightTab());
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => simpleMode ? (params.ticketId ? "ticket" : "queue") : (initialUrlStateRef.current.shouldOpenQueue ? "queue" : getInitialWorkspaceMode()));
   const [moreOpen, setMoreOpen] = useState(false);
   const [compactInspectorOpen, setCompactInspectorOpen] = useState(false);
@@ -1450,6 +1451,7 @@ export function TicketListPage() {
     }
     const markKey = `${selectedTicketId}:${latestRequesterMessageEventId}`;
     // A failed receipt can retry after fresh data, without retrying on mutation renders.
+    if (isManager) return;
     const attemptKey = `${markKey}:${workspaceQuery.dataUpdatedAt}:${timelineQuery.dataUpdatedAt}`;
     if (markedReadRef.current === markKey || attemptedReadRef.current === attemptKey) {
       return;
@@ -1459,7 +1461,7 @@ export function TicketListPage() {
       ticketId: selectedTicketId,
       lastReadEventId: latestRequesterMessageEventId,
     });
-  }, [latestRequesterMessageEventId, markReadMutation, selectedTicketId, params.ticketId, workspaceMode, workspaceQuery.dataUpdatedAt, timelineQuery.dataUpdatedAt]);
+  }, [latestRequesterMessageEventId, markReadMutation, selectedTicketId, params.ticketId, workspaceMode, workspaceQuery.dataUpdatedAt, timelineQuery.dataUpdatedAt, isManager]);
 
   const evidenceCandidatesQuery = useQuery({
     queryKey: ["tickets-workspace-passport-evidence-candidates", selectedTicketId],
@@ -1650,6 +1652,7 @@ export function TicketListPage() {
   }, [queryClient, selectedTicketId]);
 
   function selectRightTab(tab: SidebarTab) {
+    if (isManager && tab !== "context" && tab !== "sla") return;
     setCompactInspectorOpen(true);
     setSidebarTab(tab);
     if (simpleMode) return;
@@ -2120,8 +2123,8 @@ export function TicketListPage() {
   const internalNoteAllowed = selectedTicket?.canSendInternalNote ?? false;
   const composerHasContent = Boolean(composerText.trim() || pendingAttachments.length > 0);
   const rawTicket = workspaceQuery.data?.detail.ticket;
-  const staffActor = session?.actor_role === "support" || session?.actor_role === "admin";
-  const hasPermission = (permission: string) => staffActor && (!session?.permissions || session.permissions.includes(permission));
+  const staffActor = isManager || session?.actor_role === "support" || session?.actor_role === "admin";
+  const hasPermission = (permission: string) => staffActor && (session?.permissions?.includes(permission) ?? !isManager);
   const publicReplyAllowed = Boolean(rawTicket && (!simpleMode || rawTicket.assignee_id === session?.user_login) && hasPermission("ticket.comment.public") && !workspaceErrorState && (
     workspaceQuery.data?.detail.actions.can_send_public_message ?? (
       rawTicket.assignee_id && ["in_progress", "waiting_on_user", "waiting_on_vendor", "waiting_on_internal_team", "waiting_on_approval"].includes(rawTicket.status) &&
@@ -2317,7 +2320,7 @@ export function TicketListPage() {
           </> : null}
           <div className="border-b border-white/10 p-3">
             <nav aria-label="Разделы правой панели" className="flex gap-1 overflow-x-auto rounded-xl bg-white/[0.04] p-1">
-              {sidebarTabs.map((tab) => (
+              {sidebarTabs.filter(tab => !isManager || tab.value === "context" || tab.value === "sla").map((tab) => (
                 <button
                   aria-pressed={sidebarTab === tab.value}
                   className={`min-w-[5.75rem] rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
@@ -2344,7 +2347,7 @@ export function TicketListPage() {
             {selectedTicket && sidebarTab === "context" && viewModel.right.context ? (
               <TicketContextPanel
                 requester={<><TicketRequestContext detail={workspaceQuery.data!.detail} serviceContext={viewModel.right.context.classification} /><TicketRequesterContext requester={viewModel.right.context.requester} /></>}
-                device={<TicketDeviceAgentPanel ticketId={selectedTicket.id} deviceContext={viewModel.right.context.device} inventoryContext={viewModel.right.inventoryContext} deviceSnapshot={workspaceQuery.data?.detail.snapshot.device} />}
+                device={isManager ? null : <TicketDeviceAgentPanel ticketId={selectedTicket.id} deviceContext={viewModel.right.context.device} inventoryContext={viewModel.right.inventoryContext} deviceSnapshot={workspaceQuery.data?.detail.snapshot.device} />}
                 agent={null}
               >
                 {approvalSummary?.pending_count || waitingConsentOperations.length ? (
@@ -2356,12 +2359,12 @@ export function TicketListPage() {
                           Есть ожидания, которые могут блокировать работу
                         </h3>
                       </div>
-                      <Link
+                      {!isManager && <Link
                         className="inline-flex h-9 shrink-0 items-center rounded-md border border-amber-200/30 bg-amber-100/10 px-3 text-xs font-semibold text-amber-50 hover:bg-amber-100/20"
                         to={`/app/support/approvals?kind=${waitingConsentOperations.length ? "pending_consent" : "pending_approval"}`}
                       >
                         Открыть в Центре
-                      </Link>
+                      </Link>}
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {approvalSummary?.pending_count ? (
@@ -3516,7 +3519,7 @@ export function TicketListPage() {
     pending: takeTicketMutation.isPending, selectedTicketId, activeQueueId,
     onFilterChange: setSimpleFilter, onSearchChange: setSearch, onOpenTicket: openTicket,
     onTakeTicket: (id: string) => takeTicketMutation.mutate(id), onQueueChange: unifiedQueue ? undefined : setActiveQueueId,
-    onAdvanced: () => setSimpleMode(false),
+    onAdvanced: isManager ? undefined : () => setSimpleMode(false),
     onOpenQueue: () => changeQueueDisplay("full"),
     onReturnToTicket: selectedTicketId ? returnToSelectedTicket : undefined, returnTicketLabel: selectedTicket?.code,
   };
@@ -3542,9 +3545,9 @@ export function TicketListPage() {
       {simpleMode ? <div className="support-simple" data-view={workspaceMode === "queue" ? "queue" : "ticket"} data-testid="simple-support-workspace">
         {workspaceMode === "queue" || !selectedTicketId ? <>
           {actionError ? <p className="simple-notice simple-risk" role="alert">{actionError instanceof Error ? actionError.message : "Действие не выполнено"}</p> : null}
-          <SimpleSupportQueue {...simpleQueueProps} view={simpleQueueView} onViewChange={view => { shouldKeepQueueRouteRef.current = true; setSearchParams(current => { const next = new URLSearchParams(current); if (view === "actions") next.set("view", "actions"); else next.delete("view"); return next; }); }}
+          <SimpleSupportQueue {...simpleQueueProps} view={simpleQueueView} onViewChange={isManager ? undefined : view => { shouldKeepQueueRouteRef.current = true; setSearchParams(current => { const next = new URLSearchParams(current); if (view === "actions") next.set("view", "actions"); else next.delete("view"); return next; }); }}
             actionCenter={simpleQueueView === "actions" ? <SupportCommandCenterPage embedded onOpenTicket={openTicket} search={deferredSearch} queueCode={unifiedQueue ? "" : activeQueueId ?? ""} /> : undefined}
-            onAdvanced={() => { setSimpleMode(false); setWorkspaceMode("queue"); }} />
+            onAdvanced={isManager ? undefined : () => { setSimpleMode(false); setWorkspaceMode("queue"); }} />
         </> : <div className="simple-workspace" data-list-collapsed={effectiveListCollapsed} style={{ "--simple-left": `${workspaceColumns.left}px`, "--simple-right": `${workspaceColumns.right}px` } as CSSProperties}>
           {(["left", "right"] as const).map((pane) => <button hidden={pane === "left" && effectiveListCollapsed} key={pane} type="button" role="separator" aria-orientation="vertical" aria-label={pane === "left" ? "Ширина списка обращений" : "Ширина панели сведений"}
             aria-valuenow={workspaceColumns[pane]} aria-valuemin={pane === "left" ? 260 : 300} aria-valuemax={pane === "left" ? 420 : 460}
@@ -3553,7 +3556,7 @@ export function TicketListPage() {
             onKeyDown={(event) => { if (event.key === "Enter" || event.key === "Home") { event.preventDefault(); resetWorkspaceColumnsForCurrentMode(); } else if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); const delta = (event.key === "ArrowRight" ? 20 : -20) * (pane === "right" ? -1 : 1); setWorkspaceColumnsByMode((current) => ({ ...current, ticket: normalizeWorkspaceColumnsForMode("ticket", { ...(current.ticket ?? DEFAULT_WORKSPACE_COLUMNS_BY_MODE.ticket), [pane]: (current.ticket ?? DEFAULT_WORKSPACE_COLUMNS_BY_MODE.ticket)[pane] + delta }, workspaceViewportWidth, 420) })); } }} title="Потяните или используйте стрелки. Двойной щелчок — сброс ширины."><GripVertical size={14} aria-hidden /></button>)}
           <SimpleSupportQueue {...simpleQueueProps} compact collapsed={effectiveListCollapsed} onToggleCollapsed={toggleTicketList} />
           {workspaceQuery.data && selectedTicket ? <SimpleSupportTicket detail={workspaceQuery.data.detail} ticket={selectedTicket} context={viewModel.right.context}
-            actorId={session?.user_login} isAdmin={isAdmin} canWork={hasPermission("ticket.status.change") && !workspaceErrorState}
+            actorId={session?.user_login} isAdmin={isAdmin} canOpenTechnicalActions={!isManager} canWork={hasPermission("ticket.status.change") && !workspaceErrorState}
             canAssign={hasPermission("ticket.assign")}
             pending={operatorActionMutation.isPending || takeTicketMutation.isPending}
             error={workspaceErrorState ? "Не удалось обновить обращение. Обновите данные перед действием." : actionError instanceof Error ? actionError.message : null}
@@ -3572,7 +3575,7 @@ export function TicketListPage() {
             additionalActions={<>
               <button type="button" disabled={!statusActionOptions.length || operatorActionMutation.isPending} onClick={() => openOperatorAction("status")}>Сменить статус</button>
               <button type="button" disabled={!hasPermission("ticket.assign") || operatorActionMutation.isPending} onClick={() => openOperatorAction("reroute")}>Пересчитать маршрут</button>
-              <button type="button" disabled={ticketVisibilityMutation.isPending || !(selectedTicket.hiddenFromWorkspace ? selectedTicket.canUnhideFromWorkspace : selectedTicket.canHideFromWorkspace)} onClick={() => ticketVisibilityMutation.mutate(selectedTicket.hiddenFromWorkspace ? "unhide" : "hide")}>{selectedTicket.hiddenFromWorkspace ? "Вернуть в списки" : "Скрыть у всех"}</button>
+              {!isManager && <button type="button" disabled={ticketVisibilityMutation.isPending || !(selectedTicket.hiddenFromWorkspace ? selectedTicket.canUnhideFromWorkspace : selectedTicket.canHideFromWorkspace)} onClick={() => ticketVisibilityMutation.mutate(selectedTicket.hiddenFromWorkspace ? "unhide" : "hide")}>{selectedTicket.hiddenFromWorkspace ? "Вернуть в списки" : "Скрыть у всех"}</button>}
               {isAdmin ? <button type="button" disabled={ticketVisibilityMutation.isPending || !(selectedTicket.archivedAt ? selectedTicket.canUnarchiveTicket : selectedTicket.canArchiveTicket)} onClick={() => ticketVisibilityMutation.mutate(selectedTicket.archivedAt ? "unarchive" : "archive")}>{selectedTicket.archivedAt ? "Вернуть из архива" : "Архивировать"}</button> : null}
             </>}
             unifiedQueue={unifiedQueue}

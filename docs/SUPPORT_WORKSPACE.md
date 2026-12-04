@@ -9,6 +9,16 @@ three-area ticket and conversation. The former command center remains at
 `/app/support/advanced`. `simple-resolution-form.tsx` presents the public result,
 remaining policy fields and optional internal information.
 
+## Руководитель в рабочей зоне поддержки
+
+Руководитель использует ту же очередь, карточку заявки, отчёты и настройки
+поддержки. Дополнительные права действуют в существующих операциях назначения,
+маршрутизации и изменения настроек очередей. «Услуги» открывают Студию
+обращений в этой же рабочей зоне.
+
+Закладки `/app/management?ticket=<ticket_id>`, `/app/management/services` и
+`/app/management/reports` перенаправляют в карточку заявки, Студию и отчёты.
+
 ## Requester acceptance of a solution
 
 Ordinary support completion is `in_progress → resolved → closed`: support writes

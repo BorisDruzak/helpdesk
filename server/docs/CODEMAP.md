@@ -383,11 +383,13 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   `GET /api/web/admin/tech/status` with host load (1/5/15 minutes), memory, the
   Helpdesk installation volume, a bounded PostgreSQL ping and Observer runtime
   status. Unsupported measurements are null.
-- `server/web_api/management_handlers.py` provides the management workspace's
-  read-only ticket/progress views and Service Catalog draft creation. Its
-  routes under `/api/web/management/` use a separate role. Reports reuse
-  `/api/web/reports/summary` and return `REPORTS_UNAVAILABLE` (HTTP 503) when
-  the data read fails.
+- The manager role opens the shared support workspace and uses the existing
+  ticket queue, detail, workflow and service settings in `server/web_api/`.
+  Studio access reuses `request_scenario_admin_handlers.py` and the canonical
+  `/app/admin/request-template-studio` routes with a scoped authoring grant.
+  `management_handlers.py` retains compatibility for older browser bundles.
+  Reports use `/api/web/reports/summary` and return `REPORTS_UNAVAILABLE`
+  (HTTP 503) when the data read fails.
 - The Observer log at `/app/admin/settings/observer` uses
   `GET /api/web/admin/observer/traces` and shared Observer service filters.
   The server-debug MCP tool `observer_trace_list` reads the persisted
@@ -1231,7 +1233,7 @@ Synthetic admission checks live in `.github/tests/test_dev_scanner_candidate_wor
 ## Independent service authoring entry
 
 `webapp/src/pages/admin/service-create-page.tsx` serves
-`/app/admin/request-template-studio/services/new`: admin-only offering draft
+`/app/admin/request-template-studio/services/new`: offering draft
 creation via the existing catalog API, followed by dedicated offering details.
 `offering-publication.tsx` confirms canonical standalone offering publication;
 scenario authoring is optional. Simulation renders safe structured issue codes

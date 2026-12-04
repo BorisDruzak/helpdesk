@@ -1,90 +1,114 @@
-import { expect, test } from "playwright/test";
+import { expect, test, type Page } from "playwright/test";
+import type { ScenarioDraftDefinition } from "../src/features/request-template-studio/scenario-contract";
 
+const studioPath = "/app/admin/request-template-studio";
 const manager = {
   user_login: "team-lead",
   actor_role: "manager",
   auth_type: "ui_token",
-  default_workspace: "management",
-  available_workspaces: ["management"],
-  permissions: ["workspace.management.view", "service.catalog.author", "reports.view", "ticket.queue.view", "ticket.detail.view"],
+  default_workspace: "support",
+  available_workspaces: ["support"],
+  permissions: [
+    "workspace.support.view", "service.catalog.author", "reports.view", "ticket.queue.view", "ticket.detail.view",
+    "settings.view", "settings.manage_queues", "settings.manage_routing", "ticket.status.change", "ticket.assign", "ticket.queue.change",
+    "ticket.comment.public", "ticket.comment.internal",
+  ],
 };
 
-const timestamp = "2026-12-03T08:30:00Z";
-const ticket = {
-  id: "ticket-1", code: "T-000012", title: "Восстановить доступ к системе",
-  status: "in_progress", status_label: "В работе", priority: "P2",
-  queue: "Техническая поддержка", assignee: "operator", created_at: timestamp, updated_at: timestamp,
-  resolution_due_at: "2026-12-03T12:30:00Z", sla_breached: false,
-};
-
-for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }, { width: 390, height: 844 }]) {
-  test(`manager tracks work and creates a service draft at ${viewport.width}px`, async ({ page }, info) => {
-    const errors: string[] = [];
-    const unsupportedRequests: string[] = [];
-    const serviceWrites: Array<Record<string, unknown>> = [];
-    const responseFailures: string[] = [];
-    await page.setViewportSize(viewport);
-    page.on("pageerror", error => errors.push(error.message));
-    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
-    page.on("response", response => { if (response.status() >= 400) responseFailures.push(new URL(response.url()).pathname); });
-
-    await page.route("**/api/**", async route => {
-      const request = route.request();
-      const path = new URL(request.url()).pathname;
-      let data: unknown;
-      if (path === "/api/web/session/me") data = manager;
-      else if (path === "/api/web/notifications/unread_count") return route.fulfill({ json: { status: "ok", unread_count: 0 } });
-      else if (path === "/api/web/notifications/push/config") data = { enabled: false, public_key: null };
-      else if (path === "/api/web/management/tickets") data = { tickets: [ticket], statuses: [{ value: "in_progress", label: "В работе" }] };
-      else if (path === "/api/web/management/tickets/ticket-1") {
-        data = { ticket, timeline: [{ id: 1, type: "status_changed", at: timestamp, from_status_label: "В очереди", to_status_label: "В работе" }] };
-      } else if (path === "/api/web/management/services") {
-        const draft = { code: "workplace.map_record", title: "Восстановление доступа", status: "draft", section: "Рабочее место" };
-        if (request.method() === "POST") { serviceWrites.push(request.postDataJSON()); data = draft; }
-        else data = { sections: [{ code: "workplace", title: "Рабочее место" }], services: serviceWrites.length ? [draft] : [] };
-      } else if (path === "/api/web/reports/summary") {
-        data = {
-          period: { days: 14, start_at: "2026-11-19T08:30:00Z", end_at: timestamp, queue_id: null },
-          filters: { queue_options: [] },
-          summary: { open_backlog_count: 1, closed_in_period_count: 0, avg_resolution_minutes: null,
-            first_response_compliance_percent: null, resolution_compliance_percent: null, reopen_rate_percent: null },
-          daily_trend: [], backlog_by_priority: [], aging_buckets: [], status_age: [], top_queues: [],
-          top_requesters: [], request_kinds: [], tickets_by_service: [], tickets_by_offering: [], recent_tickets: [],
-        };
-      } else {
-        unsupportedRequests.push(path);
-        return route.fulfill({ status: 404, json: { status: "error" } });
-      }
-      return route.fulfill({ json: { status: "success", data } });
-    });
-
-    await page.goto("/app");
-    await expect(page).toHaveURL(/\/app\/management$/);
-    await page.getByRole("link", { name: "T-000012 Восстановить доступ к системе" }).click();
-    const progress = page.getByRole("region", { name: "Ход выполнения T-000012" });
-    await expect(progress.getByText("В очереди → В работе")).toBeVisible();
-    await expect(progress.getByRole("button")).toHaveCount(0);
-    await page.screenshot({ path: info.outputPath(`management-ticket-${viewport.width}.png`), fullPage: true });
-
-    const navigation = page.getByRole("navigation", { name: "Раздел: Управление поддержкой" });
-    await navigation.getByRole("link", { name: "Услуги" }).click();
-    await page.getByLabel("Раздел каталога").selectOption("workplace");
-    await page.getByLabel("Название услуги").fill("Восстановление доступа");
-    const create = page.getByRole("button", { name: "Создать черновик" });
-    await expect(create).toBeInViewport();
-    await create.click();
-    await expect(page.getByRole("status")).toHaveText("Черновик услуги «Восстановление доступа» создан.");
-    expect(serviceWrites).toHaveLength(1);
-    expect(serviceWrites[0]).toMatchObject({ title: "Восстановление доступа", service_code: "workplace" });
-    await page.screenshot({ path: info.outputPath(`management-services-${viewport.width}.png`), fullPage: true });
-
-    await navigation.getByRole("link", { name: "Отчёты" }).click();
-    await expect(page.getByText("Закрыто за период")).toBeVisible();
-    await page.goto("/app/admin");
-    await expect(page).toHaveURL(/\/app\/management$/);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
-    expect(unsupportedRequests).toEqual([]);
-    expect(responseFailures).toEqual([]);
-    expect(errors).toEqual([]);
-  });
+async function managerFixture(page: Page) {
+  // The shared fixture supplies the ordinary support payloads from the real routes.
+  // Override the browser session to run the candidate UI as a manager.
+  const login = await page.request.post("/api/web/session/login", { data: { login: "support", password: "secret" } });
+  expect(login.ok()).toBe(true);
+  await page.route("**/api/web/session/me", route => route.fulfill({ json: { status: "success", data: manager } }));
+  await page.route("**/api/web/notifications/unread_count", route => route.fulfill({ json: { status: "ok", unread_count: 0 } }));
+  await page.addInitScript(() => localStorage.setItem("helpdesk-notification-intro-v1:team-lead", "1"));
 }
+
+test("manager uses the normal support ticket UI and keeps a legacy deep link", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await managerFixture(page);
+  const disallowed: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/web/management") || path.startsWith("/api/web/support/command-center") || path.endsWith("/read")) disallowed.push(path);
+  });
+
+  await page.goto("/app");
+  await expect(page).toHaveURL("/app/tickets");
+  await expect(page.getByRole("heading", { name: "Очередь обращений" })).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Навигация поддержки" });
+  await expect(nav.getByRole("link", { name: "Услуги" })).toHaveAttribute("href", studioPath);
+  await expect(nav.getByRole("link", { name: "Настройки службы" })).toHaveAttribute("href", "/app/admin/settings");
+  await expect(nav.getByRole("link", { name: "Отчёты" })).toHaveAttribute("href", "/app/reports");
+  await expect(nav.getByRole("link", { name: "Согласования" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Действия" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Закрепить панель", exact: true }).click();
+  await page.getByRole("button", { name: /T-200001/ }).click();
+  await expect(page).toHaveURL("/app/tickets/ticket-1");
+  await expect(page.getByRole("heading", { name: "Ошибка синхронизации профиля" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Диалог", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Диагностика", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("manager-shared-ticket-1366.png"), fullPage: true });
+
+  await page.goto("/app/management?ticket=ticket-1");
+  await expect(page).toHaveURL("/app/tickets/ticket-1");
+  await expect(page.getByRole("heading", { name: "Ошибка синхронизации профиля" })).toBeVisible();
+  await page.goto("/app/admin/settings/observer");
+  await expect(page).toHaveURL("/app/tickets");
+  expect(disallowed).toEqual([]);
+});
+
+test("manager creates a scoped draft in the same Studio and opens only authorized service tabs", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await managerFixture(page);
+  const writes: ScenarioDraftDefinition[] = [];
+  const disallowed: string[] = [];
+  let draft: ScenarioDraftDefinition | undefined;
+  await page.route("**/api/web/admin/request-studio/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    let data: unknown;
+    if (path.endsWith("/catalog")) data = {
+      services: [{ code: "workplace", public_title: "Рабочее место", lifecycle_status: "published", visibility: "public" }],
+      categories: [], offerings: [], scenarios: [], total: 0, offset: 0, limit: 100,
+    };
+    else if (path.endsWith("/authoring-options")) data = { policies: {}, request_templates: [] };
+    else if (path.endsWith("/services") && method === "POST") {
+      const definition: ScenarioDraftDefinition = route.request().postDataJSON().definition;
+      writes.push(definition);
+      draft = { ...definition, scenario_key: "draft-scoped-1", offering_full_code: "workplace.draft-1", process_binding: { request_template_key: "draft-1" } };
+      data = { scenario: { id: "scenario-1", archived: false }, draft: { revision: 1, definition: draft } };
+    } else if (path.endsWith("/scenarios/scenario-1/readiness")) data = {
+      revision: 1, readiness: { can_publish: false, variants_checked: 0, issues: [] }, diff: [], outcomes: [],
+    };
+    else {
+      disallowed.push(method + " " + path);
+      return route.fulfill({ status: 403, json: { status: "error" } });
+    }
+    await route.fulfill({ json: { status: "success", data } });
+  });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/app/management/services");
+  await expect(page).toHaveURL(studioPath);
+  await expect(page.getByRole("region", { name: "Каталог услуг" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Создать категорию" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Создать услугу", exact: true }).click();
+  await page.getByLabel("Название услуги", { exact: true }).fill("Восстановление доступа");
+  await expect(page.getByText("Черновик сохранён. Ревизия 1.", { exact: true })).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ title: "Восстановление доступа", service_code: "workplace" });
+  await expect(page.getByRole("button", { name: "Опубликовать", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Архивировать сценарий", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("manager-studio-draft-1920.png"), fullPage: true });
+
+  await page.goto("/app/admin/settings?section=notifications");
+  const settings = page.getByRole("navigation", { name: "Разделы настроек службы" });
+  await expect(settings.getByRole("button", { name: "Очереди" })).toHaveAttribute("aria-current", "page");
+  await expect(settings.getByRole("button", { name: "Маршрутизация" })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Состояние системы" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Удалить", exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(disallowed).toEqual([]);
+});

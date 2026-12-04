@@ -391,7 +391,7 @@ from web_api.request_scenario_fragment_handlers import (
     handle_fragment_list, handle_fragment_create, handle_fragment_detail, handle_fragment_archive, handle_fragment_insert,
 )
 from web_api.request_scenario_admin_handlers import (
-    handle_scenario_upgrade_v4, handle_scenario_catalog, handle_scenario_category_create, handle_scenario_category_update,
+    handle_scenario_upgrade_v4, handle_scenario_catalog, handle_scenario_authoring_options, handle_scenario_category_create, handle_scenario_category_update,
     handle_scenario_category_archive, handle_scenario_create, handle_scenario_detail,
     handle_scenario_service_create, handle_scenario_convert_forms, handle_scenario_document_validate, handle_scenario_document_export,
     handle_scenario_draft_save, handle_scenario_catalog_visibility, handle_scenario_archive, handle_scenario_versions, handle_scenario_simulate,
@@ -805,6 +805,7 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/admin/helpdesk/policy-health/simulate', handle_web_admin_policy_health_simulate),
         web.get('/api/web/admin/request-studio/capabilities', handle_web_admin_request_studio_capabilities),
         web.get('/api/web/admin/request-studio/catalog', handle_scenario_catalog),
+        web.get('/api/web/admin/request-studio/authoring-options', handle_scenario_authoring_options),
         web.post('/api/web/admin/request-studio/categories', handle_scenario_category_create),
         web.put('/api/web/admin/request-studio/categories/{identifier}', handle_scenario_category_update),
         web.delete('/api/web/admin/request-studio/categories/{identifier}', handle_scenario_category_archive),

@@ -7,9 +7,11 @@ import json
 
 from sqlalchemy import select, text, exists, or_, func
 
-from app.db.models import RequestTemplate, HelpdeskServiceOffering
+from app.db.models import HelpdeskService, HelpdeskServiceOffering, RequestTemplate
 from app.db.request_scenario_models import RequestStudioCategory, RequestStudioDraft, RequestStudioScenario, RequestStudioScenarioVersion, RequestStudioSession
-from app.repos.service_catalog_repo import ServiceCatalogRepo, CatalogVisibilityConflict
+from app.repos.helpdesk_policy_repo import HelpdeskPolicyRepo
+from app.repos.service_catalog_repo import ServiceCatalogRepo, CatalogVisibilityConflict, serialize_offering, serialize_service
+from tickets.request_scenario_catalog import category_path_is_public
 from tickets.request_studio_catalog_projection import admin_catalog_guide, offering_cards
 from tickets.request_scenario_runtime import ScenarioRuntime
 from tickets.request_scenario_validation import validate_scenario
@@ -47,10 +49,151 @@ def _set_common_route_default(definition, common):
         definition.processing.defaults.route = "default"
 
 
+def _published_public(item):
+    return bool(item and item.get("lifecycle_status") == "published" and item.get("visibility") == "public")
+
+
+def _author_offering_visible(offering, service, categories, actor_id):
+    if not offering or not _published_public(service) or offering["visibility"] != "public":
+        return False
+    status = offering["lifecycle_status"]
+    if status != "published" and not (status == "draft" and offering["created_by"] == actor_id):
+        return False
+    metadata = offering.get("metadata") or {}
+    studio = metadata.get("studio_catalog", {}) if isinstance(metadata, dict) else {}
+    folder = studio.get("category_id") if isinstance(studio, dict) else None
+    return category_path_is_public(folder, categories)
+
+
+def _author_definition_visible(raw, categories):
+    return category_path_is_public(raw.get("category_id"), categories) and all(
+        entry.get("visibility", "public") == "public"
+        and category_path_is_public(entry.get("category_id"), categories)
+        for entry in raw.get("entry_points", [])
+    )
+
+
+def _author_scenario_visible(row, draft, published_definition, categories, actor_id):
+    if row.archived or not category_path_is_public(row.category_id, categories):
+        return False
+    if row.published_version_id:
+        if not row.enabled or not published_definition or not _author_definition_visible(published_definition, categories):
+            return False
+    elif row.created_by != actor_id:
+        return False
+    return _author_definition_visible(draft.definition, categories)
+
+
+def _project_author_offering(offering):
+    fields = ("offering_id", "service_id", "service_code", "code", "full_code", "name", "public_title",
+              "short_description", "description", "lifecycle_status", "visibility", "sort_order",
+              "ticket_type_code", "request_type", "request_template_key", "default_queue_id",
+              "routing_policy_code", "sla_policy_code", "published_at")
+    metadata = offering["metadata"]
+    studio = metadata.get("studio_catalog", {}) if isinstance(metadata, dict) else {}
+    safe_studio = {key: studio[key] for key in ("category_id", "synonyms") if isinstance(studio, dict) and key in studio}
+    return {**{key: offering[key] for key in fields}, "metadata": {"studio_catalog": safe_studio}}
+
+
+AUTHOR_POLICY_KINDS = frozenset({"priority", "routing", "sla", "ola", "approval", "notification", "closure", "visibility"})
+_BLOCK_POLICY_FIELDS = {
+    "sla": (("sla", "policy_ref"),),
+    "sla_attachment": (("sla", "policy_ref"), ("ola", "ola_policy_ref")),
+    "ola_attachment": (("ola", "policy_ref"),),
+    "routing_attachment": (("routing", "policy_ref"),),
+    "submit_ticket": (("sla", "policy_ref"), ("ola", "ola_policy_ref"), ("routing", "routing_policy_ref")),
+}
+
+
+def _policy_references(definition):
+    refs = {(kind, code, None) for kind, code in definition["process_binding"].get("policy_refs", {}).items()}
+    for block in definition.get("blocks", []):
+        refs.update((kind, block[field], block["id"])
+                    for kind, field in _BLOCK_POLICY_FIELDS.get(block["kind"], ()) if block.get(field))
+    return refs
+
+
+def author_policy_available(policy, scopes):
+    return bool(policy and policy["is_active"] and policy["published_at"] and (
+        policy["scope_level"] == "system" or policy["scope_ref"] in scopes.get(policy["scope_level"], ())
+    ))
+
+
 class RequestScenarioRepo:
     def __init__(self, session, auth):
         self.session, self.auth = session, auth
         self.catalog = ServiceCatalogRepo(session)
+
+    @property
+    def is_manager_author(self):
+        return getattr(self.auth, "actor_role", None) == "manager"
+
+    async def _author_categories(self, service_code):
+        rows = await self.session.scalars(select(RequestStudioCategory).where(
+            RequestStudioCategory.service_code == service_code).execution_options(populate_existing=True))
+        return {row.id: row for row in rows}
+
+    async def _author_offering(self, full_code, *, lock=False):
+        query = select(HelpdeskServiceOffering, HelpdeskService).join(HelpdeskService).where(
+            HelpdeskServiceOffering.full_code == full_code
+        ).execution_options(populate_existing=True)
+        if lock:
+            query = query.with_for_update(read=True)
+        pair = (await self.session.execute(query)).one_or_none()
+        if not pair:
+            raise ScenarioAdminError("NOT_FOUND", 404)
+        offering, service = pair
+        categories = await self._author_categories(service.code)
+        if not _author_offering_visible(serialize_offering(offering, service_code=service.code),
+                                         serialize_service(service), categories, self.auth.actor_id):
+            raise ScenarioAdminError("NOT_FOUND", 404)
+        return categories
+
+    async def author_catalog(self):
+        categories = await self.categories()
+        services = [item for item in await self.catalog.list_services(published_only=True) if _published_public(item)]
+        by_service = {item["code"]: item for item in services}
+        by_category = {item["id"]: item for item in categories}
+        offerings = [
+            item for item in await self.catalog.list_offerings()
+            if _author_offering_visible(item, by_service.get(item["service_code"]), by_category, self.auth.actor_id)
+        ]
+        return services, [
+            item for item in categories
+            if item["service_code"] in by_service and category_path_is_public(item["id"], by_category)
+        ], offerings
+
+    async def author_policy_context(self):
+        services, categories, offerings = await self.author_catalog()
+        template_codes = {item["request_template_key"] for item in offerings}
+        template_codes.update((item.get("metadata") or {}).get("studio_default_template") for item in services)
+        templates = [
+            item for item in await HelpdeskPolicyRepo(self.session).list_request_templates(include_inactive=False)
+            if item["published_at"] and item["template_code"] in template_codes
+        ]
+        scopes = {
+            "service": {item[field] for item in services for field in ("service_id", "code")},
+            "category": {item["id"] for item in categories} | {
+                str(item["category_id"]) for item in templates if item["category_id"] is not None
+            },
+            "offering": {item[field] for item in offerings for field in ("offering_id", "full_code")},
+            "request_template": {item["template_code"] for item in templates},
+            "ticket_type": {item["ticket_type"] for item in templates},
+        }
+        return templates, scopes
+
+    async def _check_author_policy_changes(self, draft, prior=None):
+        refs = _policy_references(draft)
+        if prior:
+            refs -= _policy_references(prior)
+        if not refs:
+            return
+        _, scopes = await self.author_policy_context()
+        repo = HelpdeskPolicyRepo(self.session)
+        for kind, code in {(kind, code) for kind, code, _ in refs}:
+            selected = await repo.resolve_policy_ref(kind=kind, code=code)
+            if not author_policy_available(selected.get("policy"), scopes):
+                raise ScenarioAdminError("POLICY_REFERENCE_UNAVAILABLE")
 
     async def create_service(self, raw, *, copy_source_id=None, require_public_section=False):
         """Create the internal catalog binding with the map, in one transaction."""
@@ -63,8 +206,16 @@ class RequestScenarioRepo:
             raise ScenarioAdminError("VALIDATION_ERROR")
         code = TypeAdapter(CatalogCode).validate_python(raw.get("service_code"))
         service = await self._service_lock(code)
+        if (self.is_manager_author or require_public_section) and not _published_public(service):
+            if self.is_manager_author:
+                raise ScenarioAdminError("NOT_FOUND", 404)
+            raise ScenarioAdminError("SERVICE_SECTION_UNAVAILABLE", 409)
+        if self.is_manager_author and copy_source_id is not None:
+            raise ScenarioAdminError("FORBIDDEN", 403)
         prior = await self.session.scalar(select(RequestStudioScenario).where(RequestStudioScenario.scenario_key == raw.get("scenario_key")))
         if prior:
+            if self.is_manager_author and (prior.created_by != self.auth.actor_id or prior.service_code != code):
+                raise ScenarioAdminError("REVISION_CONFLICT", 409)
             row, draft = await self.detail(prior.id)
             # Normalize additive DTO defaults before comparing an older draft
             # with a retried create request.
@@ -96,19 +247,18 @@ class RequestScenarioRepo:
             if left != right:
                 raise ScenarioAdminError("REVISION_CONFLICT", 409)
             return {"scenario": serialize(row), "draft": serialize(draft), **({"asset_rebindings": rebindings} if rebindings is not None else {})}
-        if require_public_section and not (service["lifecycle_status"] == "published" and service["visibility"] == "public"):
-            raise ScenarioAdminError("SERVICE_SECTION_UNAVAILABLE", 409)
         if raw.get("offering_full_code") or (raw.get("process_binding") or {}).get("request_template_key"):
             raise ScenarioAdminError("CATALOG_BINDING_INVALID")
         configured = (service.get("metadata") or {}).get("studio_default_template")
         offerings = await self.catalog.list_offerings(service_code=code)
+        categories = await self._author_categories(code) if self.is_manager_author else None
         candidates = sorted({item["request_template_key"] for item in offerings
-            if item.get("request_template_key") and item.get("lifecycle_status") == "published"})
+            if item.get("request_template_key") and item.get("lifecycle_status") == "published"
+            and (categories is None or _author_offering_visible(item, service, categories, self.auth.actor_id))})
         template_key = configured or (code if code in candidates else candidates[0] if len(candidates) == 1 else None)
         if not template_key:
             # Compare processing, not question schemas. Equivalent bridges are
             # interchangeable for v2 and section policy overrides remain canonical.
-            from app.repos.helpdesk_policy_repo import HelpdeskPolicyRepo
             fingerprints = {}
             for candidate in candidates:
                 effective = await HelpdeskPolicyRepo(self.session).resolve_effective_request_template(template_code=candidate, raise_if_missing=False)
@@ -119,15 +269,21 @@ class RequestScenarioRepo:
                 template_key = sorted(fingerprints)[0]
         if not template_key:
             raise ScenarioAdminError("SERVICE_PROCESSING_DEFAULT_REQUIRED", 409)
-        from app.repos.helpdesk_policy_repo import HelpdeskPolicyRepo
         effective = await HelpdeskPolicyRepo(self.session).resolve_effective_request_template(template_code=template_key, raise_if_missing=False)
         template = effective.get("request_template") or {}
         if not template.get("published_at") or not template.get("is_active"):
             raise ScenarioAdminError("SERVICE_PROCESSING_DEFAULT_REQUIRED", 409)
         offering_code = "map_" + hashlib.sha256(str(raw.get("scenario_key")).encode()).hexdigest()[:32]
+        if self.is_manager_author and await self.catalog.get_offering_by_full_code(f"{code}.{offering_code}"):
+            raise ScenarioAdminError("REVISION_CONFLICT", 409)
         bound = {**raw, "schema_version": max(2, version), "offering_full_code": code + "." + offering_code,
                  "process_binding": {**(raw.get("process_binding") or {}), "request_template_key": template_key}, "publish_offering": True}
         definition = ScenarioDraftDefinition.model_validate(bound)
+        if categories is not None:
+            raw_definition = definition.model_dump(mode="json")
+            if not _author_definition_visible(raw_definition, categories):
+                raise ScenarioAdminError("CATEGORY_BINDING_INVALID")
+            await self._check_author_policy_changes(raw_definition)
         queue_defaults = {}
         if unified_queue_enabled():
             from app.db.models import TicketQueue
@@ -152,8 +308,10 @@ class RequestScenarioRepo:
         from app.repos import TicketFormPacksRepo
         offering = await self.catalog.get_offering_by_full_code(code)
         if not offering:
-            raise ScenarioAdminError("OFFERING_NOT_FOUND", 404)
+            raise ScenarioAdminError("NOT_FOUND" if self.is_manager_author else "OFFERING_NOT_FOUND", 404)
         await self._service_lock(offering["service_code"])
+        if self.is_manager_author:
+            await self._author_offering(code, lock=True)
         current = await self.session.scalar(select(RequestStudioScenario).where(
             RequestStudioScenario.offering_full_code == code).order_by(RequestStudioScenario.archived, RequestStudioScenario.created_at))
         if current:
@@ -167,7 +325,6 @@ class RequestScenarioRepo:
         key = offering.get("request_template_key")
         form = next((item for item in pack["forms"] if item["key"] == key or item.get("request_template_key") == key), None)
         if form is None:
-            from app.repos.helpdesk_policy_repo import HelpdeskPolicyRepo
             from tickets.request_template_submission import _find_registry_form_schema, _registry_pack_from_template
             policies = HelpdeskPolicyRepo(self.session)
             effective = await policies.resolve_effective_request_template(template_code=key, raise_if_missing=False)
@@ -191,6 +348,8 @@ class RequestScenarioRepo:
         await self.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:code, 0))"), {"code": code})
         service = await self.catalog.get_service_by_code(code)
         if not service:
+            if self.is_manager_author:
+                raise ScenarioAdminError("NOT_FOUND", 404)
             raise ScenarioAdminError("SERVICE_NOT_FOUND", 404)
         return service
 
@@ -333,7 +492,15 @@ class RequestScenarioRepo:
         draft_stmt = select(RequestStudioDraft).where(RequestStudioDraft.scenario_id == identifier)
         draft = await self.session.scalar(draft_stmt.with_for_update().execution_options(populate_existing=True) if lock else draft_stmt)
         if not draft:
+            if self.is_manager_author:
+                raise ScenarioAdminError("NOT_FOUND", 404)
             raise ScenarioAdminError("DRAFT_NOT_FOUND", 409)
+        if self.is_manager_author:
+            categories = await self._author_offering(row.offering_full_code, lock=lock)
+            published = await self.session.get(RequestStudioScenarioVersion, row.published_version_id) if row.published_version_id else None
+            published_definition = published.definition if published and published.state == "published" else None
+            if not _author_scenario_visible(row, draft, published_definition, categories, self.auth.actor_id):
+                raise ScenarioAdminError("NOT_FOUND", 404)
         return row, draft
 
     async def set_catalog_visibility(self, identifier, payload):
@@ -394,6 +561,12 @@ class RequestScenarioRepo:
             raise ScenarioAdminError("SCENARIO_SEMANTICS_IMMUTABLE", 409) from exc
         if (definition.scenario_key, definition.service_code, definition.offering_full_code) != (row.scenario_key, row.service_code, row.offering_full_code):
             raise ScenarioAdminError("CATALOG_BINDING_IMMUTABLE")
+        if self.is_manager_author:
+            categories = await self._author_categories(row.service_code)
+            raw_definition = definition.model_dump(mode="json")
+            if not _author_definition_visible(raw_definition, categories):
+                raise ScenarioAdminError("CATEGORY_BINDING_INVALID")
+            await self._check_author_policy_changes(raw_definition, draft.definition)
         await self._binding(definition)
         before = self._draft_audit(row, draft)
         from tickets.request_scenario_assets import validate_material_references
@@ -501,7 +674,18 @@ class RequestScenarioRepo:
                 **({"preview_stop": engine.stop_for(state)} if payload.author_preview else {}), **terminal_trace}
 
     async def catalog_view(self, *, query="", status="all", offset=0, limit=100, category_id=None, service_code=None, offering_code=None):
-        categories = await self.categories()
+        if self.is_manager_author:
+            services, categories, offerings = await self.author_catalog()
+            fields = ("service_id", "code", "name", "public_title", "short_description", "description", "icon",
+                      "lifecycle_status", "visibility", "sort_order", "default_queue_id", "default_ticket_type_code",
+                      "default_routing_policy_code", "default_sla_policy_code")
+            services = [{key: item[key] for key in fields} for item in services]
+            offerings = [_project_author_offering(item) for item in offerings]
+        else:
+            categories = await self.categories()
+            offerings = await self.catalog.list_offerings()
+            services = await self.catalog.list_services()
+        offering_codes = {item["full_code"] for item in offerings}
         selected = {category_id} if category_id else None
         if selected is not None:
             # Include all descendants before slicing the result page.
@@ -511,8 +695,6 @@ class RequestScenarioRepo:
                     break
                 selected.update(additions)
         category_names = {item["id"]: item["title"] for item in categories}
-        offerings = await self.catalog.list_offerings()
-        services = await self.catalog.list_services()
         rows = (await self.session.execute(select(RequestStudioScenario, RequestStudioDraft, RequestStudioScenarioVersion.version,
             func.coalesce(func.jsonb_array_length(RequestStudioScenarioVersion.definition["entry_points"]), 0), RequestStudioScenarioVersion.definition).join(RequestStudioDraft, RequestStudioDraft.scenario_id == RequestStudioScenario.id).outerjoin(RequestStudioScenarioVersion, (RequestStudioScenarioVersion.id == RequestStudioScenario.published_version_id) & (RequestStudioScenarioVersion.state == "published")).order_by(RequestStudioScenario.title, RequestStudioScenario.id))).all()
         scenarios, published_guides, draft_guides = [], [], []
@@ -520,6 +702,11 @@ class RequestScenarioRepo:
         for record in rows:
             row, draft, published_version, published_entry_count = record[:4]
             published_definition = record[4] if len(record) > 4 else None
+            if self.is_manager_author and (
+                row.offering_full_code not in offering_codes
+                or not _author_scenario_visible(row, draft, published_definition, categories_by_id, self.auth.actor_id)
+            ):
+                continue
             item = serialize(row)
             from tickets.request_studio_catalog_projection import draft_definition_changed
             item['has_draft_changes'] = not row.archived and (not row.published_version_id or draft_definition_changed(draft.definition, published_definition))

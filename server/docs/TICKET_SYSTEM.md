@@ -290,7 +290,7 @@ Watchdog проверяет его раз в минуту и блокирует 
 ### Метрики (GET; RBAC support/admin)
 
 - `/api/tickets/metrics/backlog`, `/api/tickets/metrics/aging`, `/api/tickets/metrics/sla`, `/api/tickets/metrics/reopen_rate`, `/api/tickets/metrics/top`, `/api/tickets/metrics/status_age`. Доступ для администратора, поддержки и аудитора. Query: `queue_id`, `days`, `period_start`, `period_end`, `top_n`.
-- Руководитель читает `GET /api/web/reports/summary` и `GET /api/web/management/tickets[/{ticket_id}]`. Эти представления исключают скрытые и архивные заявки. Отчёт не включает логины заявителей. История содержит управленческие события о статусе, назначении, очереди и приоритете.
+- Руководитель использует очередь и карточку `/api/web/support/`, переназначает заявки через штатные команды и читает `GET /api/web/reports/summary`. Очередь, карточка и отчёты исключают скрытые и архивные заявки. Отчёт не включает логины заявителей.
 
 **Конфигурация:** `TICKET_RESOLUTION_VALIDATION_MODE` (warn|enforce), `TICKET_REQUIRE_ROOT_CAUSE_PRIORITIES`, `TICKET_METRICS_DEFAULT_DAYS`, `TICKET_METRICS_MAX_DAYS`. Миграции 021–022.
 

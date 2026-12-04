@@ -4,7 +4,6 @@ import { ChevronDown, ChevronLeft, ChevronRight, Pin, PinOff } from "lucide-reac
 
 import {
   ADMIN_HOME_PATH,
-  MANAGEMENT_HOME_PATH,
   type AppNavItem,
   type AppWorkspaceId,
   canUseNavigationItemInContext,
@@ -24,7 +23,7 @@ type AppSidebarProps = {
   autoHide?: boolean; pinned?: boolean; onPinnedChange?: (pinned: boolean) => void;
   collapsed?: boolean;
   hasAdminAccess: boolean;
-  hasManagementAccess?: boolean;
+  isManager?: boolean;
   hasRequesterAccess?: boolean;
   hasSupportAccess: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
@@ -59,13 +58,11 @@ function writeOpenGroups(groupIds: string[]) {
 
 function resolveSidebarWorkspace({
   hasAdminAccess,
-  hasManagementAccess,
   hasRequesterAccess = false,
   hasSupportAccess,
   pathname,
 }: {
   hasAdminAccess: boolean;
-  hasManagementAccess: boolean;
   hasRequesterAccess: boolean;
   hasSupportAccess: boolean;
   pathname: string;
@@ -76,9 +73,6 @@ function resolveSidebarWorkspace({
   }
   if (activeWorkspace === "admin" && hasAdminAccess) {
     return "admin";
-  }
-  if (activeWorkspace === "management" && hasManagementAccess) {
-    return "management";
   }
   if (activeWorkspace === "support" && hasSupportAccess) {
     return "support";
@@ -91,9 +85,6 @@ function resolveSidebarWorkspace({
   }
   if (hasRequesterAccess) {
     return "requester";
-  }
-  if (hasManagementAccess) {
-    return "management";
   }
   return null;
 }
@@ -328,7 +319,7 @@ export function AppSidebar({
   pinned = false,
   onPinnedChange,
   hasAdminAccess,
-  hasManagementAccess = false,
+  isManager = false,
   hasRequesterAccess = false,
   hasSupportAccess,
   onCollapsedChange,
@@ -342,8 +333,7 @@ export function AppSidebar({
   const currentPath = `${location.pathname}${location.search}${location.hash}`;
   const workspace = resolveSidebarWorkspace({
     hasAdminAccess,
-    hasManagementAccess,
-    hasRequesterAccess,
+      hasRequesterAccess,
     hasSupportAccess,
     pathname: location.pathname,
   });
@@ -360,24 +350,17 @@ export function AppSidebar({
     else { setManualOpen(false);setKeyboardFocus(false);setSuppressed(true);if(pinned)onPinnedChange?.(false);onCollapsedChange?.(true); }
   }
   const supportItems = useMemo(
-    () => getVisibleNavigationItems("support", permissions, { includeWorkspaceHome: true }),
-    [permissions],
+    () => getVisibleNavigationItems("support", permissions, { includeWorkspaceHome: true, isManager }),
+    [isManager, permissions],
   );
   const requesterItems = useMemo(
     () => getVisibleNavigationItems("requester", permissions, { includeWorkspaceHome: true }),
     [permissions],
   );
-  const managementItems = useMemo(
-    () => getVisibleNavigationItems("management", permissions),
-    [permissions],
-  );
-
   if (workspace === "requester") return <RequesterSidebar items={requesterItems} currentPath={currentPath} onNavigate={onNavigate} worktimePortalUrl={worktimePortalUrl} worktimeHandoffEnabled={worktimeHandoffEnabled} />;
 
   const isAdmin = workspace === "admin";
-  const isManagement = workspace === "management";
-  const brandLabel = isAdmin ? "КООРДИНАТА — администрирование"
-    : isManagement ? "КООРДИНАТА — кабинет руководителя" : "pc_client HelpDesk workspace";
+  const brandLabel = isAdmin ? "КООРДИНАТА — администрирование" : "pc_client HelpDesk workspace";
   const sidebar = (
     <aside
       data-testid={autoHide ? "support-navigation" : undefined}
@@ -406,10 +389,10 @@ export function AppSidebar({
           collapsed ? "justify-center px-2" : "",
         )}
         title={collapsed ? brandLabel : undefined}
-        to={isAdmin ? ADMIN_HOME_PATH : isManagement ? MANAGEMENT_HOME_PATH : "/app/support"}
+        to={isAdmin ? ADMIN_HOME_PATH : "/app/support"}
       >
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-white text-brand-700 shadow-soft">
-          {isAdmin || isManagement ? (
+          {isAdmin ? (
             <img src={koordinataMark} width={34} height={28} alt="" />
           ) : (
             <span className={cn("text-base font-black", collapsed ? "tracking-normal" : "tracking-[0.18em]")}>PC</span>
@@ -417,10 +400,10 @@ export function AppSidebar({
         </div>
         <div className={cn("min-w-0", collapsed ? "sr-only" : "")}>
           <p className={isAdmin ? "text-sm font-bold tracking-wide text-white" : "text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-100/70"}>
-            {isAdmin || isManagement ? "КООРДИНАТА" : "pc_client"}
+            {isAdmin ? "КООРДИНАТА" : "pc_client"}
           </p>
           <p className="text-sm font-semibold leading-tight">
-            {isAdmin ? "Администрирование" : isManagement ? "Руководитель" : "Поддержка"}
+            {isAdmin ? "Администрирование" : "Поддержка"}
           </p>
         </div>
       </Link>
@@ -444,10 +427,7 @@ export function AppSidebar({
             permissions={permissions}
           />
         ) : null}
-        {isManagement ? (
-          <SupportSidebar collapsed={false} currentPath={currentPath} items={managementItems}
-            label="Навигация руководителя" onNavigate={onNavigate} />
-        ) : null}
+
       </div>
 
       {showCollapseToggle ? (

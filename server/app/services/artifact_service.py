@@ -107,6 +107,16 @@ class ArtifactService:
                     ticket.queue_id, auth_context.actor_id,
                 ):
                     return None, FORBIDDEN
+            if auth_context.actor_role == "manager":
+                from tickets.management_visibility import is_management_ticket_visible
+
+                if (
+                    not is_management_ticket_visible(ticket)
+                    or artifact.operation_id is not None
+                    or not await self._ticket_repo.ticket_contains_artifact(target_ticket_id, artifact_id, chat_only=True)
+                ):
+                    return None, FORBIDDEN
+                return (None, EXPIRED) if expired else (artifact, None)
             if auth_context.actor_role in {"admin", "support", "auditor"}:
                 from tickets.handlers import can_read_ui_ticket
 

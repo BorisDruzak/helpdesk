@@ -1,7 +1,7 @@
 import { ChevronDown, CircleUserRound, LogOut } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { Link } from "react-router-dom";
-import { ADMIN_HOME_PATH, MANAGEMENT_HOME_PATH, REQUESTER_HOME_PATH } from "../../app/navigation";
+import { ADMIN_HOME_PATH, REQUESTER_HOME_PATH } from "../../app/navigation";
 import koordinataMark from "../../assets/koordinata-green-gold.svg?no-inline";
 import { NotificationBell } from "../../features/notifications/notification-bell";
 
@@ -33,8 +33,6 @@ export function AppTopbar({
   workspaceOptions,
   workspaceValue
 }: AppTopbarProps) {
-  const isManagement = workspaceValue === "management";
-
   if (workspaceValue === "requester") return (
     <header className="requester-topbar">
       <div className="requester-topbar__heading">
@@ -61,8 +59,8 @@ export function AppTopbar({
       <div className="flex flex-col gap-3 px-4 py-3 md:px-6 xl:px-8">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-col gap-3 md:flex-row md:items-center">
-            {workspaceValue === "admin" || isManagement ? (
-              <Link className="inline-flex w-fit items-center gap-2 rounded-panel text-sm font-bold tracking-wide text-brand-900 focus-visible:ring-2 focus-visible:ring-brand-600 lg:hidden" to={isManagement ? MANAGEMENT_HOME_PATH : ADMIN_HOME_PATH}>
+            {workspaceValue === "admin" ? (
+              <Link className="inline-flex w-fit items-center gap-2 rounded-panel text-sm font-bold tracking-wide text-brand-900 focus-visible:ring-2 focus-visible:ring-brand-600 lg:hidden" to={ADMIN_HOME_PATH}>
                 <img src={koordinataMark} width={36} height={30} alt="" />
                 КООРДИНАТА
               </Link>
@@ -87,9 +85,9 @@ export function AppTopbar({
           </div>
 
           <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 md:flex md:flex-wrap xl:w-auto">
-            {!isManagement ? <div className="col-span-2 min-w-0 md:w-full md:min-w-[240px] md:max-w-[420px] md:flex-1">
+            <div className="col-span-2 min-w-0 md:w-full md:min-w-[240px] md:max-w-[420px] md:flex-1">
               <SearchField placeholder={searchPlaceholder} />
-            </div> : null}
+            </div>
 
             <NotificationBell requester={false} userLogin={userLogin} />
 

@@ -28,14 +28,6 @@ export const ReportsPage = lazy(() =>
   import("../../pages/reports").then((module) => ({ default: module.ReportsPage })),
 );
 
-export const ManagementTicketsPage = lazy(() =>
-  import("../../pages/management/tickets-page").then((module) => ({ default: module.ManagementTicketsPage })),
-);
-
-export const ManagementServicesPage = lazy(() =>
-  import("../../pages/management/services-page").then((module) => ({ default: module.ManagementServicesPage })),
-);
-
 export const HelpPage = lazy(() =>
   import("../../pages/help").then((module) => ({ default: module.HelpPage })),
 );

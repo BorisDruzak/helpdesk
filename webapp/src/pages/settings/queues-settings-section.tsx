@@ -11,7 +11,7 @@ import {buildQueueDraft, buildOlaDraft} from './settings-form-model';
 
 import {SettingsField, PermissionNotice} from './settings-fields';
 import type {ServiceSettingsModel} from './use-service-settings';
-export function QueuesSettingsSection({model}:{model:ServiceSettingsModel}){const {requestChange,setDirty,payload,canManageQueues,queueDeniedReason,setSelectedQueueId,selectedQueue,queueDraft,setQueueDraft,olaDraft,setOlaDraft,newMemberActorId,setNewMemberActorId,newMemberRole,setNewMemberRole,queueMutation,memberMutation,removeMemberMutation,olaMutation}=model; if(!payload)return null;
+export function QueuesSettingsSection({model,canManageQueueMembers=true}:{model:ServiceSettingsModel;canManageQueueMembers?:boolean}){const {requestChange,setDirty,payload,canManageQueues,queueDeniedReason,setSelectedQueueId,selectedQueue,queueDraft,setQueueDraft,olaDraft,setOlaDraft,newMemberActorId,setNewMemberActorId,newMemberRole,setNewMemberRole,queueMutation,memberMutation,removeMemberMutation,olaMutation}=model; if(!payload)return null;
 return (
             <div className="settings-object-editor">
               <Card className="h-fit">
@@ -122,21 +122,21 @@ return (
                               <p className="font-medium text-slate-900">{member.actor_id}</p>
                               <p className="text-slate-500">{member.role_in_queue ?? "role_in_queue не задан"}</p>
                             </div>
-                            <Button
+                            {canManageQueueMembers && <Button
                               disabled={!canManageQueues || removeMemberMutation.isPending}
                               onClick={() => removeMemberMutation.mutate(member.actor_id)}
                               size="sm"
                               variant="ghost"
                             >
                               Удалить
-                            </Button>
+                            </Button>}
                           </div>
                         ))
                       ) : (
                         <p className="text-sm text-slate-500">У выбранной очереди участников пока нет.</p>
                       )}
 
-                      <QueueMemberPicker model={model}/>
+                      {canManageQueueMembers && <QueueMemberPicker model={model}/>}
                     </CardContent>
                   </Card>
 

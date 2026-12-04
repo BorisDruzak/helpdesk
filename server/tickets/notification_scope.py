@@ -7,6 +7,7 @@ from sqlalchemy import and_, false, or_, select, true
 
 from app.db.models import Ticket, TicketNotification, TicketQueueMember, UiUser
 from app.repos import ticket_events_repo as ticket_repo_module
+from tickets.management_visibility import MANAGEMENT_VISIBLE_TICKET
 from tickets.queue_mode import unified_queue_enabled
 
 
@@ -24,6 +25,8 @@ async def notification_scope_clause(session, auth):
     role, actor = auth.actor_role, auth.actor_id
     if role in {"admin", "auditor"}:
         ticket_scope = true()
+    elif role == "manager":
+        ticket_scope = MANAGEMENT_VISIBLE_TICKET
     elif role == "user":
         ticket_scope = Ticket.requester_id == actor
     elif role == "support":

@@ -56,6 +56,7 @@ export function useScenarioEditor(autosaveEnabled = false, mapFirst = false) {
     else if (!snapshot.offering_full_code && latestDefinition.current) updateDefinition(rebindCopiedMaterials({
       ...latestDefinition.current, offering_full_code: value.draft.definition.offering_full_code,
       service_code: value.draft.definition.service_code,
+      scenario_key: value.draft.definition.scenario_key,
       schema_version: value.draft.definition.schema_version, publish_offering: value.draft.definition.publish_offering,
       process_binding: { ...latestDefinition.current.process_binding, request_template_key: value.draft.definition.process_binding.request_template_key },
     }, value.asset_rebindings));

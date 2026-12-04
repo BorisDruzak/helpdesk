@@ -8,13 +8,15 @@ from loguru import logger
 from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy.exc import DBAPIError
 
+from access_control.service import can_role
 from app.db import get_session
-from app.repos.request_scenario_repo import RequestScenarioRepo, ScenarioAdminError, serialize
+from app.repos.helpdesk_policy_repo import HelpdeskPolicyRepo
+from app.repos.request_scenario_repo import AUTHOR_POLICY_KINDS, RequestScenarioRepo, ScenarioAdminError, author_policy_available, definition_hash, serialize
 from auth.middleware import require_auth
 from tickets.request_scenario_runtime import ScenarioConflict, ScenarioInputError
 from tickets.request_scenario_fragments import FragmentDependencyError
 from tickets.request_scenario_validation import ScenarioValidationError, ScenarioIssue
-from web_api.dto.request_scenario import CatalogCode, StrictModel
+from web_api.dto.request_scenario import CatalogCode, Key, StrictModel
 from web_api.dto.request_scenario_admin import CategoryInput, Identifier, RevisionInput, ScenarioCreate, ScenarioSave, SimulationInput, ScenarioPublish, ScenarioRollback
 from tickets.request_scenario_publication import ScenarioPublicationService
 from tickets.request_studio_publication import RequestStudioConfirmationError
@@ -92,9 +94,13 @@ def _validation_issues(exc):
 
 
 async def _run(request, operation, *, write=False):
+    auth = request["auth_context"]
+    role = getattr(auth, "actor_role", None)
+    if role == "manager" and not can_role(role, "service.catalog.author"):
+        return web.json_response({"status": "error", "error_code": "FORBIDDEN"}, status=403)
     try:
         async with get_session() as session:
-            result = await operation(RequestScenarioRepo(session, request["auth_context"]))
+            result = await operation(RequestScenarioRepo(session, auth))
             if write:
                 await session.commit()
         return web.json_response({"status": "success", "data": result}, headers={"Cache-Control": "no-store"})
@@ -125,11 +131,31 @@ async def _run(request, operation, *, write=False):
         return web.json_response({"status": "error", "error_code": "SCENARIO_ADMIN_FAILED"}, status=500)
 
 
-@require_auth("admin", "auditor")
+@require_auth("admin", "auditor", "manager")
 async def handle_scenario_catalog(request):
     async def operation(repo):
         query = CatalogQuery.model_validate_strings(dict(request.query))
         return await repo.catalog_view(query=query.q, status=query.status, offset=query.offset, limit=query.limit, category_id=query.category_id, service_code=query.service_code, offering_code=query.offering_code)
+    return await _run(request, operation)
+
+
+@require_auth("manager")
+async def handle_scenario_authoring_options(request):
+    async def operation(repo):
+        templates, scopes = await repo.author_policy_context()
+        policy_fields = ("code", "kind", "title", "is_active", "published_at")
+        template_fields = ("template_code", "public_title", "ticket_type", "is_active", "published_at")
+        policies = await HelpdeskPolicyRepo(repo.session).list_policies(include_inactive=False)
+        return {
+            "request_templates": [{key: item[key] for key in template_fields} for item in templates],
+            "policies": {
+                kind: [
+                    {key: item[key] for key in policy_fields} for item in items
+                    if author_policy_available(item, scopes)
+                ]
+                for kind, items in policies.items() if kind in AUTHOR_POLICY_KINDS
+            },
+        }
     return await _run(request, operation)
 
 
@@ -163,18 +189,27 @@ async def handle_scenario_create(request):
     return await _run(request, operation, write=True)
 
 
-@require_auth("admin")
+@require_auth("admin", "manager")
 async def handle_scenario_service_create(request):
     async def operation(repo):
         payload = await _payload(request, ServiceScenarioCreate)
-        return await repo.create_service(payload.definition, copy_source_id=payload.copy_source_id)
+        definition = payload.definition
+        if repo.is_manager_author:
+            if payload.copy_source_id is not None:
+                raise ScenarioAdminError("FORBIDDEN", 403)
+            client_key = TypeAdapter(Key).validate_python(definition.get("scenario_key"))
+            key = definition_hash([repo.auth.actor_id, definition.get("service_code"), client_key])
+            definition = {**definition, "scenario_key": f"author_{key}"}
+        return await repo.create_service(definition, copy_source_id=payload.copy_source_id)
     return await _run(request, operation, write=True)
 
 
-@require_auth("admin")
+@require_auth("admin", "manager")
 async def handle_scenario_convert_forms(request):
     async def operation(repo):
         payload = await _payload(request, ScenarioConversionInput)
+        if repo.is_manager_author and not payload.offering_full_code:
+            raise ScenarioAdminError("FORBIDDEN", 403)
         codes = [payload.offering_full_code] if payload.offering_full_code else sorted(
             item["full_code"] for item in await repo.catalog.list_offerings() if item["lifecycle_status"] != "retired")
         if len(codes) > 500:
@@ -230,7 +265,7 @@ async def handle_scenario_document_export(request):
     return await _run(request, operation)
 
 
-@require_auth("admin", "auditor")
+@require_auth("admin", "auditor", "manager")
 async def handle_scenario_detail(request):
     async def operation(repo):
         row, draft = await repo.detail(_id(request))
@@ -245,7 +280,7 @@ async def handle_scenario_catalog_visibility(request):
     return await _run(request, operation, write=True)
 
 
-@require_auth("admin")
+@require_auth("admin", "manager")
 async def handle_scenario_draft_save(request):
     async def operation(repo):
         return await repo.save(_id(request), await _payload(request, ScenarioSave))
@@ -267,14 +302,14 @@ async def handle_scenario_versions(request):
     return await _run(request, operation)
 
 
-@require_auth("admin", "auditor")
+@require_auth("admin", "auditor", "manager")
 async def handle_scenario_simulate(request):
     async def operation(repo):
         return await repo.simulate(_id(request), await _payload(request, SimulationInput))
     return await _run(request, operation)
 
 
-@require_auth("admin", "auditor")
+@require_auth("admin", "auditor", "manager")
 async def handle_scenario_readiness(request):
     async def operation(repo):
         payload = await _payload(request, RevisionInput)

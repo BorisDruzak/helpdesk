@@ -6,7 +6,7 @@ import type { SupportWorkspaceContext, SupportWorkspaceSelectedTicket } from "..
 
 export type SimpleSupportTicketProps = {
   detail: SupportTicketDetailPayload; ticket?: SupportWorkspaceSelectedTicket | null; context?: SupportWorkspaceContext | null;
-  actorId?: string; isAdmin?: boolean; canWork: boolean; canAssign?: boolean; pending?: boolean; error?: string | null;
+  actorId?: string; isAdmin?: boolean; canWork: boolean; canOpenTechnicalActions?: boolean; canAssign?: boolean; pending?: boolean; error?: string | null;
   onStatus: (value: string) => void; onClaim?: () => void; onResolve: () => void; onAdvanced: (mode?: "passport" | "tools" | "sla" | "ticket") => void;
   onToggleQueue?: () => void; queueCollapsed?: boolean;
   inspector?: ReactNode; inspectorOpen?: boolean; onInspectorOpen?: () => void; onInspectorClose?: () => void; additionalActions?: ReactNode; unifiedQueue?: boolean; onQueue: () => void; onManage?: (kind: "queue" | "priority") => void; conversation: ReactNode;
@@ -32,7 +32,7 @@ export function SimpleSupportTicket(props: SimpleSupportTicketProps) {
   } else if (["in_progress", "waiting_on_user", "waiting_on_internal_team", "waiting_on_vendor"].includes(raw.status) && mine) {
     if (raw.status !== "in_progress" && takeAllowed && allowed("in_progress")) primary = { label: "Возобновить работу", hint: "Обращение вернётся в работу. Ожидание ответа завершится.", run: () => onStatus("in_progress") };
     else if (allowed("resolved")) primary = { label: detail.actions.can_resolve_and_close ? "Решить и закрыть" : "Решить обращение", hint: detail.actions.can_resolve_and_close ? "Укажите результат для сотрудника. Обращение будет решено и закрыто." : "Укажите результат. После решения сотрудник сможет подтвердить его, если это требует политика.", run: props.onResolve };
-  } else if (raw.status === "waiting_on_approval") {
+  } else if (raw.status === "waiting_on_approval" && props.canOpenTechnicalActions !== false) {
     primary = { label: "Проверить согласование", hint: "Проверьте ожидаемые решения в центре согласований.", run: () => { window.location.href = "/app/support/approvals"; } };
   } else if (raw.status === "resolved" && allowed("closed")) {
     primary = { label: "Закрыть обращение", hint: "Сервер проверит подтверждение сотрудника и политику закрытия.", run: () => onStatus("closed") };
@@ -49,7 +49,7 @@ export function SimpleSupportTicket(props: SimpleSupportTicketProps) {
           <details className="simple-menu"><summary className="simple-button">Действия ▾</summary><div>
             {raw.status === "in_progress" && allowed("waiting_on_user") && (mine || isAdmin) ? <button type="button" onClick={() => onStatus("waiting_on_user")}>Ожидать ответа сотрудника</button> : null}
             {props.onManage && canWork ? <>{!props.unifiedQueue ? <button type="button" onClick={() => props.onManage?.("queue")}>Изменить очередь</button> : null}<button type="button" onClick={() => props.onManage?.("priority")}>Изменить приоритет</button></> : null}
-            {props.additionalActions}<button type="button" onClick={() => { setDetailsOpen(true); onAdvanced("tools"); }}>Диагностика</button>
+            {props.additionalActions}{props.canOpenTechnicalActions !== false && <button type="button" onClick={() => { setDetailsOpen(true); onAdvanced("tools"); }}>Диагностика</button>}
           </div></details>
           <button className="simple-button simple-ticket__details-toggle" type="button" aria-expanded={Boolean(factsOpen)} onClick={() => { if (factsOpen) props.onInspectorClose?.(); else props.onInspectorOpen?.(); setDetailsOpen(!factsOpen); }}>Сведения</button>
         </div>

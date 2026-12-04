@@ -69,6 +69,8 @@ async def handle_get_ticket_events(request):
             }
         }
     """
+    if getattr(request.get("auth_context"), "actor_role", None) == "manager":
+        return web.json_response({"status": "error", "error_code": "FORBIDDEN"}, status=403)
     if not DB_AVAILABLE:
         return web.json_response(
             {
@@ -237,6 +239,8 @@ async def handle_ticket_messages(request):
         # Get messages since agent_seq=5
         GET /api/tickets/550e8400-e29b-41d4-a716-446655440000/messages?since_agent_seq=5
     """
+    if getattr(request.get("auth_context"), "actor_role", None) == "manager":
+        return web.json_response({"status": "error", "error_code": "FORBIDDEN"}, status=403)
     if not DB_AVAILABLE:
         return web.json_response(
             {

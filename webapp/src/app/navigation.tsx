@@ -31,9 +31,7 @@ export const ADMIN_STATUS_PATH = `${ADMIN_SETTINGS_PATH}/status`;
 export const ADMIN_TECH_PATH = `${ADMIN_SETTINGS_PATH}/tech`;
 export const ADMIN_OBSERVER_PATH = `${ADMIN_SETTINGS_PATH}/observer`;
 export const ADMIN_INTEGRATIONS_PATH = `${ADMIN_SETTINGS_PATH}/integrations`;
-export const MANAGEMENT_HOME_PATH = "/app/management";
-export const MANAGEMENT_SERVICES_PATH = "/app/management/services";
-export const MANAGEMENT_REPORTS_PATH = "/app/management/reports";
+export const REQUEST_STUDIO_PATH = "/app/admin/request-template-studio";
 export const REQUESTER_HOME_PATH = "/app/requester";
 export const REQUESTER_NEW_PATH = "/app/requester/new";
 export const REQUESTER_TICKETS_PATH = "/app/requester/tickets";
@@ -42,11 +40,10 @@ export const REQUESTER_PROFILE_SETUP_PATH = "/app/requester/profile/setup";
 export const REQUESTER_DEVICES_PATH = "/app/requester/devices";
 export const REQUESTER_DEVICES_LINK_PATH = "/app/requester/devices/link";
 
-export type AppWorkspaceId = "support" | "admin" | "requester" | "management";
+export type AppWorkspaceId = "support" | "admin" | "requester";
 export type AppDomainId =
   | "support-primary"
   | "requester-primary"
-  | "management-primary"
   | "catalog-intake"
   | "service-management"
   | "system";
@@ -60,6 +57,7 @@ export type AppNavItem = {
   icon: LucideIcon;
   isPrimary?: boolean;
   isWorkspaceHome?: boolean;
+  manager?: "only" | "excluded";
   label: string;
   order: number;
   permission?: string;
@@ -98,14 +96,6 @@ export const appNavigationDomains: AppNavigationDomain[] = [
     label: "Support",
     description: "Рабочая зона оператора",
     icon: Ticket,
-    order: 10,
-  },
-  {
-    id: "management-primary",
-    workspace: "management",
-    label: "Управление поддержкой",
-    description: "Обращения, услуги и отчёты",
-    icon: ClipboardCheck,
     order: 10,
   },
   {
@@ -217,6 +207,7 @@ export const appNavigation: AppNavItem[] = [
     workspace: "support",
     domainId: "support-primary",
     to: "/app/support/approvals",
+    manager: "excluded",
     permission: "ticket.queue.view",
     activePatterns: ["/app/support/approvals/*"],
     order: 30,
@@ -229,7 +220,7 @@ export const appNavigation: AppNavItem[] = [
     workspace: "support",
     domainId: "support-primary",
     to: "/app/reports",
-    permission: "workspace.support.view",
+    permission: "reports.view",
     order: 40,
   },
   {
@@ -244,38 +235,29 @@ export const appNavigation: AppNavItem[] = [
     order: 50,
   },
   {
-    label: "Обращения",
-    description: "Статусы, исполнители и ход работы",
-    icon: Ticket,
-    section: "management",
-    workspace: "management",
-    domainId: "management-primary",
-    to: MANAGEMENT_HOME_PATH,
-    permission: "workspace.management.view",
-    order: 10,
-    isWorkspaceHome: true,
-  },
-  {
     label: "Услуги",
-    description: "Черновики услуг поддержки",
+    description: "Каталог и подготовка черновиков услуг",
     icon: FolderKanban,
-    section: "management",
-    workspace: "management",
-    domainId: "management-primary",
-    to: MANAGEMENT_SERVICES_PATH,
+    section: "support",
+    workspace: "support",
+    domainId: "support-primary",
+    to: REQUEST_STUDIO_PATH,
     permission: "service.catalog.author",
+    manager: "only",
     order: 20,
   },
   {
-    label: "Отчёты",
-    description: "Показатели работы технической поддержки",
-    icon: BarChart3,
-    section: "management",
-    workspace: "management",
-    domainId: "management-primary",
-    to: MANAGEMENT_REPORTS_PATH,
-    permission: "reports.view",
-    order: 30,
+    label: "Настройки службы",
+    description: "Очереди и маршрутизация обращений",
+    icon: Settings2,
+    section: "support",
+    workspace: "support",
+    domainId: "support-primary",
+    to: ADMIN_SETTINGS_PATH,
+    permission: "settings.view",
+    manager: "only",
+    exact: true,
+    order: 60,
   },
   {
     label: "Состояние системы",
@@ -298,7 +280,7 @@ export const appNavigation: AppNavItem[] = [
     section: "admin",
     workspace: "admin",
     domainId: "catalog-intake",
-    to: "/app/admin/request-template-studio",
+    to: REQUEST_STUDIO_PATH,
     permission: "admin.forms.view",
     order: 10,
   },
@@ -510,10 +492,6 @@ export function getActiveWorkspace(path: string): AppWorkspaceId | null {
     return "support";
   }
 
-  if (pathname === MANAGEMENT_HOME_PATH || pathname.startsWith(`${MANAGEMENT_HOME_PATH}/`)) {
-    return "management";
-  }
-
   if (pathname === ADMIN_HOME_PATH || pathname.startsWith("/app/admin/")) {
     return "admin";
   }
@@ -547,14 +525,16 @@ export function isNavItemActive(item: AppNavItem, path: string) {
 export function getVisibleNavigationItems(
   workspace: AppWorkspaceId,
   permissions: string[] = [],
-  options: { includeWorkspaceHome?: boolean } = {},
+  options: { includeWorkspaceHome?: boolean; isManager?: boolean } = {},
 ): AppNavItem[] {
-  const includeWorkspaceHome = options.includeWorkspaceHome ?? (workspace === "support" || workspace === "management");
+  if (workspace === "admin" && options.isManager) return [];
+  const includeWorkspaceHome = options.includeWorkspaceHome ?? workspace === "support";
   return sortByOrder(
     appNavigation.filter(
       (item) =>
         item.workspace === workspace &&
         !item.hidden &&
+        (options.isManager ? item.manager !== "excluded" : item.manager !== "only") &&
         canShowItem(item, permissions) &&
         (includeWorkspaceHome || !item.isWorkspaceHome),
     ),
@@ -565,7 +545,7 @@ export function getVisibleNavigationDomains(
   workspace: AppWorkspaceId,
   permissions: string[] = [],
 ): VisibleNavigationDomain[] {
-  const visibleItems = getVisibleNavigationItems(workspace, permissions, { includeWorkspaceHome: workspace === "management" });
+  const visibleItems = getVisibleNavigationItems(workspace, permissions, { includeWorkspaceHome: false });
   return sortByOrder(appNavigationDomains.filter((domain) => domain.workspace === workspace))
     .map((domain) => ({
       ...domain,
@@ -593,7 +573,7 @@ export function getActiveNavigationDomain(
   permissions: string[] = [],
 ): VisibleNavigationDomain | null {
   const activeItem = getActiveNavItem(path, permissions);
-  if (!activeItem || (activeItem.isWorkspaceHome && activeItem.workspace !== "management")) {
+  if (!activeItem || activeItem.isWorkspaceHome) {
     return null;
   }
 
@@ -632,9 +612,6 @@ export function getWorkspaceLabel(pathname: string) {
   const workspace = getActiveWorkspace(pathname);
   if (workspace === "admin") {
     return "Администрирование";
-  }
-  if (workspace === "management") {
-    return "Руководитель";
   }
   if (workspace === "requester") {
     return "Кабинет пользователя";

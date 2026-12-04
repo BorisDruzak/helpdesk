@@ -155,6 +155,12 @@ The seed is idempotent, creates baseline services (`workplace`, `access`, `netwo
 - `/app/help`: requester chooses service and offering, fills the linked form, runs runtime-backed safe preview and submits `service_code`, `offering_code`, `offering_full_code` and `request_template_key`. It has no local Knowledge suggestions or deflection actions.
 - The browser requester flow is the sole Helpdesk catalog client and sends only catalog references with the ticket form.
 
+## Manager authoring
+
+The Support workspace opens the same Studio for managers with `service.catalog.author`. Studio authoring reads cover public published services, public categories, public published maps and the manager's own drafts. The existing draft endpoints keep revision checks and record the authenticated actor. Drafts created through the former management screen remain available under their original offering and scenario identifiers.
+
+`GET /api/web/admin/request-studio/authoring-options` returns the manager's available published template and policy choices. Scoped simulation and readiness are available to managers. Publication, archive, visibility changes, bulk conversions and shared fragment administration require an administrator.
+
 ## Reporting
 
 `GET /api/web/reports/summary` includes `tickets_by_service` and `tickets_by_offering`. Queries use explicit indexed ticket columns and bucket legacy/null rows as `Без каталога / Legacy`.

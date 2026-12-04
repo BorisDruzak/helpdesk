@@ -47,13 +47,6 @@ PERMISSION_CATALOG: tuple[PermissionDefinition, ...] = (
         "Workspaces",
     ),
     PermissionDefinition(
-        "workspace.management.view",
-        "Открывать кабинет руководителя",
-        "Рабочая область для контроля заявок, отчётов и подготовки услуг.",
-        "workspaces",
-        "Рабочие области",
-    ),
-    PermissionDefinition(
         "reports.view",
         "Смотреть отчёты",
         "Просмотр операционных показателей Helpdesk.",
@@ -285,6 +278,13 @@ PERMISSION_CATALOG: tuple[PermissionDefinition, ...] = (
         "Тикеты",
     ),
     PermissionDefinition(
+        "ticket.watch",
+        "Следить за заявкой",
+        "Подписка на уведомления по доступной заявке.",
+        "tickets",
+        "Тикеты",
+    ),
+    PermissionDefinition(
         "ticket.comment.public",
         "Писать публичные комментарии",
         "Ответы, которые видит requester.",
@@ -394,6 +394,7 @@ ROLE_DEFAULTS: dict[str, frozenset[str]] = {
             "ticket.status.change",
             "ticket.queue.change",
             "ticket.assign",
+            "ticket.watch",
             "ticket.comment.public",
             "ticket.comment.internal",
             "ticket.passport.manage",
@@ -409,11 +410,20 @@ ROLE_DEFAULTS: dict[str, frozenset[str]] = {
     ),
     "manager": frozenset(
         {
-            "workspace.management.view",
+            "workspace.support.view",
             "service.catalog.author",
             "reports.view",
+            "settings.view",
+            "settings.manage_queues",
+            "settings.manage_routing",
             "ticket.queue.view",
             "ticket.detail.view",
+            "ticket.assign",
+            "ticket.watch",
+            "ticket.status.change",
+            "ticket.queue.change",
+            "ticket.comment.public",
+            "ticket.comment.internal",
         }
     ),
     "auditor": frozenset(
@@ -480,8 +490,6 @@ def get_available_workspaces(actor_role: str | None) -> list[str]:
         workspaces.append("support")
     if "workspace.requester.view" in permissions:
         workspaces.append("requester")
-    if "workspace.management.view" in permissions:
-        workspaces.append("management")
     return workspaces
 
 

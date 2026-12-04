@@ -28,7 +28,7 @@ async def management_client():
         yield client
 
 
-def test_manager_role_has_only_management_permissions():
+def test_manager_role_uses_support_workspace_without_technical_permissions():
     from app.repos.ui_users_repo import VALID_ROLES
     from web_api.dto.user_account import UserAccountUpdate
 
@@ -38,22 +38,23 @@ def test_manager_role_has_only_management_permissions():
         queue_ids=[], group_ids=[], reason="lead role",
     ).actor_role == "manager"
     payload = _build_session_payload(user_login="team-lead", actor_role="manager", auth_type="ui_token")
-    assert payload.default_workspace == "management"
-    assert payload.available_workspaces == ["management"]
-    assert set(payload.permissions) == {
-        "workspace.management.view", "service.catalog.author", "reports.view",
-        "ticket.queue.view", "ticket.detail.view",
-    }
+    assert payload.default_workspace == "support"
+    assert payload.available_workspaces == ["support"]
+    assert {"service.catalog.author", "reports.view", "ticket.queue.view", "ticket.detail.view",
+            "ticket.assign", "ticket.queue.change", "ticket.watch", "settings.manage_queues",
+            "settings.manage_routing"} <= set(payload.permissions)
+    assert {"workspace.admin.view", "workspace.management.view", "control.server.view", "control.server.action",
+            "observer.trace.view", "admin.observer.view", "ticket.tool.run", "admin.access.view"}.isdisjoint(payload.permissions)
 
 
-def test_group_permissions_cannot_turn_read_only_leadership_into_an_operator_role():
+def test_group_permissions_cannot_grant_manager_technical_access():
     from access_control.service import resolve_effective_access
 
     manager = resolve_effective_access(
-        actor_id="team-lead", actor_role="manager", group_permissions=["ticket.status.change", "workspace.support.view"],
+        actor_id="team-lead", actor_role="manager", group_permissions=["workspace.admin.view", "ticket.tool.run"],
     )
-    assert manager.workspaces == ["management"]
-    assert "ticket.status.change" not in manager.permissions
+    assert manager.workspaces == ["support"]
+    assert "ticket.tool.run" not in manager.permissions
     support = resolve_effective_access(
         actor_id="operator", actor_role="support", group_permissions=["workspace.management.view", "service.catalog.author"],
     )
@@ -64,17 +65,35 @@ def test_group_permissions_cannot_turn_read_only_leadership_into_an_operator_rol
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("post", "/api/web/support/tickets/T-000012/status"),
-        ("get", "/api/web/support/tickets/T-000012/workspace"),
+        ("post", "/api/web/support/tickets/T-000012/hide"),
+        ("get", "/api/web/support/tickets/T-000012/endpoint-tools"),
+        ("get", "/api/web/support/command-center"),
+        ("get", "/api/tickets/T-000012/events"),
+        ("get", "/api/tickets/T-000012/messages"),
+        ("get", "/api/admin/tickets/queues"),
+        ("put", "/api/web/settings/queues/1/members/operator"),
+        ("delete", "/api/web/settings/queues/1/members/operator"),
+        ("post", "/api/web/settings/sla_policies"),
+        ("put", "/api/web/settings/workflow_profiles"),
+        ("post", "/api/web/settings/calendars"),
+        ("post", "/api/web/settings/resolution_codes"),
         ("get", "/api/web/admin/access/catalog"),
         ("get", "/api/web/admin/observer/traces"),
-        ("post", "/api/web/admin/request-studio/scenarios/123/publish"),
         ("get", "/api/tickets/metrics/top"),
     ],
 )
 async def test_manager_cannot_open_privileged_routes(management_client, method, path):
     response = await management_client.request(method, path)
     assert response.status == 403
+
+
+async def test_manager_can_open_the_shared_support_bootstrap(management_client):
+    response = await management_client.get("/api/web/support/bootstrap")
+    assert response.status == 200
+    payload = (await response.json())["data"]
+    assert payload["workspace"] == "support"
+    assert "observer_trace" not in payload["features"]
+    assert "tool_actions" not in payload["features"]
 
 
 async def test_manager_can_access_reports(management_client, monkeypatch):

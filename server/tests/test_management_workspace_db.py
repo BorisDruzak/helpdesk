@@ -8,7 +8,9 @@ from aiohttp.test_utils import TestClient, TestServer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.db.models import HelpdeskServiceOffering, Ticket, TicketQueue, UiUser
+from app.db.models import Artifact, HelpdeskServiceOffering, Ticket, TicketEvent, TicketQueue, TicketQueueMember, UiUser
+from app.services.artifact_service import ArtifactService
+from auth.context import AuthContext, AuthType
 from auth.middleware import WEB_SESSION_COOKIE_NAME, auth_middleware
 from auth.password_service import hash_password
 from routes import setup_routes
@@ -84,11 +86,91 @@ async def test_manager_password_sign_in_opens_only_management_workspace(test_eng
         assert response.status == 200, await response.text()
         session = (await response.json())["data"]
         assert session["actor_role"] == "manager"
-        assert session["default_workspace"] == "management"
-        assert session["available_workspaces"] == ["management"]
+        assert session["default_workspace"] == "support"
+        assert session["available_workspaces"] == ["support"]
         cookies = {WEB_SESSION_COOKIE_NAME: response.cookies[WEB_SESSION_COOKIE_NAME].value}
-        assert (await client.get("/api/web/management/tickets", cookies=cookies)).status == 200
+        assert (await client.get("/api/web/support/queue", cookies=cookies)).status == 200
         assert (await client.get("/api/web/admin/access/catalog", cookies=cookies)).status == 403
+
+
+async def test_manager_uses_support_ticket_settings_and_assignment_routes(management_client, test_engine, monkeypatch):
+    from tickets import admin_config_handlers
+
+    monkeypatch.setattr(admin_config_handlers, "TICKET_ADMIN_CONFIG_WRITE_ENABLED", True)
+    ticket_id, hidden_id = str(uuid4()), str(uuid4())
+    async with async_sessionmaker(test_engine)() as session:
+        queue = TicketQueue(code="manager-operations", name="Контроль назначения", is_active=True)
+        session.add_all([queue, UiUser(user_login="operator-target", actor_role="support", password_hash="test", is_active=True)])
+        await session.flush()
+        queue_id = queue.id
+        session.add(TicketQueueMember(queue_id=queue_id, actor_id="operator-target"))
+        session.add_all([
+            Ticket(ticket_id=ticket_id, title="Проверка прав", description="Описание заявки",
+                   requester_id="employee", status="in_progress", queue_id=queue_id, device_id="private-device",
+                   evidence_ref="private-evidence", custom_fields={"ticket_context": {"target": "private-target"}}),
+            Ticket(ticket_id=hidden_id, title="Скрытая заявка", description="", requester_id="employee",
+                   status="in_progress", queue_id=queue_id, custom_fields={"support_workspace_visibility": {"hidden": True}}),
+        ])
+        await session.flush()
+        session.add(TicketEvent(ticket_id=ticket_id, event_type="device_changed", payload={"new_value": "private-device"}))
+        await session.commit()
+
+    queue_response = await management_client.get("/api/web/support/queue?include_hidden=1&include_archived=1")
+    assert queue_response.status == 200, await queue_response.text()
+    tickets = (await queue_response.json())["data"]["tickets"]
+    assert ticket_id in {item["ticket_id"] for item in tickets}
+    assert hidden_id not in {item["ticket_id"] for item in tickets}
+    assert "private-device" not in await queue_response.text()
+    detail_url = f"/api/web/support/tickets/{ticket_id}"
+    detail = await management_client.get(detail_url + "/workspace")
+    assert detail.status == 200, await detail.text()
+    assert (await detail.json())["data"]["detail"]["ticket"]["description"] == "Описание заявки"
+    assert "private-device" not in await detail.text()
+    assert "private-evidence" not in await detail.text()
+    assert "private-target" not in await detail.text()
+    assert (await management_client.get(f"/api/web/support/tickets/{hidden_id}/workspace")).status == 404
+
+    assigned = await management_client.post(detail_url + "/assign", json={"assignee_id": "operator-target"})
+    assert assigned.status == 200, await assigned.text()
+    blocked = await management_client.post(f"/api/web/support/tickets/{hidden_id}/assign", json={"assignee_id": "operator-target"})
+    assert blocked.status == 404
+    setting = await management_client.patch(f"/api/web/settings/queues/{queue_id}", json={"name": "Управление очередью"})
+    assert setting.status == 200, await setting.text()
+    assert (await setting.json())["queue"]["name"] == "Управление очередью"
+
+    watch_path = f"/api/tickets/{ticket_id}/watchers"
+    assert (await management_client.post(watch_path, json={"actor_id": "operator-target"})).status == 403
+    assert (await management_client.post(watch_path, json={"actor_id": "team-lead"})).status == 200
+    watching = await management_client.get(watch_path)
+    assert [item["actor_id"] for item in (await watching.json())["watchers"]] == ["team-lead"]
+    assert (await management_client.delete(watch_path + "/team-lead")).status == 200
+
+
+async def test_manager_downloads_only_chat_attachments_for_visible_tickets(test_engine):
+    ticket_id, attached_id, unlinked_id, diagnostic_id = (str(uuid4()) for _ in range(4))
+    async with async_sessionmaker(test_engine)() as session:
+        ticket = Ticket(ticket_id=ticket_id, title="Проверка вложений", description="", requester_id="employee", status="new")
+        session.add(ticket)
+        for artifact_id in (attached_id, unlinked_id, diagnostic_id):
+            session.add(Artifact(
+                artifact_id=artifact_id, ticket_id=ticket_id, original_name="document.txt",
+                storage_path="fixture/document.txt", mime_type="text/plain", size_bytes=1, sha256="0" * 64,
+                operation_id=str(uuid4()) if artifact_id == diagnostic_id else None,
+            ))
+        session.add(TicketEvent(ticket_id=ticket_id, event_type="chat_message", payload={"attachment_refs": [attached_id, diagnostic_id]}))
+        await session.commit()
+
+    async with async_sessionmaker(test_engine)() as session:
+        actor = AuthContext("team-lead", "manager", AuthType.UI_TOKEN)
+        service = ArtifactService(session)
+        assert (await service.get_artifact_for_download(attached_id, actor))[1] is None
+        assert (await service.get_artifact_for_download(attached_id, actor, ticket_id, require_exact_ticket=True))[1] is None
+        assert (await service.get_artifact_for_download(unlinked_id, actor))[1] == "forbidden"
+        assert (await service.get_artifact_for_download(diagnostic_id, actor))[1] == "forbidden"
+        ticket = await session.get(Ticket, ticket_id)
+        ticket.custom_fields = {"support_workspace_visibility": {"hidden": True}}
+        await session.commit()
+        assert (await service.get_artifact_for_download(attached_id, actor))[1] == "forbidden"
 
 
 async def test_management_reports_match_visible_tickets_and_omit_requester_logins(management_client, test_engine):

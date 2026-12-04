@@ -26,8 +26,6 @@ import {
   AdminTechPage,
   HelpPage,
   ReportsPage,
-  ManagementServicesPage,
-  ManagementTicketsPage,
   RequesterDevicesPage,
   RequesterDeviceLinkPage,
   RequesterHomePage,
@@ -48,8 +46,11 @@ import { WorktimeConnectPage } from "../features/auth/worktime-connect-page";
 import { RegisterPage } from "../features/auth/register-page";
 import { useSession } from "../features/auth/session-provider";
 import {
+  hasManagerStudioAccess,
   hasWorkspaceAccess,
+  managerServiceSettingsSections,
   resolveDefaultWorkspacePath,
+  resolveLegacyManagementPath,
   type AppWorkspace
 } from "../features/auth/workspace-access";
 import { hasPermission } from "../features/auth/permissions";
@@ -164,14 +165,17 @@ function WorkspaceIndexRedirect() {
 
 type WorkspaceAccessGateProps = {
   permission?: string;
+  managerAccess?: string | false;
   workspace: AppWorkspace;
   children: ReactNode;
 };
 
-function WorkspaceAccessGate({ permission, workspace, children }: WorkspaceAccessGateProps) {
+function WorkspaceAccessGate({ permission, managerAccess, workspace, children }: WorkspaceAccessGateProps) {
   const { session } = useSession();
+  const managerAllowed = session?.actor_role !== "manager" || managerAccess === undefined ||
+    (managerAccess !== false && hasPermission(session, managerAccess));
 
-  if (hasWorkspaceAccess(session, workspace) && (!permission || hasPermission(session, permission))) {
+  if (managerAllowed && hasWorkspaceAccess(session, workspace) && (!permission || hasPermission(session, permission))) {
     return <>{children}</>;
   }
 
@@ -193,12 +197,22 @@ function AdminUsersRoute() {
   return <AdminUsersPage canManageInvitations={session?.actor_role === "admin"} />;
 }
 
-function ScenarioStudioAccessGate({ children }: { children: ReactNode }) {
+function ScenarioStudioAccessGate({ children, authoring = false }: { children: ReactNode; authoring?: boolean }) {
   const { session } = useSession();
-  // The canonical Studio API grants auditors read access, without assigning
-  // the admin workspace. All editing remains admin-only in UI and server RBAC.
-  if (session?.actor_role === "auditor") return <>{children}</>;
+  if (hasManagerStudioAccess(session) || (!authoring && session?.actor_role === "auditor")) return <>{children}</>;
   return <WorkspaceAccessGate workspace="admin">{children}</WorkspaceAccessGate>;
+}
+
+function LegacyManagementRedirect() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate replace to={resolveLegacyManagementPath(pathname + search + hash) ?? "/app/tickets"} />;
+}
+
+function ServiceSettingsRoute() {
+  const { session } = useSession();
+  const sections = managerServiceSettingsSections(session);
+  if (sections.length) return <ServiceSettingsPage sections={sections} />;
+  return <WorkspaceAccessGate workspace="admin"><ServiceSettingsPage /></WorkspaceAccessGate>;
 }
 
 function RequesterNotFoundPage() {
@@ -383,7 +397,7 @@ export const appRoutes: RouteObject[] = [
           {
             path: "support/advanced",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={false}>
                 <Navigate to="/app/tickets?view=actions" replace />
               </WorkspaceAccessGate>
             )
@@ -391,7 +405,7 @@ export const appRoutes: RouteObject[] = [
           {
             path: "support/approvals",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={false}>
                 <ApprovalConsentCenterPage />
               </WorkspaceAccessGate>
             )
@@ -399,7 +413,7 @@ export const appRoutes: RouteObject[] = [
           {
             path: "tickets",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={"ticket.queue.view"}>
                 <TicketListPage />
               </WorkspaceAccessGate>
             )
@@ -407,7 +421,7 @@ export const appRoutes: RouteObject[] = [
           {
             path: "tickets/:ticketId",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={"ticket.detail.view"}>
                 <TicketDetailPage />
               </WorkspaceAccessGate>
             )
@@ -415,7 +429,7 @@ export const appRoutes: RouteObject[] = [
           {
             path: "tickets/:ticketId/passport/print",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={false}>
                 <TicketPassportPrintPage />
               </WorkspaceAccessGate>
             )
@@ -423,23 +437,15 @@ export const appRoutes: RouteObject[] = [
           {
             path: "reports",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={"reports.view"}>
                 <ReportsPage />
               </WorkspaceAccessGate>
             )
           },
-          {
-            path: "management",
-            element: <WorkspaceAccessGate workspace="management" permission="workspace.management.view"><ManagementTicketsPage /></WorkspaceAccessGate>,
-          },
-          {
-            path: "management/services",
-            element: <WorkspaceAccessGate workspace="management" permission="service.catalog.author"><ManagementServicesPage /></WorkspaceAccessGate>,
-          },
-          {
-            path: "management/reports",
-            element: <WorkspaceAccessGate workspace="management" permission="reports.view"><ReportsPage /></WorkspaceAccessGate>,
-          },
+          ...["management", "management/services", "management/reports"].map((path) => ({
+            path,
+            element: <LegacyManagementRedirect />,
+          })),
           {
             path: "settings",
             element: (
@@ -518,7 +524,7 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: "admin/request-template-studio/services/new",
-              element: <WorkspaceAccessGate workspace="admin"><AdminServiceCreatePage /></WorkspaceAccessGate>
+              element: <ScenarioStudioAccessGate authoring><AdminServiceCreatePage /></ScenarioStudioAccessGate>
             },
             {
               path: "admin/request-template-studio/services/:offeringCode",
@@ -616,11 +622,7 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: "admin/settings",
-            element: (
-              <WorkspaceAccessGate workspace="admin">
-                <ServiceSettingsPage />
-              </WorkspaceAccessGate>
-            )
+            element: <ServiceSettingsRoute />,
           }
         ]
       }

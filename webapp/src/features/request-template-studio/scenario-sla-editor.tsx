@@ -1,15 +1,17 @@
+import { fetchStudioAuthoringOptions, useScopedStudioAuthoring } from "./studio-authoring-scope";
 import { useEffect, useState } from "react";
 import { Input } from "../../components/ui/input";
 import { Select } from "../../components/ui/select";
 import { Button } from "../../components/ui/button";
-import { fetchHelpdeskModelRegistry, type AdminHelpdeskPolicyItem } from "../forms-builder/api";
+import type { AdminHelpdeskPolicyItem } from "../forms-builder/api";
 import { ProcessingFactsEditor } from "./scenario-processing-facts";
 import { newKey } from "./scenario-builder-model";
 import type { ScenarioBlock, ScenarioDraftDefinition, ScenarioSlaProfile } from "./scenario-contract";
 type SlaBlock = Extract<ScenarioBlock, { kind: "sla" }>;
 export function ScenarioSlaEditor({ block, definition, disabled, onChange }: { block: SlaBlock; definition: ScenarioDraftDefinition; disabled: boolean; onChange: (next: ScenarioDraftDefinition) => void }) {
+  const scoped = useScopedStudioAuthoring();
   const [policies, setPolicies] = useState<AdminHelpdeskPolicyItem[]>([]), [error, setError] = useState(false);
-  useEffect(() => { let active = true; if (!definition.processing) void fetchHelpdeskModelRegistry().then(data => { if (active) setPolicies((data.policies.sla ?? []).filter(item => item.is_active && !!item.published_at)); }).catch(() => { if (active) setError(true); }); return () => { active = false; }; }, [!!definition.processing]);
+  useEffect(() => { let active = true; if (!definition.processing) void fetchStudioAuthoringOptions(scoped).then(data => { if (active) setPolicies((data.policies.sla ?? []).filter(item => item.is_active && !!item.published_at)); }).catch(() => { if (active) setError(true); }); return () => { active = false; }; }, [!!definition.processing, scoped]);
   const update = (next: SlaBlock) => onChange({ ...definition, blocks: definition.blocks?.map(item => item.id === block.id ? next : item) });
   const profile = block.sla_profile ? definition.processing?.sla_profiles[block.sla_profile] : undefined;
   const canConvert = definition.schema_version === 4 && !block.transitions?.length && definition.entry_block_id !== block.id && !definition.entry_points?.some(entry => entry.target_block_id === block.id) && !definition.blocks?.some(item => item.transitions?.some(edge => edge.to === block.id));
