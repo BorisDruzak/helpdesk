@@ -8,9 +8,9 @@ import {type SettingsTab, type ActionFeedback, type QueueDraft, type RoutingDraf
 import {buildQueueDraft, buildRoutingDraft, buildRoutingConditionBuilder, buildPolicyDraft, buildCalendarDraft, buildResolutionDraft, buildOlaDraft, buildSlaTargetsDraft, buildPriorityMatrixDraft} from './settings-form-model';
 import {buildWorkflowProfileDraft} from './settings-workflow-model';
 
-export function useServiceSettingsState(){
+export function useServiceSettingsState(initialTab: SettingsTab = "overview"){
 const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<SettingsTab>("overview");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [dirtyGroups, setDirtyGroups] = useState<Record<string, boolean>>({});
   const dirty = Object.values(dirtyGroups).some(Boolean);
   const defaultGroup: Record<string,string> = {queues:'queue',routing:'routing',sla:'policy',calendars:'calendar',resolution:'resolution',tickets:'workflow'};

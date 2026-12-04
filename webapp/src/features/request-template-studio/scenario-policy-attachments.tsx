@@ -1,8 +1,9 @@
+import { fetchStudioAuthoringOptions, useScopedStudioAuthoring } from "./studio-authoring-scope";
 import { ScenarioOlaEditor } from "./scenario-ola";
 import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Select } from "../../components/ui/select";
-import { fetchHelpdeskModelRegistry, type AdminHelpdeskPolicyItem } from "../forms-builder/api";
+import type { AdminHelpdeskPolicyItem } from "../forms-builder/api";
 import type { ScenarioBlock, ScenarioDraftDefinition } from "./scenario-contract";
 import { ProcessingFactsEditor } from "./scenario-processing-facts";
 import { ScenarioMapProcessing } from "./scenario-map-processing";
@@ -10,12 +11,13 @@ import { connectPolicyAttachment, detachPolicyAttachment, isPolicyAttachment } f
 
 /** Shared published-registry chooser: never substitutes a made-up policy or duration. */
 export function usePublishedScenarioPolicies(enabled: boolean) {
+  const scoped = useScopedStudioAuthoring();
  const [policies, setPolicies] = useState<Record<string, AdminHelpdeskPolicyItem[]> | null>(null);
  const [error, setError] = useState(false), [attempt, setAttempt] = useState(0);
  useEffect(() => {
   if (!enabled) return;
   let active = true; setPolicies(null); setError(false);
-  void fetchHelpdeskModelRegistry().then(data => {
+  void fetchStudioAuthoringOptions(scoped).then(data => {
    if (active) setPolicies(Object.fromEntries(Object.entries(data.policies).map(([kind, values]) => [kind, values.filter((item, index, all) => item.is_active && !!item.published_at && all.findIndex(other => other.code === item.code && other.is_active && !!other.published_at) === index)])));
   }).catch(() => { if (active) setError(true); });
   return () => { active = false; };

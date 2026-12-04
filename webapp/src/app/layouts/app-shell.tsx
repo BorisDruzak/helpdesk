@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import {
   canUseNavigationItemInContext,
-  getActiveWorkspace,
   getSearchPlaceholder,
   getVisibleNavigationItems,
   isNavItemActive,
@@ -20,6 +19,7 @@ import {loadPanelPreferences,savePanelPreferences} from "../../shared/ui/workspa
 import {
   hasWorkspaceAccess,
   rememberWorkspacePath,
+  resolveSessionWorkspace,
   resolveWorkspaceSwitchPath,
   type AppWorkspace,
 } from "../../features/auth/workspace-access";
@@ -109,14 +109,14 @@ export function AppShell({ children }: AppShellProps) {
   const { logout, session } = useSession();
   const hasSupport = hasWorkspaceAccess(session, "support");
   const hasAdmin = hasWorkspaceAccess(session, "admin");
-  const hasManagement = hasWorkspaceAccess(session, "management");
+  const isManager = session?.actor_role === "manager";
   const hasRequester = hasWorkspaceAccess(session, "requester");
   const isTicketWorkspaceRoute = /^\/app\/tickets(?:\/[^/]+)?\/?$/.test(location.pathname);
   const isRequesterChatRoute = /^\/app\/requester\/tickets\/[^/]+\/?$/.test(location.pathname);
   const isStudioRoute = /^\/app\/admin\/request-template-studio\/?$/.test(location.pathname);
   const isFullHeightWorkspace = isTicketWorkspaceRoute || isRequesterChatRoute || isStudioRoute;
   const isFormsBuilderRoute = /^\/app\/admin\/forms\/?$/.test(location.pathname) || isStudioRoute;
-  const currentWorkspace = getActiveWorkspace(location.pathname) ?? "support";
+  const currentWorkspace = resolveSessionWorkspace(location.pathname, session) ?? "support";
   const account=session?.user_login??"";
   const [adminSidebarCollapsed, setAdminSidebarCollapsed] = useState(() => loadPanelPreferences(account,currentWorkspace,{navigationCollapsed:isFormsBuilderRoute,ticketListCollapsed:false}).navigationCollapsed);
   const sidebarOwner=JSON.stringify([account,currentWorkspace]);
@@ -142,8 +142,7 @@ export function AppShell({ children }: AppShellProps) {
   const workspaceOptions = [
     hasRequester ? { label: "Кабинет пользователя", value: "requester" } : null,
     hasSupport ? { label: "Поддержка", value: "support" } : null,
-    hasAdmin ? { label: "Администрирование", value: "admin" } : null,
-    hasManagement ? { label: "Руководитель", value: "management" } : null
+    hasAdmin ? { label: "Администрирование", value: "admin" } : null
   ].filter(Boolean) as Array<{ label: string; value: string }>;
 
   const workspaceValue = currentWorkspace;
@@ -182,7 +181,7 @@ export function AppShell({ children }: AppShellProps) {
           onPinnedChange={handleSidebarPin}
           collapsed={shouldManageSidebar ? adminSidebarCollapsed : false}
           hasAdminAccess={hasAdmin}
-          hasManagementAccess={hasManagement}
+          isManager={isManager}
           hasRequesterAccess={hasRequester}
           hasSupportAccess={hasSupport}
           onCollapsedChange={handleAdminSidebarCollapsedChange}

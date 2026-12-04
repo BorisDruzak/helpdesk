@@ -602,7 +602,7 @@ class TicketEventsRepo:
         if scope not in {"requester", "staff"}:
             raise ValueError(f"Unsupported read scope: {scope}")
 
-        actor_roles = ["user", "agent"] if scope == "requester" else ["support", "admin"]
+        actor_roles = ["user", "agent"] if scope == "requester" else ["support", "admin", "manager"]
         stmt = text(
             """
             SELECT
@@ -1013,7 +1013,7 @@ class TicketEventsRepo:
         result = await self.session.execute(select(Ticket).where(Ticket.ticket_code == ticket_code))
         return result.scalar_one_or_none()
 
-    async def ticket_contains_artifact(self, ticket_id: str, artifact_id: str) -> bool:
+    async def ticket_contains_artifact(self, ticket_id: str, artifact_id: str, *, chat_only: bool = False) -> bool:
         """
         Проверяет, есть ли в тикете событие с данным artifact_id:
         - tool_call_result: payload.artifacts[].artifact_id
@@ -1033,7 +1033,7 @@ class TicketEventsRepo:
                 SELECT 1 FROM ticket_events
                 WHERE ticket_id = :ticket_id
                   AND (
-                    ( event_type = 'tool_call_result'
+                    ( NOT :chat_only AND event_type = 'tool_call_result'
                       AND jsonb_typeof(COALESCE(payload->'artifacts', '[]'::jsonb)) = 'array'
                       AND EXISTS (
                         SELECT 1 FROM jsonb_array_elements(COALESCE(payload->'artifacts', '[]'::jsonb)) AS elem
@@ -1061,7 +1061,7 @@ class TicketEventsRepo:
                   )
             )
         """)
-        result = await self.session.execute(stmt, {"ticket_id": ticket_id, "artifact_id": artifact_id})
+        result = await self.session.execute(stmt, {"ticket_id": ticket_id, "artifact_id": artifact_id, "chat_only": chat_only})
         row = result.scalar_one()
         return bool(row)
     
@@ -1753,7 +1753,7 @@ class TicketEventsRepo:
             )
             .outerjoin(active_count_subq, active_count_subq.c.assignee_id == UiUser.user_login)
             .where(UiUser.is_active.is_(True))
-            .where(UiUser.actor_role.in_(("admin", "support")))
+            .where(UiUser.actor_role.in_(("admin", "support", "manager")))
         )
         if queue_id is not None:
             role_expr = TicketQueueMember.role_in_queue.label("role_in_queue")
@@ -1768,7 +1768,7 @@ class TicketEventsRepo:
                 )
                 .outerjoin(active_count_subq, active_count_subq.c.assignee_id == UiUser.user_login)
                 .where(UiUser.is_active.is_(True))
-                .where(UiUser.actor_role.in_(("admin", "support")))
+                .where(UiUser.actor_role.in_(("admin", "support", "manager")))
             )
             stmt = stmt.join(
                 TicketQueueMember,
@@ -1807,7 +1807,7 @@ class TicketEventsRepo:
             stmt = select(UiUser.user_login).where(
                 UiUser.user_login.in_(membership_actor_ids),
                 UiUser.is_active.is_(True),
-                UiUser.actor_role.in_(("admin", "support")),
+                UiUser.actor_role.in_(("admin", "support", "manager")),
             )
             return (await self.session.execute(stmt)).first() is not None
         if queue_id is None or not actor_id:
@@ -1850,6 +1850,8 @@ class TicketEventsRepo:
         """
         candidates = await self.list_assignable_users_with_load(queue_id=queue_id)
         for candidate in candidates:
+            if candidate.get("actor_role") == "manager":
+                continue  # Managers may take or receive explicitly assigned tickets.
             if max_active is not None and int(candidate.get("active_count") or 0) >= max_active:
                 continue
             user_login = candidate["user_login"]

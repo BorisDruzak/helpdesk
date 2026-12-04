@@ -48,7 +48,7 @@ def _extract_session_cookie_token(request: web.Request) -> Optional[str]:
 
 
 async def _can_read_ticket(ticket_id: str, auth_context: AuthContext) -> bool:
-    if not DB_AVAILABLE or not auth_context.has_role("admin", "support"):
+    if not DB_AVAILABLE or not auth_context.has_role("admin", "support", "manager"):
         return False
     from tickets.handlers import can_read_ui_ticket
 
@@ -93,12 +93,13 @@ class _AuthenticatedSubscriber:
             return False
         context = self.connection_data["auth_context"]
         try:
-            allowed = context.has_role("admin", "support")
             ticket_ids = (
                 {ticket_scope} if ticket_scope else
                 {message["ticket_id"]} if message.get("ticket_id")
                 else self.connection_data.get("ticket_subscriptions", set()).copy()
             )
+            manager = context.has_role("manager")
+            allowed = context.has_role("admin", "support") or (manager and bool(ticket_scope or message.get("ticket_id")))
             for ticket_id in ticket_ids:
                 if not await _can_read_ticket(ticket_id, context):
                     allowed = False
@@ -109,6 +110,17 @@ class _AuthenticatedSubscriber:
         if not allowed:
             await self.deny()
             return False
+        if manager:
+            if message.get("type") == "ticket_event_committed":
+                message = {
+                    "type": "ticket_event_committed",
+                    "ticket_id": ticket_scope or message["ticket_id"],
+                    "event_id": message.get("event_id"),
+                    "event_type": "ticket_updated",
+                }
+            elif message.get("type") not in {"catchup_done", "subscribe_ack"}:
+                # Technical operation, device and chat payloads stay on their original scopes.
+                return True
         await self.ws.send_json(message)
         return True
 
@@ -556,7 +568,8 @@ async def websocket_ui_handler(request):
                     if msg_type in {"subscribe_ticket", "subscribe_device", "subscribe_chat"}:
                         if not await subscriber.validate():
                             return ws
-                        if not auth_context.has_role("admin", "support"):
+                        manager_ticket = msg_type == "subscribe_ticket" and auth_context.has_role("manager")
+                        if not manager_ticket and not auth_context.has_role("admin", "support"):
                             await ws.send_json({"type": "error", "error": "Access denied"})
                             continue
                     
@@ -566,7 +579,7 @@ async def websocket_ui_handler(request):
                     if msg_type == "subscribe_ticket":
                         ticket_id = data.get("ticket_id")
                         since_event_id = data.get("since_event_id", 0)  # Default to 0 for full history
-                        skip_catchup = bool(data.get("skip_catchup", False))
+                        skip_catchup = auth_context.has_role("manager") or bool(data.get("skip_catchup", False))
                         
                         if not ticket_id:
                             await ws.send_json({

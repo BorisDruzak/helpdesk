@@ -54,6 +54,10 @@ def _content_disposition_attachment(filename: str) -> str:
 
 
 async def _can_upload_to_ticket(session, auth_context, ticket) -> bool:
+    if auth_context.actor_role == "manager":
+        from tickets.management_visibility import is_management_ticket_visible
+
+        return is_management_ticket_visible(ticket)
     if auth_context.actor_role in {"admin", "support", "auditor"}:
         from app.repos.ticket_events_repo import TicketEventsRepo
         from tickets.handlers import _allow_ticket_write, can_read_ui_ticket
@@ -271,6 +275,8 @@ async def handle_upload(request: web.Request) -> web.StreamResponse:
                 status=400,
             )
         kind = _default_kind(mime_type, kind)
+        if auth_context.actor_role == "manager" and operation_id:
+            return web.json_response({"status": "error", "error_code": "FORBIDDEN"}, status=403)
 
         from app.db import get_session
         from app.repos import ArtifactsRepo
@@ -302,7 +308,10 @@ async def handle_upload(request: web.Request) -> web.StreamResponse:
                         status=400,
                     )
                 ticket_repo = TicketEventsRepo(session)
-                ticket = await ticket_repo.get_ticket(ticket_id)
+                ticket = (
+                    await ticket_repo.get_ticket(ticket_id, for_update=True)
+                    if auth_context.actor_role == "manager" else await ticket_repo.get_ticket(ticket_id)
+                )
                 if not ticket:
                     return web.json_response(
                         {"status": "error", "error": "ticket_not_found"},

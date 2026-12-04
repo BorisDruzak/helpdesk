@@ -1,3 +1,4 @@
+import type { AdminHelpdeskModelPayload } from "../forms-builder/api";
 import type { ScenarioStepDisplay } from "../requester/scenario-step-content";
 import type { AdminServiceCatalogOffering, AdminServiceCatalogService } from "../service-catalog/api";
 import { RequestStudioApiError } from "./api";
@@ -34,6 +35,8 @@ export type ScenarioCatalogGuide = {
   areas?: { value: string; label: string }[];
   symptoms?: { value: string; label: string }[];
 };
+export type StudioAuthoringOptions = Pick<AdminHelpdeskModelPayload, "policies" | "request_templates">;
+
 export type ScenarioCatalog = {
   categories: ScenarioCategory[]; services: AdminServiceCatalogService[]; offerings: AdminServiceCatalogOffering[];
   scenarios: ScenarioItem[]; total: number; offset: number; limit: number;
@@ -128,6 +131,9 @@ export function saveCategory(input: CategoryInput, id?: string) { return request
 export function archiveCategory(id: string, revision: number) { return request<ScenarioCategory>(`/categories/${encodeURIComponent(id)}?revision=${revision}`, "DELETE"); }
 export function simulateScenario(id: string, revision: number, steps: ScenarioAnswerRequest[] = [], preview?: ScenarioAnswerRequest, diagnosticOutcomes?: Record<string, DiagnosticFailureStatus>, entryPointKey?: string, authorPreview = false) {
   return request<ScenarioSimulation>(`/scenarios/${encodeURIComponent(id)}/simulate`, "POST", { revision, steps, ...(authorPreview ? { author_preview: true } : {}), ...(entryPointKey ? { entry_point_key: entryPointKey } : {}), ...(preview ? { preview } : {}), ...(diagnosticOutcomes && Object.keys(diagnosticOutcomes).length ? { diagnostic_outcomes: diagnosticOutcomes } : {}) });
+}
+export function previewScenarioReadiness(id: string, revision: number) {
+  return request<ScenarioPublicationPreview>(`/scenarios/${encodeURIComponent(id)}/readiness`, "POST", { revision });
 }
 export function previewScenarioPublication(id: string, revision: number) {
   return request<ScenarioPublicationPreview>(`/scenarios/${encodeURIComponent(id)}/publish-preview`, "POST", { revision });

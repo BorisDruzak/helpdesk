@@ -21,12 +21,12 @@ export function categoryDescendants(data: ScenarioCatalog, id: string): Set<stri
   for(let changed=true;changed;){changed=false;for(const item of data.categories)if(item.parent_id&&ids.has(item.parent_id)&&!ids.has(item.id)){ids.add(item.id);changed=true;}}
   return ids;
 }
-type Props = {data:ScenarioCatalog;query:string;status:string;category:string|null;canEdit:boolean;
+type Props = {data:ScenarioCatalog;query:string;status:string;category:string|null;canEdit:boolean;canManageCatalog?:boolean;
   onQuery:(value:string)=>void;onStatus:(value:string)=>void;onCategory:(id:string|null)=>void;
   onOpen:(item:ScenarioItem,blockId?:string)=>void;onCreateForOffering:(item:AdminServiceCatalogOffering)=>void;onEditCategory:(id:string)=>void;onPage:(offset:number)=>void;onNewMap?:()=>void;initialOffering?:string;onDirty?:(dirty:boolean)=>void;onOpenGuide?:(guide:ScenarioCatalogGuide)=>void};
 type Editor={kind:"section";code?:string}|{kind:"category";id?:string;service?:string;parent?:string|null}|{kind:"create"};
 const noDirty=()=>{};
-export function ScenarioCatalogExplorer({data,query,status,category,canEdit,onQuery,onStatus,onCategory,onOpen,onCreateForOffering,onPage,onNewMap,initialOffering,onDirty=noDirty,onOpenGuide}:Props) {
+export function ScenarioCatalogExplorer({data,query,status,category,canEdit,canManageCatalog=canEdit,onQuery,onStatus,onCategory,onOpen,onCreateForOffering,onPage,onNewMap,initialOffering,onDirty=noDirty,onOpenGuide}:Props) {
   const [collapsed,setCollapsed]=useState<Set<string>>(new Set());
   const [selected,setSelected]=useState<string|null>(initialOffering??null),[editor,setEditor]=useState<Editor|null>(null),[dirty,setDirty]=useState(false),[sort,setSort]=useState("name");
   const [epoch,setEpoch]=useState(0),[busy,setBusy]=useState(false);
@@ -58,7 +58,7 @@ export function ScenarioCatalogExplorer({data,query,status,category,canEdit,onQu
       return <li key={item.id}><div className={`catalog-tree-row ${category===item.id?"is-selected":""}`}>
         {children?<button type="button" aria-label={`${collapsed.has(item.id)?"Развернуть":"Свернуть"} категорию ${item.title}`} aria-expanded={!collapsed.has(item.id)} onClick={()=>toggle(item.id)}>{collapsed.has(item.id)?<ChevronRight size={14}/>:<ChevronDown size={14}/>}</button>:<span className="w-4 shrink-0"/>}
         <button type="button" className="catalog-tree-title" aria-pressed={category===item.id} onClick={()=>guarded(()=>onCategory(item.id))}><Folder size={16}/><span>{item.title}</span></button>
-        {canEdit&&<button type="button" aria-label={`Изменить категорию ${item.title}`} onClick={()=>edit({kind:"category",id:item.id})}>…</button>}
+        {canManageCatalog&&<button type="button" aria-label={`Изменить категорию ${item.title}`} onClick={()=>edit({kind:"category",id:item.id})}>…</button>}
       </div>{!collapsed.has(item.id)&&<ul className="catalog-tree-children">{tree(item.id,code,new Set([...ancestors,item.id]))}{leaves(item.id,code)}</ul>}</li>;
     });
   }
@@ -73,12 +73,12 @@ export function ScenarioCatalogExplorer({data,query,status,category,canEdit,onQu
       </Button>
     </div>}
     <div ref={grid} className="catalog-services-grid is-inline-catalog" style={geometry.style}>
-      <nav aria-label="Категории услуг" className="catalog-structure"><div className="catalog-panel-heading"><h2>Структура каталога</h2>{canEdit&&<Button variant="outline" size="sm" aria-label="Создать раздел" onClick={()=>edit({kind:"section"})}><Plus size={16}/></Button>}</div>
+      <nav aria-label="Категории услуг" className="catalog-structure"><div className="catalog-panel-heading"><h2>Структура каталога</h2>{canManageCatalog&&<Button variant="outline" size="sm" aria-label="Создать раздел" onClick={()=>edit({kind:"section"})}><Plus size={16}/></Button>}</div>
         <Button className="mb-3 w-full justify-start" variant={!category?"secondary":"ghost"} onClick={()=>guarded(()=>onCategory(null))}>Все услуги</Button>
-        {data.services.map(section=><div key={section.code}><div className={`catalog-tree-row catalog-tree-section ${category===`service:${section.code}`?"is-selected":""}`}><button type="button" aria-label={`${collapsed.has(section.code)?"Развернуть":"Свернуть"} раздел ${section.public_title}`} aria-expanded={!collapsed.has(section.code)} onClick={()=>toggle(section.code)}>{collapsed.has(section.code)?<ChevronRight size={14}/>:<ChevronDown size={14}/>}</button><button type="button" className="catalog-tree-title" aria-label={`${section.public_title} · ${treeRows.filter(row=>row.card.offering.service_code===section.code).length}`} aria-pressed={category===`service:${section.code}`} onClick={()=>guarded(()=>onCategory(`service:${section.code}`))}><Layers size={17}/><span>{section.public_title}</span><small>{treeRows.filter(row=>row.card.offering.service_code===section.code).length}</small></button>{canEdit&&<button type="button" aria-label={`Изменить раздел ${section.public_title}`} onClick={()=>edit({kind:"section",code:section.code})}>…</button>}</div>{!collapsed.has(section.code)&&<ul className="catalog-tree-children">{tree(null,section.code)}{leaves(null,section.code)}</ul>}</div>)}
+        {data.services.map(section=><div key={section.code}><div className={`catalog-tree-row catalog-tree-section ${category===`service:${section.code}`?"is-selected":""}`}><button type="button" aria-label={`${collapsed.has(section.code)?"Развернуть":"Свернуть"} раздел ${section.public_title}`} aria-expanded={!collapsed.has(section.code)} onClick={()=>toggle(section.code)}>{collapsed.has(section.code)?<ChevronRight size={14}/>:<ChevronDown size={14}/>}</button><button type="button" className="catalog-tree-title" aria-label={`${section.public_title} · ${treeRows.filter(row=>row.card.offering.service_code===section.code).length}`} aria-pressed={category===`service:${section.code}`} onClick={()=>guarded(()=>onCategory(`service:${section.code}`))}><Layers size={17}/><span>{section.public_title}</span><small>{treeRows.filter(row=>row.card.offering.service_code===section.code).length}</small></button>{canManageCatalog&&<button type="button" aria-label={`Изменить раздел ${section.public_title}`} onClick={()=>edit({kind:"section",code:section.code})}>…</button>}</div>{!collapsed.has(section.code)&&<ul className="catalog-tree-children">{tree(null,section.code)}{leaves(null,section.code)}</ul>}</div>)}
         {needsStructure&&structure.isPending&&<p role="status" className="catalog-field-help">Загрузка услуг дерева…</p>}
         {needsStructure&&structure.isError&&<p role="alert" className="catalog-field-help">Не удалось загрузить все услуги дерева. <Button variant="ghost" size="sm" onClick={()=>void structure.refetch()}>Повторить</Button></p>}
-        {canEdit&&<Button className="mt-4 w-full" variant="outline" disabled={!data.services.length} onClick={()=>edit({kind:"category",service:serviceCode??data.services[0]?.code,parent:folder?.id??null})}>Создать категорию</Button>}
+        {canManageCatalog&&<Button className="mt-4 w-full" variant="outline" disabled={!data.services.length} onClick={()=>edit({kind:"category",service:serviceCode??data.services[0]?.code,parent:folder?.id??null})}>Создать категорию</Button>}
         <p className="catalog-structure-help">Категории группируют услуги. Услуга может находиться прямо в разделе.</p>
       </nav>
       {geometry.handle("left")}
@@ -93,7 +93,7 @@ export function ScenarioCatalogExplorer({data,query,status,category,canEdit,onQu
 
     </div>
     <p className="catalog-principle"><strong>Раздел → категория → услуга.</strong> Категория необязательна. Каждая услуга создаётся на карте; пункты каталога — входы в её маршрут.</p>
-    {canEdit&&<ScenarioConversionPanel/>}
+    {canManageCatalog&&<ScenarioConversionPanel/>}
     {canEdit&&<Button className="catalog-create-action" onClick={()=>guarded(()=>onNewMap?.())}><Plus size={18}/>Создать услугу</Button>}
   </div>;
 }

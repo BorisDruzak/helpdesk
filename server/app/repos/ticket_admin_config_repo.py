@@ -79,7 +79,7 @@ class TicketAdminConfigRepo:
         await self.session.flush()
         return q
 
-    async def count_open_tickets_in_queue(self, queue_id: int) -> int:
+    async def count_open_tickets_in_queue(self, queue_id: int, *, visible_in_management: bool = False) -> int:
         """Количество open тикетов в очереди (status не resolved/closed)."""
         stmt = select(func.count(Ticket.ticket_id)).where(
             and_(
@@ -87,6 +87,10 @@ class TicketAdminConfigRepo:
                 Ticket.status.notin_(["resolved", "closed"]),
             )
         )
+        if visible_in_management:
+            from tickets.management_visibility import MANAGEMENT_VISIBLE_TICKET
+
+            stmt = stmt.where(MANAGEMENT_VISIBLE_TICKET)
         result = await self.session.execute(stmt)
         return result.scalar() or 0
 

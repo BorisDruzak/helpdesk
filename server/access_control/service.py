@@ -30,8 +30,9 @@ def _effective_permission_codes(role: str, group_permissions: list[str] | None =
     if role == "manager":
         return permissions
     delegated = set(group_permissions or [])
+    delegated.discard("workspace.management.view")  # Retired workspace; ignore stored grants.
     if role != "admin":
-        delegated.difference_update({"workspace.management.view", "service.catalog.author"})
+        delegated.discard("service.catalog.author")
     return permissions | delegated
 
 
@@ -86,8 +87,6 @@ def _workspaces_from_permissions(permissions: list[str]) -> list[str]:
         workspaces.append("support")
     if "workspace.requester.view" in permission_set:
         workspaces.append("requester")
-    if "workspace.management.view" in permission_set:
-        workspaces.append("management")
     return workspaces
 
 

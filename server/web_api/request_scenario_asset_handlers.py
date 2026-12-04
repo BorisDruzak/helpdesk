@@ -10,6 +10,7 @@ from loguru import logger
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select, func, or_
 
+from access_control.service import can_role
 from app.db import get_session
 from app.db.request_scenario_models import RequestStudioAsset, RequestStudioCategory, RequestStudioScenario, RequestStudioScenarioVersion, RequestStudioSession
 from app.repos.request_scenario_repo import RequestScenarioRepo, ScenarioAdminError
@@ -70,6 +71,8 @@ async def _upload(request, author=False):
         async with get_session() as session:
             auth = request["auth_context"]
             if author:
+                if auth.actor_role == "manager" and not can_role(auth.actor_role, "service.catalog.author"):
+                    raise ScenarioAdminError("FORBIDDEN", 403)
                 repo = RequestScenarioRepo(session, auth)
                 scenario, draft = await repo.detail(identifier, lock=True)
                 if scenario.archived:
@@ -118,7 +121,7 @@ async def _upload(request, author=False):
             path.unlink(missing_ok=True)
 
 
-@require_auth("admin")
+@require_auth("admin", "manager")
 async def handle_scenario_material_upload(request):
     return await _upload(request, author=True)
 
@@ -155,7 +158,7 @@ async def handle_scenario_answer_remove(request):
         return _reply({"status": "error", "error_code": "VALIDATION_ERROR"}, 400)
 
 
-@require_auth("user", "admin")
+@require_auth("user", "admin", "manager")
 async def handle_scenario_asset_download(request):
     try:
         async with get_session() as session:
@@ -163,7 +166,18 @@ async def handle_scenario_asset_download(request):
             asset = await session.get(RequestStudioAsset, request.match_info["asset_id"])
             if not asset or asset.removed_at:
                 raise SessionAccessError("ATTACHMENT_NOT_FOUND")
-            if asset.session_id:
+            if auth.actor_role == "manager":
+                if asset.session_id or not asset.scenario_id or not can_role(auth.actor_role, "service.catalog.author"):
+                    raise SessionAccessError("ATTACHMENT_NOT_FOUND")
+                try:
+                    _, draft = await RequestScenarioRepo(session, auth).detail(asset.scenario_id)
+                except ScenarioAdminError as exc:
+                    raise SessionAccessError("ATTACHMENT_NOT_FOUND") from exc
+                if asset.owner_actor_id != auth.actor_id and not any(
+                    ref["asset_id"] == asset.id for ref in material_references(draft.definition)
+                ):
+                    raise SessionAccessError("ATTACHMENT_NOT_FOUND")
+            elif asset.session_id:
                 repo = RequestScenarioSessionRepo(session, auth)
                 row, runtime = await repo.load(asset.session_id)
                 if asset.owner_actor_id != auth.actor_id or row.state != "active":

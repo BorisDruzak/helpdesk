@@ -10,7 +10,7 @@ export type SimpleSupportQueueProps = {
   search: string; loading?: boolean; error?: boolean; pending?: boolean; compact?: boolean;
   collapsed?: boolean; onToggleCollapsed?: () => void; selectedTicketId?: string | null; activeQueueId?: string | null;
   onFilterChange: (filter: SimpleQueueFilter) => void; onSearchChange: (value: string) => void;
-  onOpenTicket: (id: string) => void; onTakeTicket: (id: string) => void; onAdvanced: () => void;
+  onOpenTicket: (id: string) => void; onTakeTicket: (id: string) => void; onAdvanced?: () => void;
   onOpenQueue?: () => void;
   onReturnToTicket?: () => void; returnTicketLabel?: string;
   view?: "tickets" | "actions"; onViewChange?: (view: "tickets" | "actions") => void; actionCenter?: ReactNode;
@@ -40,7 +40,7 @@ export function SimpleSupportQueue(props: SimpleSupportQueueProps) {
     {!compact ? <div className="simple-queue__heading simple-queue__heading--unified"><div><p className="simple-eyebrow">Рабочее место / заявки</p><button className="simple-link simple-queue__return" type="button" disabled={!props.onReturnToTicket} title={props.onReturnToTicket ? "Вернуться к открытому обращению без потери ответа" : "Сначала откройте обращение из списка"} onClick={props.onReturnToTicket}>← Вернуться к обращению{props.returnTicketLabel ? ` ${props.returnTicketLabel}` : ""}</button><h2>Очередь обращений</h2>
       {!compact && props.onViewChange ? <div className="simple-tabs simple-queue__views" role="tablist" aria-label="Вид очереди">{([["tickets", "Обращения"], ["actions", "Действия"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={(props.view ?? "tickets") === id} onClick={() => props.onViewChange?.(id)}>{label}</button>)}</div> : null}</div>
       {!compact ? <input className="simple-queue__shared-search" aria-label="Поиск обращений" placeholder="Номер, тема, сотрудник, услуга или устройство" type="search" value={props.search} onChange={event => props.onSearchChange(event.target.value)} /> : null}
-      <details className="simple-queue__more"><summary>Ещё</summary><button className="simple-button" onClick={props.onAdvanced} type="button">Расширенные инструменты очереди</button></details></div> : null}
+      {props.onAdvanced && <details className="simple-queue__more"><summary>Ещё</summary><button className="simple-button" onClick={props.onAdvanced} type="button">Расширенные инструменты очереди</button></details>}</div> : null}
     {queue?.queue_mode === "unified" ? <p className="simple-queue__mode">Единая очередь · все операторы поддержки</p> : null}
     <div className="simple-queue__toolbar" hidden={actionsView && (queue?.queue_mode === "unified" || !props.onQueueChange || !(queue?.summary.queue_counts?.length))}>
       {!actionsView ? <div className="simple-tabs simple-queue__filters" role="tablist" aria-label="Фильтры обращений">{FILTERS.map(([id, label]) => <button type="button" role="tab" data-filter={id} aria-selected={props.filter === id} key={id} onClick={() => props.onFilterChange(id)}>{label}</button>)}</div> : null}

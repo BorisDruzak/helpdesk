@@ -355,6 +355,48 @@ describe("appRoutes", () => {
     },
   );
 
+  it("opens the shared ticket screen for managers and preserves a legacy selected ticket", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/web/session/me")) return jsonResponse({ status: "success", data: {
+        ...createAdminSession(), actor_role: "manager", default_workspace: "support", available_workspaces: ["support"],
+        permissions: ["workspace.support.view", "ticket.queue.view", "ticket.detail.view", "reports.view", "service.catalog.author",
+          "settings.view", "settings.manage_queues", "settings.manage_routing"],
+      } });
+      if (url.endsWith("/api/web/notifications/unread_count")) return jsonResponse({ status: "ok", unread_count: 0 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const { router } = renderApp(["/app/management?ticket=ticket-1"], fetchMock as typeof fetch);
+    expect(await screen.findByTestId("compact-queue-route", {}, { timeout: 5000 })).toBeVisible();
+    expect(router.state.location.pathname).toBe("/app/tickets/ticket-1");
+    const nav = screen.getByRole("navigation", { name: "Навигация поддержки" });
+    expect(within(nav).getByRole("link", { name: "Услуги" })).toHaveAttribute("href", "/app/admin/request-template-studio");
+    expect(within(nav).getByRole("link", { name: "Настройки службы" })).toHaveAttribute("href", "/app/admin/settings");
+    expect(within(nav).queryByRole("link", { name: "Согласования" })).not.toBeInTheDocument();
+  });
+
+  it("opens the shared Studio in the support shell without global Studio management", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/web/session/me")) return jsonResponse({ status: "success", data: {
+        ...createAdminSession(), actor_role: "manager", default_workspace: "support", available_workspaces: ["support"],
+        permissions: ["workspace.support.view", "service.catalog.author", "ticket.queue.view", "ticket.detail.view"],
+      } });
+      if (url.includes("/api/web/admin/request-studio/catalog")) return jsonResponse({ status: "success", data: {
+        services: [], offerings: [], categories: [], scenarios: [], legacy_offerings: [], total: 0,
+      } });
+      if (url.endsWith("/api/web/notifications/unread_count")) return jsonResponse({ status: "ok", unread_count: 0 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const { router } = renderApp(["/app/management/services"], fetchMock as typeof fetch);
+    expect(await screen.findByRole("region", { name: "Каталог услуг" }, { timeout: 5000 })).toBeVisible();
+    expect(router.state.location.pathname).toBe("/app/admin/request-template-studio");
+    expect(screen.getByRole("navigation", { name: "Навигация поддержки" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Создать услугу" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Создать категорию" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Разделы администрирования" })).not.toBeInTheDocument();
+  });
+
   it("keeps requester routes explicit without the legacy section wildcard", () => {
     const paths = collectRoutePaths(appRoutes);
 

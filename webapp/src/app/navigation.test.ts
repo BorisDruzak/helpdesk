@@ -38,7 +38,7 @@ const fullSession = {
   auth_type: "ui_token",
   default_workspace: "admin",
   available_workspaces: ["admin", "support"],
-  permissions: ["ticket.queue.view", "workspace.support.view", ...fullAdminPermissions],
+  permissions: ["reports.view", "ticket.queue.view", "workspace.support.view", ...fullAdminPermissions],
 };
 
 describe("navigation helpers", () => {
@@ -115,14 +115,23 @@ describe("navigation helpers", () => {
     expect(getActiveNavItem("/app/admin/settings?tab=mail", fullAdminPermissions)?.label).toBe("Настройки службы");
   });
 
-  it("shows operational management pages without exposing admin settings", () => {
-    const permissions = ["workspace.management.view", "service.catalog.author", "reports.view"];
-    const items = getVisibleNavigationItems("management", permissions, { includeWorkspaceHome: true });
+  it("links a manager to the shared support tools and scoped authoring/settings surfaces", () => {
+    const permissions = ["workspace.support.view", "service.catalog.author", "reports.view", "ticket.queue.view", "ticket.detail.view", "settings.view", "settings.manage_queues", "settings.manage_routing"];
+    const items = getVisibleNavigationItems("support", permissions, { includeWorkspaceHome: true, isManager: true });
     expect(items.map(({ to }) => to)).toEqual([
-      "/app/management", "/app/management/services", "/app/management/reports",
+      "/app/tickets", "/app/admin/request-template-studio", "/app/reports", "/app/settings", "/app/admin/settings",
     ]);
-    expect(getActiveWorkspace("/app/management/reports")).toBe("management");
-    expect(getVisibleNavigationItems("admin", permissions)).toEqual([]);
+    expect(getVisibleNavigationItems("admin", permissions, { isManager: true })).toEqual([]);
+  });
+
+  it("preserves old manager bookmarks as login destinations on the shared screens", () => {
+    const session = { ...fullSession, actor_role: "manager", default_workspace: "support", available_workspaces: ["support"],
+      permissions: ["workspace.support.view", "ticket.queue.view", "ticket.detail.view", "reports.view", "service.catalog.author"] };
+    expect(resolveNextWorkspacePath("/app/management?ticket=T-17#history", session)).toBe("/app/tickets/T-17#history");
+    expect(resolveNextWorkspacePath("/app/management/reports", session)).toBe("/app/reports");
+    expect(resolveNextWorkspacePath("/app/management/services?service=it", session)).toBe("/app/admin/request-template-studio?service=it");
+    expect(resolveNextWorkspacePath("/app/admin/request-template-studio/services/new", session)).toBe("/app/admin/request-template-studio/services/new");
+    expect(resolveNextWorkspacePath("/app/admin/settings/observer", session)).toBe(SUPPORT_HOME_PATH);
   });
 
   it("recognizes workspace-owned paths without including public requester routes", () => {

@@ -28,8 +28,8 @@ class RealtimeBootstrapPayload(BaseModel):
     channels: list[RealtimeChannelContract]
 
 
-@require_auth("admin", "support", "auditor", "user")
-async def handle_web_realtime_bootstrap(_request):
+@require_auth("admin", "support", "auditor", "user", "manager")
+async def handle_web_realtime_bootstrap(request):
     payload = RealtimeBootstrapPayload(
         transport="ws_ui_bridge",
         auth_mode="session_cookie",
@@ -63,4 +63,6 @@ async def handle_web_realtime_bootstrap(_request):
             ),
         ],
     )
+    if request["auth_context"].actor_role == "manager":
+        payload.channels = [channel for channel in payload.channels if channel.scope == "ticket"]
     return json_model_response(SuccessResponse[RealtimeBootstrapPayload](data=payload))

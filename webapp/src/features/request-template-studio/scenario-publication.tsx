@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { RequestStudioApiError } from "./api";
-import { previewScenarioPublication, publishScenario, type ScenarioPublicationPreview } from "./scenario-api";
+import { previewScenarioPublication, previewScenarioReadiness, publishScenario, type ScenarioPublicationPreview } from "./scenario-api";
 import type { ScenarioDraftDefinition } from "./scenario-contract";
 import { ScenarioPublicationSummary } from "./scenario-publication-summary";
 import { scenarioIssueDestination, type ScenarioIssueDestination } from "./scenario-issue-navigation";
 import { ScenarioPublicationChecks, publicationIssueGroup } from "./scenario-publication-checks";
 import { ScenarioPublicationOutcomes } from "./scenario-publication-outcomes";
 import { ScenarioPublicationDiff } from "./scenario-publication-diff";
+import { useScopedStudioAuthoring } from "./studio-authoring-scope";
 import "./scenario-publication.css";
 
 type Props = { id: string; revision: number; dirty: boolean; disabled: boolean; definition?: ScenarioDraftDefinition; offeringTitle?: string;
@@ -16,8 +17,9 @@ type Props = { id: string; revision: number; dirty: boolean; disabled: boolean; 
 function validExpiry(preview: ScenarioPublicationPreview) { return !!preview.expires_at && new Date(preview.expires_at).getTime() > Date.now(); }
 export function ScenarioPublication({ id, revision, dirty, disabled, definition, offeringTitle, onIssue, onBack, catalogVisibility, settingsPanel, serviceSettingsPanel, actorIdentity, offeringVisibility }: Props) {
   const cache = useQueryClient();
+  const scoped = useScopedStudioAuthoring();
   const [preview, setPreview] = useState<ScenarioPublicationPreview | null>(null);
-  const contextKey = JSON.stringify([id, revision, actorIdentity, offeringVisibility]);
+  const contextKey = JSON.stringify([id, revision, actorIdentity, offeringVisibility, scoped]);
   const [previewContext, setPreviewContext] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,7 +39,7 @@ export function ScenarioPublication({ id, revision, dirty, disabled, definition,
     if (dirty || disabled) return;
     const timer = setTimeout(() => { void prepare(); }, 250);
     return () => { clearTimeout(timer); sequence.current++; };
-  }, [id, revision, dirty, disabled, offeringVisibility, actorIdentity, checkEpoch]);
+  }, [id, revision, dirty, disabled, offeringVisibility, actorIdentity, scoped, checkEpoch]);
   useEffect(() => {
     if (busy || !preview) return;
     const expiresAt = preview.confirmation_token ? preview.expires_at : null;
@@ -65,16 +67,16 @@ export function ScenarioPublication({ id, revision, dirty, disabled, definition,
     inFlight.current = true;
     setBusy(true); setError(""); setPreview(null); setConfirmed(false); setMessage(""); setPublished(null);
     try {
-      const value = await previewScenarioPublication(id, revision);
+      const value = await (scoped ? previewScenarioReadiness(id, revision) : previewScenarioPublication(id, revision));
       if (current !== sequence.current) return;
       if (value.revision !== revision) { setError("Сохранённая версия изменилась. Дождитесь повторной автоматической проверки."); return; }
       if (value.confirmation_token && !validExpiry(value)) { setError("Срок подтверждения истёк. Дождитесь повторной автоматической проверки."); return; }
       setPreviewContext(contextKey); setPreview(value);
-    } catch { if (current === sequence.current) setError("Не удалось проверить публикацию. Повторите проверку."); }
+    } catch { if (current === sequence.current) setError(scoped ? "Не удалось проверить готовность. Повторите проверку." : "Не удалось проверить публикацию. Повторите проверку."); }
     finally { if (current === sequence.current) { inFlight.current = false; setBusy(false); } }
   }
   async function publish() {
-    if (previewContext !== contextKey || !preview?.readiness.can_publish || !preview.confirmation_token || !confirmed || dirty || disabled || busy || inFlight.current || preview.revision !== revision) return;
+    if (scoped || previewContext !== contextKey || !preview?.readiness.can_publish || !preview.confirmation_token || !confirmed || dirty || disabled || busy || inFlight.current || preview.revision !== revision) return;
     if (!validExpiry(preview)) { setPreview(null); setConfirmed(false); setError("Срок подтверждения истёк. Дождитесь повторной автоматической проверки."); return; }
     const current = ++sequence.current;
     inFlight.current = true;
@@ -97,7 +99,7 @@ export function ScenarioPublication({ id, revision, dirty, disabled, definition,
   }
   const currentPreview = !dirty && !disabled && previewContext === contextKey && preview?.revision === revision && (!preview.confirmation_token || validExpiry(preview)) ? preview : null;
   const missingMetadata = definition ? !definition.title?.trim() ? "title" : !definition.service_code ? "service_code" : null : null;
-  const titles = ["Данные услуги", "Карта сценария", "Обработка и сроки", "Проверенные исходы", "Изменения и публикация"];
+  const titles = ["Данные услуги", "Карта сценария", "Обработка и сроки", "Проверенные исходы", scoped ? "Изменения черновика" : "Изменения и публикация"];
   const states = titles.map((_, index) => {
     if (index === 0 && missingMetadata) return { tone: "problem", label: missingMetadata === "title" ? "Укажите название" : "Выберите раздел" };
     if (dirty) return { tone: "pending", label: "Ожидает сохранения" };
@@ -108,7 +110,7 @@ export function ScenarioPublication({ id, revision, dirty, disabled, definition,
     if (index < 3 && issues.length) return { tone: "problem", label: `Замечаний: ${issues.length}` };
     if (index === 4 && !currentPreview.readiness.can_publish) return { tone: "problem", label: "Нужно исправить пункты" };
     if (!currentPreview.readiness.variants_checked && !currentPreview.readiness.can_publish) return { tone: "pending", label: "Ожидает проверки" };
-    return { tone: "ready", label: index === 4 ? "Можно подтвердить" : "Готово" };
+    return { tone: "ready", label: index === 4 && !scoped ? "Можно подтвердить" : "Готово" };
   });
   function goToStep(index: number) { steps.current[index]?.scrollIntoView?.({ block: "start", behavior: "smooth" }); steps.current[index]?.focus({ preventScroll: true }); }
   function showProblems() { setHighlighted(true); const index = states.findIndex(state => state.tone === "problem"); goToStep(index < 0 ? 4 : index); if (missingMetadata && definition) onIssue?.(scenarioIssueDestination({code:"required",path:missingMetadata},definition)); }
@@ -120,8 +122,8 @@ export function ScenarioPublication({ id, revision, dirty, disabled, definition,
       {children}
     </section>;
   }
-  return <section className="scenario-publication" aria-label="Публикация сценария" aria-busy={busy}>
-    <header className="scenario-publication-header"><div><h1>Публикация услуги</h1><p>{offeringTitle || definition?.title || "Настройка услуги"} · ревизия {revision}</p></div><div className="scenario-publication-header-actions">
+  return <section className="scenario-publication" aria-label={scoped ? "Готовность черновика" : "Публикация сценария"} aria-busy={busy}>
+    <header className="scenario-publication-header"><div><h1>{scoped ? "Готовность черновика" : "Публикация услуги"}</h1><p>{offeringTitle || definition?.title || "Настройка услуги"} · ревизия {revision}</p></div><div className="scenario-publication-header-actions">
       {onBack && <Button variant="outline" disabled={busy} onClick={onBack}>Вернуться к карте</Button>}
       <Button disabled={disabled || busy || (!currentPreview && !missingMetadata)} onClick={showProblems}>Показать, что исправить</Button>
     </div></header>
@@ -139,7 +141,7 @@ export function ScenarioPublication({ id, revision, dirty, disabled, definition,
     </>)}
     {step(4, <>{currentPreview && <ScenarioPublicationDiff diff={currentPreview.diff} definition={definition} />}
       {published && <a className="inline-block text-brand-700 underline" target="_blank" rel="noopener noreferrer" href={`/app/requester/new?${new URLSearchParams({ offering: published.offering_full_code })}`}>Открыть сценарий сотрудника</a>}
-      {currentPreview?.readiness.can_publish && currentPreview.confirmation_token ? <div className="scenario-publication-confirmation">
+      {scoped ? <p>Публикация после проверки администратором.</p> : currentPreview?.readiness.can_publish && currentPreview.confirmation_token ? <div className="scenario-publication-confirmation">
         <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />Изменения проверены, подтверждаю публикацию</label>
         <Button disabled={!confirmed || busy} onClick={() => void publish()}>Опубликовать сценарий</Button>
       </div> : !published && <p>Публикация станет доступна, когда обязательные пункты будут выполнены и проверка завершится.</p>}
