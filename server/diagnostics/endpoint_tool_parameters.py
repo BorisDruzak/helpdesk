@@ -50,6 +50,8 @@ PARAMETERS = {
     "network.ping": {"target": _TARGET, "count": ("integer", 1, 5, None, True), "timeout_ms": ("integer", 100, 5000, None, True)},
     "tcp.connect": {"target": _TARGET, "port": _PORT, "timeout_ms": ("integer", 100, 10000, None, True)},
     "route.get": {"target": _TARGET, "port": _PORT, "family": _FAMILY, "timeout_ms": ("integer", 100, 5000, None, True)},
+    "https.head": {"target": ("string", None, None, None, False), "timeout_ms": ("integer", 100, 5000, None, False)},
+    "peripheral.summary": {"kind": ("string", None, None, ("display",), False)},
     "adapter.list": {}, "system.service_status": {"service_key": ("string", None, None, ("endpoint_agent", "endpoint_agent_updater"), False)},
     "system.resource_snapshot": {}, "process.list": {}, "process.find": {"name": _NAME},
     "service.list": {}, "service.status": {"service_key": _SERVICE}, "printer.list": {}, "printer.status": {"printer_name": _NAME},
@@ -96,6 +98,14 @@ def _check(value, bounds, parameter):
 def _check_semantics(value, capability, parameter):
     if capability == "software.find" and parameter == "name" and any(char in value for char in "*?[]"):
         raise ValueError("software name must be plain text")
+    if capability == "https.head" and parameter == "target":
+        if "." not in value or value.endswith("."):
+            raise ValueError("HTTPS target must be an absolute DNS hostname")
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            return
+        raise ValueError("HTTPS target must be a DNS hostname")
 
 
 def derive_recipe_inputs(recipe, primitive_catalog):

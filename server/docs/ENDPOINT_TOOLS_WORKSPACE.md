@@ -51,9 +51,11 @@ The support bootstrap advertises `endpoint_tools_workspace` only when enabled.
 for that feature. Its forms consume server-derived input controls; readonly
 result types are generated from the accepted public operation schema. The catalog
 includes `https.head` and `peripheral.summary` when the provider offers them.
-Published recipes bind their targets and device classes as literals. HTTPS results
-show certificate verification and the HTTP status. Peripheral results show counts
-and any reported Windows device problems. Unsupported controls are disabled. A named
+The HTTPS and display checks use fixed recipe values. The HTTPS target is an
+absolute DNS hostname and the timeout is 100–5000 ms. Helpdesk accepts the
+`display` kind for `peripheral.summary`. HTTPS results show certificate verification
+and the HTTP status. Display results show detected devices and reported Windows
+device problems. Unsupported controls are disabled. A named
 container switches parameters/result to two columns at640px. Query identity
 includes account, ticket, device, exact module/version and selected run; older
 responses cannot replace a newer selection. Results display their own collection
