@@ -30,13 +30,41 @@ def _step(step_id, capability, **parameters):
             "parameters": {key: {"kind": "literal", "value": value} for key, value in parameters.items()}}
 
 
+def _recipe_steps(profile, target):
+    if profile == "printer":
+        return [
+            _step("spooler", "service.status", service_key="print_service"),
+            _step("printers", "printer.list"),
+            _step("queue", "printer.queue.summary"),
+        ]
+    if profile in CATALOG_SOFTWARE_CHECKS:
+        return [_step(key, "software.find", name=name) for key, name in CATALOG_SOFTWARE_CHECKS[profile]]
+    if profile in CATALOG_PERIPHERAL_CHECKS:
+        kind = CATALOG_PERIPHERAL_CHECKS[profile]
+        return [_step(kind, "peripheral.summary", kind=kind)]
+    if profile in CATALOG_INTERNAL_SERVICE_TCP:
+        _, port = CATALOG_INTERNAL_SERVICE_TCP[profile]
+        return [_step("connect", "tcp.connect", target=target, port=port, timeout_ms=3000)]
+    if profile in CATALOG_ROUTE_PROBES:
+        return [_step("route", "route.get", **CATALOG_ROUTE_PROBES[profile])]
+    if profile == "vipnet_resource":
+        return [{"step_id": "route", "capability": "route.get", "parameters": VIPNET_RESOURCE_ROUTE_PARAMS}]
+    if profile.endswith("_https"):
+        return [_step("head", "https.head", target=target, timeout_ms=5000)]
+    steps = [_step("resolve", "dns.resolve", target=target, family="any")]
+    if profile != "network_name_resolution":
+        _, port = CATALOG_FIXED_SERVICE_HOSTS.get(profile, (target, 443))
+        steps.append(_step("connect", "tcp.connect", target=target, port=port, timeout_ms=3000))
+    return steps
+
+
 def build_plan(environment, *, include_https_head=False, include_printer=False, include_software=False,
                include_peripheral=False):
     if environment not in {"staging", "production"}:
         raise ValueError("unknown deployment environment")
     staging = environment == "staging"
     host = "helpdesk-staging.sosnadmin.local" if staging else "helpdesk.sosnadmin.local"
-    specs = {profile: host for profile in _INTERNAL_CHECKS}
+    specs = dict.fromkeys(_INTERNAL_CHECKS, host)
     if not staging:
         specs.update(_PUBLIC_TARGETS)
         for targets in (CATALOG_INTERNAL_SERVICE_TCP, CATALOG_FIXED_SERVICE_HOSTS):
@@ -56,35 +84,11 @@ def build_plan(environment, *, include_https_head=False, include_printer=False, 
     for profile, target in specs.items():
         key = f"helpdesk.{environment}.{profile.replace('_', '.')}"
         inputs = []
-        if profile == "printer":
-            steps = [
-                _step("spooler", "service.status", service_key="print_service"),
-                _step("printers", "printer.list"),
-                _step("queue", "printer.queue.summary"),
-            ]
-        elif profile in CATALOG_SOFTWARE_CHECKS:
-            steps = [_step(key, "software.find", name=name) for key, name in CATALOG_SOFTWARE_CHECKS[profile]]
-        elif profile in CATALOG_PERIPHERAL_CHECKS:
-            kind = CATALOG_PERIPHERAL_CHECKS[profile]
-            steps = [_step(kind, "peripheral.summary", kind=kind)]
-        elif profile in CATALOG_INTERNAL_SERVICE_TCP:
-            _, port = CATALOG_INTERNAL_SERVICE_TCP[profile]
-            steps = [_step("connect", "tcp.connect", target=target, port=port, timeout_ms=3000)]
-        elif profile in CATALOG_ROUTE_PROBES:
-            steps = [_step("route", "route.get", **CATALOG_ROUTE_PROBES[profile])]
-        elif profile == "vipnet_resource":
+        if profile == "vipnet_resource":
             inputs = [{"name": VIPNET_RESOURCE_INPUT, "value_type": "string"}]
-            steps = [{"step_id": "route", "capability": "route.get", "parameters": VIPNET_RESOURCE_ROUTE_PARAMS}]
-        elif profile.endswith("_https"):
-            steps = [_step("head", "https.head", target=target, timeout_ms=5000)]
-        else:
-            steps = [_step("resolve", "dns.resolve", target=target, family="any")]
-            if profile != "network_name_resolution":
-                _, port = CATALOG_FIXED_SERVICE_HOSTS.get(profile, (target, 443))
-                steps.append(_step("connect", "tcp.connect", target=target, port=port, timeout_ms=3000))
         recipe = EndpointRecipeModuleSpecV1(
             schema_version="endpoint_recipe_module_v1", module_key=key,
-            supported_platforms=list(_PLATFORMS), inputs=inputs, steps=steps,
+            supported_platforms=list(_PLATFORMS), inputs=inputs, steps=_recipe_steps(profile, target),
         )
         modules.append({"display_name": CATALOG_RECIPE_TITLES[profile], "version": "1.0.0",
                         "recipe": recipe.model_dump(mode="json")})

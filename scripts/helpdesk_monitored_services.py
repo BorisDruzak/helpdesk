@@ -56,6 +56,25 @@ async def require_catalog_diagnostics_target(session, *, expected_database, appl
         raise ValueError("The explicit production target requires the Helpdesk database and APP_ENV=prod")
 
 
+async def _publish_service(session, repo, publisher, definition):
+    created = await repo.create_service(definition)
+    scenario, draft = created["scenario"], created["draft"]
+    if scenario["archived"]:
+        raise ValueError("Prepared scenario is archived")
+    if scenario["published_version_id"]:
+        existing = await session.get(RequestStudioScenarioVersion, scenario["published_version_id"])
+        if existing.definition != draft["definition"] or not scenario["enabled"]:
+            raise ValueError("Existing publication differs from the prepared map")
+    else:
+        preview = await publisher.preview(scenario["id"], draft["revision"])
+        if not preview["readiness"]["can_publish"]:
+            raise ValueError(f"{scenario['scenario_key']} did not pass publication readiness")
+        await publisher.publish(scenario["id"], ScenarioPublish(
+            revision=draft["revision"], confirm=True, confirmation_token=preview["confirmation_token"],
+        ))
+    return scenario["offering_full_code"]
+
+
 async def publish_monitored_services(
     session_factory, auth, *, apply=False, expected_fingerprint=None, expected_database=STAGING_DATABASE,
 ):
@@ -100,28 +119,16 @@ async def publish_monitored_services(
                 raise ValueError("Catalogue changed. Obtain a fresh plan")
             published = {}
             for definition in definitions:
-                created = await repo.create_service(definition)
-                scenario, draft = created["scenario"], created["draft"]
-                if scenario["archived"]:
-                    raise ValueError("Prepared scenario is archived")
-                if scenario["published_version_id"]:
-                    existing = await session.get(RequestStudioScenarioVersion, scenario["published_version_id"])
-                    if existing.definition != draft["definition"] or not scenario["enabled"]:
-                        raise ValueError("Existing publication differs from the prepared map")
-                else:
-                    preview = await publisher.preview(scenario["id"], draft["revision"])
-                    if not preview["readiness"]["can_publish"]:
-                        raise ValueError(f"{scenario['scenario_key']} did not pass publication readiness")
-                    await publisher.publish(scenario["id"], ScenarioPublish(
-                        revision=draft["revision"], confirm=True, confirmation_token=preview["confirmation_token"],
-                    ))
-                published[scenario["offering_full_code"]] = {entry["key"] for entry in definition["entry_points"]}
+                code = await _publish_service(session, repo, publisher, definition)
+                published[code] = {entry["key"] for entry in definition["entry_points"]}
             public = await ServiceCatalogRuntimeResolver(session).current_catalog_for_requester()
-            for group in public["services"]:
-                for offering in group["offerings"]:
-                    published_keys = {item["entry_point_key"] for item in offering["catalog_items"]}
-                    if published.get(offering["full_code"]) == published_keys:
-                        published.pop(offering["full_code"])
-            if published:
+            visible = {
+                offering["full_code"]
+                for group in public["services"]
+                for offering in group["offerings"]
+                if published.get(offering["full_code"])
+                == {item["entry_point_key"] for item in offering["catalog_items"]}
+            }
+            if published.keys() - visible:
                 raise ValueError("A new published service or entry is missing from requester view")
             return {"applied": True, "scenarios": [definition["scenario_key"] for definition in definitions]}
