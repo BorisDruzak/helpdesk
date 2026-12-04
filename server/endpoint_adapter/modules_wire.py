@@ -72,6 +72,8 @@ def validate_module_projection(projection):
 CAPABILITY_RESULT_SCHEMAS = {
     "dns.resolve": "dns_resolve_result_v1", "network.ping": "network_ping_result_v1",
     "tcp.connect": "tcp_connect_result_v1", "route.get": "route_get_result_v1",
+    "https.head": "https_head_result_v1",
+    "peripheral.summary": "peripheral_summary_result_v1",
     "adapter.list": "adapter_list_result_v1", "system.service_status": "service_status_result_v1",
     "system.resource_snapshot": "system_resource_snapshot_result_v1", "process.list": "process_list_result_v1",
     "process.find": "process_find_result_v1", "service.list": "service_list_result_v1", "service.status": "service_status_v2_result_v1",
@@ -92,7 +94,7 @@ def validate_result_request(step, recipe_step, inputs):
     parameters = {key: binding.value if binding.kind == "literal" else inputs[binding.name]
                   for key, binding in recipe_step.parameters.items()}
     payload = step.safe_result.model_dump(mode="json")
-    for key in ("target", "port", "name", "printer_name", "path_key", "profile", "lookback_minutes", "service_key"):
+    for key in ("target", "port", "name", "printer_name", "path_key", "profile", "lookback_minutes", "service_key", "kind"):
         if key in parameters and key in payload and payload[key] != parameters[key]:
             raise ValueError("result request mismatch")
     if parameters.get("family") in {"ipv4", "ipv6"}:
@@ -143,6 +145,12 @@ def validate_safe_result(capability, result):
             raise ValueError("ping latencies are unordered")
     if capability == "tcp.connect" and payload["reachable"] != (payload["latency_ms"] is not None):
         raise ValueError("TCP reachability mismatch")
+    if capability == "https.head":
+        if status == "succeeded":
+            if not payload["tls_verified"] or payload["http_status"] is None:
+                raise ValueError("successful HTTPS observation requires verified TLS and HTTP status")
+        elif payload["http_status"] is not None or payload["tls_verified"] != payload["error_code"].startswith("http_"):
+            raise ValueError("HTTPS observation does not match the failed stage")
     if capability == "route.get":
         fields = "resolved_ip", "source_ip", "family"
         if status == "succeeded":
@@ -168,6 +176,13 @@ def validate_safe_result(capability, result):
         raise ValueError("queue count exceeds total")
     if capability == "software.find" and status == "succeeded" and payload["present"] != bool(payload["matches"]):
         raise ValueError("software presence mismatch")
+    if capability == "peripheral.summary":
+        source, count, problems = (payload[key] for key in ("source", "detected_count", "problem_count"))
+        if status == "succeeded" and (source is None or count is None or
+                problems is not None and (source != "windows_pnp" or problems > count)):
+            raise ValueError("invalid peripheral count")
+        if status == "failed" and any(value is not None for value in (source, count, problems)):
+            raise ValueError("failed peripheral summary contains counts")
     if capability == "filesystem.file_metadata" and status == "succeeded" and payload["exists"] and (payload["size"] is None or payload["modified_at"] is None):
         raise ValueError("existing file lacks safe metadata")
     for field in ("resolved_ip", "source_ip"):

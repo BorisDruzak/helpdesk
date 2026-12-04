@@ -1092,6 +1092,9 @@ does not interrupt active intents. See `ENDPOINT_TOOLS_WORKSPACE.md`.
 `endpoint_adapter/modules_wire.py` validates closed safe results against the
 saved recipe bindings; `diagnostics/endpoint_tool_evidence.py` repeats that check
 before copying one selected step into immutable passport evidence.
+`endpoint_adapter/modules_http.py` requests HTTPS and peripheral metadata from
+Endpoint. The generated DTOs and `endpoint-tools/tool-result.tsx` preserve TLS,
+HTTP status, device class and counts through the ticket result view.
 `webapp/tests/endpoint-tools.spec.ts` covers fixture browser races, partial batches,
 passport capture, degradation and390/1366/1920/2582 layouts; it is not live Agent proof.
 

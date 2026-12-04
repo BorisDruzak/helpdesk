@@ -49,8 +49,11 @@ status. Neither evidence nor passports depend on Endpoint's result retention.
 The support bootstrap advertises `endpoint_tools_workspace` only when enabled.
 `webapp/src/features/endpoint-tools` replaces the diagnostic panel composition
 for that feature. Its forms consume server-derived input controls; readonly
-result types are generated from the accepted public operation schema, including
-the closed 21-primitive result union. Unsupported controls are disabled. A named
+result types are generated from the accepted public operation schema. The catalog
+includes `https.head` and `peripheral.summary` when the provider offers them.
+Published recipes bind their targets and device classes as literals. HTTPS results
+show certificate verification and the HTTP status. Peripheral results show counts
+and any reported Windows device problems. Unsupported controls are disabled. A named
 container switches parameters/result to two columns at640px. Query identity
 includes account, ticket, device, exact module/version and selected run; older
 responses cannot replace a newer selection. Results display their own collection

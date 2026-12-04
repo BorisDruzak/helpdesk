@@ -14,6 +14,7 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
     case "dns_resolve_result_v1":return [["Адрес",r.target],["Каноническое имя",r.canonical_name],["Найденные адреса",r.addresses?.length?r.addresses.map(a=>`${a.address} · ${fixedValue(a.family)}`).join("\n"):"Список пуст"]];
     case "network_ping_result_v1":return [["Адрес",r.target],["IP-адрес",r.resolved_ip],["Узел отвечает",yes(r.reachable)],["Отправлено / получено",`${r.transmitted} / ${r.received}`],["Потери пакетов",`${r.packet_loss_percent}%`],["Задержка мин. / сред. / макс., мс",[r.min_ms,r.avg_ms,r.max_ms].map(v=>v??"Нет данных").join(" / ")]];
     case "tcp_connect_result_v1":return [["Адрес",r.target],["Порт",r.port],["IP-адрес",r.resolved_ip],["Соединение установлено",yes(r.reachable)],["Задержка, мс",r.latency_ms]];
+    case "https_head_result_v1":return [["Адрес",r.target],["TLS проверен",yes(r.tls_verified)],["Код HTTP",r.http_status]];
     case "route_get_result_v1":return [["Адрес",r.target],["Порт",r.port],["IP-адрес",r.resolved_ip],["Исходный адрес",r.source_ip],["Интерфейс",r.interface_name],["Метод","Определение через UDP-сокет"]];
     case "adapter_list_result_v1":return [["Всего / подключено",`${r.adapter_count} / ${r.up_count}`],...(r.adapters??[]).map(a=>[a.name,`${state(a.state)} · ${a.ipv4_addresses?.join(", ")||"Нет IPv4"} · ${a.ipv6_addresses?.join(", ")||"Нет IPv6"} · ${a.speed_mbps} Мбит/с`] as Fact)];
     case "service_status_result_v1":return [["Служба",fixedValue(r.service_key)],["Установлена",yes(r.installed)],["Состояние",state(r.state)],["Запуск",state(r.start_mode)]];
@@ -27,6 +28,15 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
     case "printer_queue_summary_result_v1":return [["Заданий",r.job_count],["В очереди",r.queued_count],["Печатается",r.printing_count],["Приостановлено",r.paused_count],["С ошибкой",r.error_count],["Самое старое задание, сек",r.oldest_job_age_seconds]];
     case "software_list_result_v1":return (r.software??[]).length?(r.software??[]).map(s=>[s.name,`${s.version??"Нет версии"} · ${s.publisher??"Издатель не указан"}`] as Fact):[["Программы","Список пуст"]];
     case "software_find_result_v1":return [["Программа найдена",yes(r.present)],...(r.matches??[]).map(s=>[s.name,`${s.version??"Нет версии"} · ${s.publisher??"Издатель не указан"}`] as Fact)];
+    case "peripheral_summary_result_v1": {
+      const label = {
+        audio: "Аудиоустройства", camera: "Видеоустройства", display: "Дисплеи",
+        imaging: "Устройства обработки изображений", usb: "USB-устройства",
+      }[r.kind];
+      const facts: Fact[] = [["Класс устройств", label], ["Обнаружено", r.detected_count]];
+      if (r.problem_count != null) facts.push(["С ошибками Windows", r.problem_count]);
+      return facts;
+    }
     case "filesystem_free_space_result_v1":return (r.volumes??[]).length?(r.volumes??[]).map(v=>[v.volume_key,`Свободно ${bytes(v.free_bytes)} из ${bytes(v.total_bytes)} · ${v.filesystem_type}`] as Fact):[["Диски","Список пуст"]];
     case "filesystem_path_exists_result_v1":return [["Расположение",fixedValue(r.path_key)],["Существует",yes(r.exists)],["Тип",state(r.kind)]];
     case "filesystem_file_metadata_result_v1":return [["Расположение",fixedValue(r.path_key)],["Существует",yes(r.exists)],["Размер, байт",r.size],["Изменён",date(r.modified_at)],["Версия",r.version]];

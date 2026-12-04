@@ -34,7 +34,7 @@ class EndpointModulesHttpMixin:
             return EndpointInvalidProjection()
 
     async def list_primitives(self):
-        return await self._module_projection("GET", "/api/v1/module-capabilities", ModuleCapabilityCatalogV1,
+        return await self._module_projection("GET", "/api/v1/module-capabilities?include_https_head=true&include_peripheral_summary=true", ModuleCapabilityCatalogV1,
             expected_statuses=frozenset({200}))
 
     async def list_device_modules(self, device, *, limit=50, cursor=None):
