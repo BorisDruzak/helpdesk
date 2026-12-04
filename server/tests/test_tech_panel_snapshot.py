@@ -25,12 +25,12 @@ def _sample_snapshot() -> dict:
         "release": {},
         "smoke": {"status": "unknown"},
         "links": {
-            "observer": "/app/admin/observer",
+            "observer": "/app/admin/settings/observer",
             "inventory": "/app/admin/inventory",
             "device_operations": "/app/admin/device-operations",
             "command_center": "/app/support",
             "approval_center": "/app/support/approvals",
-            "logs": "/app/admin/tech?tab=logs",
+            "logs": "/app/admin/settings/tech?tab=logs",
         },
     }
 
@@ -66,6 +66,31 @@ def snapshot_handler_patch(monkeypatch):
 
     monkeypatch.setattr(tech_handlers, "_build_overview", fake_overview)
     monkeypatch.setattr(tech_handlers, "build_tech_panel_v2_snapshot", fake_snapshot)
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [(None, 401), ("support", 403), ("manager", 403), ("admin", 200)],
+)
+async def test_system_status_requires_admin_and_marks_missing_sources(role, expected_status, monkeypatch):
+    from tech import system_status
+
+    def unavailable_session():
+        raise RuntimeError("session maker unavailable")
+
+    monkeypatch.setattr(system_status, "get_session", unavailable_session)
+    async with TestClient(TestServer(_app_with_role(role))) as client:
+        response = await client.get("/api/web/admin/tech/status")
+        payload = await response.json() if response.status == 200 else {}
+
+    assert response.status == expected_status
+    if expected_status == 200:
+        assert payload["services"]["helpdesk"] == "ok"
+        assert payload["services"]["postgresql"] != "ok"
+        assert payload["services"]["observer"] == "unknown"
+        assert set(payload["resources"]) == {"cpu_count", "load", "memory", "disk"}
+        assert payload["generated_at"]
 
 
 @pytest.mark.no_db

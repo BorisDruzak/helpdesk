@@ -1461,7 +1461,7 @@ class SupportTicketDetailPayload(BaseModel):
 
     ticket: SupportTicketDetail
     request_form: SupportTicketRequestFormPayload | None = None
-    observer: SupportTicketObserverPayload
+    observer: SupportTicketObserverPayload | None = None
     timeline: list[SupportTicketMessage]
     snapshot: SupportTicketSnapshot
     actions: SupportTicketActions

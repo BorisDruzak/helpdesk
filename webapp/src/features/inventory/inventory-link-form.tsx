@@ -2,28 +2,13 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
-
-type InventoryEmployee = {
-  inventory_person_id: string;
-  full_name: string;
-  department: string;
-  has_agent: boolean;
-};
+import { requestAdminInventory, searchAdminInventoryEmployees } from "./admin-inventory-api";
 
 export type LinkableProfile = {
   name: string;
   department?: string | null;
   logins: string[];
 };
-
-async function requestInventoryLink<T>(url: string, fallback: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || payload?.status !== "success" || !payload.data) {
-    throw new Error(typeof payload?.error === "string" ? payload.error : fallback);
-  }
-  return payload.data as T;
-}
 
 type Props = {
   personId: string;
@@ -40,17 +25,13 @@ export function InventoryLinkForm({ personId, profile, onCancel, onConfirmed }: 
   const [reason, setReason] = useState("");
   const matches = useQuery({
     queryKey: ["admin-inventory-link-people", query],
-    queryFn: ({ signal }) => requestInventoryLink<{ people: InventoryEmployee[]; refine: boolean }>(
-      "/api/web/admin/registry/inventory-people/search",
-      "Не удалось найти сотрудника в инвентаризации.",
-      { signal, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query }) },
-    ),
+    queryFn: ({ signal }) => searchAdminInventoryEmployees(query, signal),
     enabled: Boolean(query),
     gcTime: 0,
     retry: false,
   });
   const confirmation = useMutation({
-    mutationFn: () => requestInventoryLink(
+    mutationFn: () => requestAdminInventory(
       `/api/web/admin/registry/people/${encodeURIComponent(personId)}/inventory-link`,
       "Не удалось подтвердить связь.",
       {

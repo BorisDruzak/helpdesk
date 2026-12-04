@@ -6,15 +6,17 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.db.models import Device, DevicePresenceSnapshot, ObserverTrace, Operation, Ticket
+from app.db.models import Device, DevicePresenceSnapshot, ObserverSpan, ObserverTrace, Operation, Ticket
 from observer.debug_facade import (
     ObserverDebugFilters,
-    _redact_debug_payload,
     agent_presence_snapshot,
     locate_debug_context,
     observer_debug_bundle_v2,
+    observer_trace_list,
     runtime_snapshot,
 )
+from observer.redaction import redact_observer_payload
+from observer.service import TraceOverlayFilters
 
 
 pytestmark = pytest.mark.db_cleanup("observer_diagnostics")
@@ -85,6 +87,7 @@ async def _seed_debug_context(test_engine):
                 error_count=1,
                 attrs_json={
                     "title": "MCP debug trace",
+                    "route": "/api/test-observer",
                     "password": "must-redact",
                     "public_access_code": "ABCD1234",
                     "system_message": "Authorization code for ticket access: ABCD1234",
@@ -154,6 +157,41 @@ async def test_observer_debug_bundle_v2_returns_partial_or_ok_and_redacts(test_e
 
 
 @pytest.mark.asyncio
+async def test_observer_trace_list_filters_persisted_projection(test_engine) -> None:
+    seeded = await _seed_debug_context(test_engine)
+    session_maker = async_sessionmaker(test_engine)
+
+    async with session_maker() as session:
+        matching = await observer_trace_list(
+            session,
+            TraceOverlayFilters(operation_id=seeded["operation_id"], status="failed", lookback_hours=24),
+        )
+        excluded = await observer_trace_list(
+            session,
+            TraceOverlayFilters(operation_id=seeded["operation_id"], status="succeeded", lookback_hours=24),
+        )
+        matching_route = await observer_trace_list(
+            session,
+            TraceOverlayFilters(operation_id=seeded["operation_id"], route="/api/test-observer"),
+        )
+        protected_route = await observer_trace_list(
+            session,
+            TraceOverlayFilters(operation_id=seeded["operation_id"], route="ABCD1234"),
+        )
+        protected_query = await observer_trace_list(
+            session,
+            TraceOverlayFilters(operation_id=seeded["operation_id"], query="ABCD1234"),
+        )
+
+    assert matching["status"] == "ok"
+    assert [trace["trace_id"] for trace in matching["traces"]] == [seeded["trace_id"]]
+    assert "ABCD1234" not in str(matching)
+    assert excluded == {"status": "ok", "visible_count": 0, "traces": []}
+    assert matching_route["visible_count"] == 1
+    assert protected_route["visible_count"] == protected_query["visible_count"] == 0
+
+
+@pytest.mark.asyncio
 async def test_runtime_and_presence_unavailable_do_not_crash(test_engine) -> None:
     seeded = await _seed_debug_context(test_engine)
     session_maker = async_sessionmaker(test_engine)
@@ -205,7 +243,7 @@ async def test_presence_ignores_local_device_telemetry_without_endpoint_mapping(
 
 
 def test_observer_debug_redaction_hides_public_access_codes_in_nested_text() -> None:
-    payload = _redact_debug_payload(
+    payload = redact_observer_payload(
         {
             "public_access_code": "ZXCV9876",
             "nested": {
@@ -219,3 +257,21 @@ def test_observer_debug_redaction_hides_public_access_codes_in_nested_text() -> 
     rendered = str(payload)
     assert "ZXCV9876" not in rendered
     assert "***REDACTED***" in rendered
+
+
+@pytest.mark.no_db
+def test_observer_span_serialization_hides_public_ticket_access_code() -> None:
+    from observer.service import ObserverOverlayService
+    from tickets.public_access import build_public_access_message
+
+    span = ObserverSpan(
+        span_id="span-1",
+        trace_id="trace-1",
+        name="ticket.message_added",
+        attrs_json={"payload": build_public_access_message("ZXCV9876")},
+    )
+
+    rendered = ObserverOverlayService(object())._serialize_span(span)
+
+    assert "ZXCV9876" not in str(rendered)
+    assert rendered["attrs_json"]["payload"]["metadata"]["public_access_code"] == "***REDACTED***"

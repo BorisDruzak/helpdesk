@@ -55,7 +55,10 @@ export function RegistryDevicesTab({ devices, onBind, onResponsible, onSelect, o
           <span className="text-slate-700">{device.location_name ?? "Не указана"}</span>
           <span className="text-slate-700">{device.active_tickets_count ?? device.ticket_count}</span>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={!device.endpoint_device_ref} leadingIcon={<ArrowUpRight className="h-4 w-4" />} onClick={() => device.endpoint_device_ref && navigate(`/app/admin/device?device=${encodeURIComponent(device.endpoint_device_ref)}`)} size="sm" title="Открыть карточку устройства с инвентарем и операциями" variant="outline">ПК</Button>
+            {device.active_person_id && device.device_id ? <Button
+              leadingIcon={<ArrowUpRight className="h-4 w-4" />}
+              onClick={() => navigate(`/app/admin/users?${new URLSearchParams({ person: device.active_person_id!, card_tab: "devices", device: device.device_id! })}`)}
+              size="sm" variant="outline">Карточка пользователя</Button> : null}
             <Button disabled={!device.device_id} leadingIcon={<Link2 className="h-4 w-4" />} onClick={() => device.device_id && onBind(device.device_id)} size="sm" title="Назначить основного пользователя устройства" variant="outline">Привязать</Button>
             <Button disabled={!device.active_binding_id} leadingIcon={<UserCheck className="h-4 w-4" />} onClick={() => onTransfer(device)} size="sm" title="Передать устройство другому основному пользователю через предпросмотр" variant="outline">Передать</Button>
             <Button disabled={!device.device_id} leadingIcon={<Users className="h-4 w-4" />} onClick={() => device.device_id && onShared(device.device_id)} size="sm" title="Добавить совместного пользователя без смены основного владельца" variant="ghost">Совместный</Button>

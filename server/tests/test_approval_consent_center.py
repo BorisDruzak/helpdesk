@@ -250,7 +250,8 @@ async def test_risky_consent_device_action_requires_exact_endpoint_mapping(test_
     item = next(item for item in data["items"] if item.get("operation_id") == ids["operation_id"])
     action = next(action for action in item["actions"] if action["key"] == "open_device_operations")
     assert action["enabled"] is mapped
-    assert action["href"] == (f"/app/admin/device?device={endpoint_id}" if mapped else None)
+    assert action["href"] == ("https://endpoint.sosnadmin.local/admin" if mapped else None)
+    assert action["label"] == "Открыть Endpoint Console"
     assert action["disabled_reason"] == (None if mapped else "Нет проверенной связи с Endpoint")
     assert local_id != endpoint_id
     assert not any(action.get("href") == f"/app/admin/device?device={local_id}" for action in item["actions"])

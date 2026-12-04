@@ -25,6 +25,16 @@ class EffectiveAccess:
     queues: list[dict] = field(default_factory=list)
 
 
+def _effective_permission_codes(role: str, group_permissions: list[str] | None = None) -> set[str]:
+    permissions = set(get_role_permission_codes(role))
+    if role == "manager":
+        return permissions
+    delegated = set(group_permissions or [])
+    if role != "admin":
+        delegated.difference_update({"workspace.management.view", "service.catalog.author"})
+    return permissions | delegated
+
+
 def resolve_effective_access(
     *,
     actor_id: str | None,
@@ -34,7 +44,7 @@ def resolve_effective_access(
     group_permissions: list[str] | None = None,
 ) -> EffectiveAccess:
     role = normalize_role(actor_role)
-    permissions = sorted(set(get_role_permission_codes(role)) | set(group_permissions or []))
+    permissions = sorted(_effective_permission_codes(role, group_permissions))
     return EffectiveAccess(
         actor_id=str(actor_id or "").strip(),
         actor_role=role,
@@ -61,12 +71,10 @@ def can_role(actor_role: str | None, permission_code: str) -> bool:
 
 
 async def can(session, auth_context, permission_code: str) -> bool:
-    actor_role = getattr(auth_context, "actor_role", None)
+    role = normalize_role(getattr(auth_context, "actor_role", None))
     actor_id = str(getattr(auth_context, "actor_id", "") or "").strip()
-    permissions = set(get_role_permission_codes(actor_role))
-    if actor_id:
-        permissions.update(await AccessControlRepo(session).get_actor_group_permissions(actor_id))
-    return permission_code in permissions
+    group_permissions = await AccessControlRepo(session).get_actor_group_permissions(actor_id) if actor_id and role != "manager" else None
+    return permission_code in _effective_permission_codes(role, group_permissions)
 
 
 def _workspaces_from_permissions(permissions: list[str]) -> list[str]:
@@ -78,6 +86,8 @@ def _workspaces_from_permissions(permissions: list[str]) -> list[str]:
         workspaces.append("support")
     if "workspace.requester.view" in permission_set:
         workspaces.append("requester")
+    if "workspace.management.view" in permission_set:
+        workspaces.append("management")
     return workspaces
 
 

@@ -28,6 +28,14 @@ export const ReportsPage = lazy(() =>
   import("../../pages/reports").then((module) => ({ default: module.ReportsPage })),
 );
 
+export const ManagementTicketsPage = lazy(() =>
+  import("../../pages/management/tickets-page").then((module) => ({ default: module.ManagementTicketsPage })),
+);
+
+export const ManagementServicesPage = lazy(() =>
+  import("../../pages/management/services-page").then((module) => ({ default: module.ManagementServicesPage })),
+);
+
 export const HelpPage = lazy(() =>
   import("../../pages/help").then((module) => ({ default: module.HelpPage })),
 );
@@ -72,10 +80,6 @@ export const AdminCenterPage = lazy(() =>
   import("../../pages/admin").then((module) => ({ default: module.AdminCenterPage })),
 );
 
-export const AdminDevicePage = lazy(() =>
-  import("../../pages/admin/device-page").then((module) => ({ default: module.AdminDevicePage })),
-);
-
 export const AdminOperationDetailPage = lazy(() =>
   import("../../pages/admin/operation-detail-page").then((module) => ({ default: module.AdminOperationDetailPage })),
 );
@@ -98,10 +102,6 @@ export const AdminCapabilitiesPage = lazy(() =>
 
 export const AdminFormsPage = lazy(() =>
   import("../../pages/admin/forms-page").then((module) => ({ default: module.AdminFormsPage })),
-);
-
-export const AdminInventoryPage = lazy(() =>
-  import("../../pages/admin/inventory-page").then((module) => ({ default: module.AdminInventoryPage })),
 );
 
 export const AdminObserverPage = lazy(() =>

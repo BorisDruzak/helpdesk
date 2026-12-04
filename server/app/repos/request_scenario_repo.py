@@ -52,7 +52,7 @@ class RequestScenarioRepo:
         self.session, self.auth = session, auth
         self.catalog = ServiceCatalogRepo(session)
 
-    async def create_service(self, raw, *, copy_source_id=None):
+    async def create_service(self, raw, *, copy_source_id=None, require_public_section=False):
         """Create the internal catalog binding with the map, in one transaction."""
         from web_api.dto.request_scenario import ScenarioDraftDefinition, CatalogCode, _bounded_input
         from pydantic import TypeAdapter
@@ -96,6 +96,8 @@ class RequestScenarioRepo:
             if left != right:
                 raise ScenarioAdminError("REVISION_CONFLICT", 409)
             return {"scenario": serialize(row), "draft": serialize(draft), **({"asset_rebindings": rebindings} if rebindings is not None else {})}
+        if require_public_section and not (service["lifecycle_status"] == "published" and service["visibility"] == "public"):
+            raise ScenarioAdminError("SERVICE_SECTION_UNAVAILABLE", 409)
         if raw.get("offering_full_code") or (raw.get("process_binding") or {}).get("request_template_key"):
             raise ScenarioAdminError("CATALOG_BINDING_INVALID")
         configured = (service.get("metadata") or {}).get("studio_default_template")

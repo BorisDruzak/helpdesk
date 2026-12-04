@@ -210,7 +210,7 @@ async def test_web_admin_observer_quick_returns_typed_payload(web_admin_client, 
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_web_admin_observer_traces_returns_typed_fallback_payload_when_db_is_unavailable(
+async def test_web_admin_observer_traces_returns_unavailable_when_db_is_unavailable(
     web_admin_client,
     monkeypatch,
 ):
@@ -221,16 +221,39 @@ async def test_web_admin_observer_traces_returns_typed_fallback_payload_when_db_
 
     response = await web_admin_client.get("/api/web/admin/observer/traces?device_id=device-1&lookback_hours=24")
 
-    assert response.status == 200
+    assert response.status == 503
     payload = await response.json()
 
-    assert payload["status"] == "success"
-    assert payload["data"]["query"]["device_id"] == "device-1"
-    assert payload["data"]["query"]["lookback_hours"] == 24
-    assert payload["data"]["summary"]["visible_count"] == 0
-    assert payload["data"]["summary"]["selected_trace_id"] is None
-    assert payload["data"]["links"]["detail_endpoint_template"] == "/api/web/admin/observer/traces/{trace_id}"
-    assert payload["data"]["traces"] == []
+    assert payload["status"] == "error"
+    assert payload["error_code"] == "OBSERVER_TRACES_UNAVAILABLE"
+    assert "data" not in payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_web_admin_observer_journal_reads_stored_traces_without_commit(web_admin_client, monkeypatch):
+    class ReadSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def rollback(self):
+            return None
+
+    async def search_stored_traces(self, filters, *, limit):
+        assert not self._project_on_read
+        assert filters.status == "failed"
+        return []
+
+    monkeypatch.setattr(admin_handlers, "get_session", ReadSession)
+    monkeypatch.setattr(admin_handlers.ObserverOverlayService, "search_traces", search_stored_traces)
+
+    response = await web_admin_client.get("/api/web/admin/observer/traces?stored_only=1&status=failed")
+
+    assert response.status == 200
+    assert (await response.json())["data"]["traces"] == []
 
 
 @pytest.mark.asyncio

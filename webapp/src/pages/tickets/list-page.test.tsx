@@ -481,7 +481,7 @@ describe("TicketListPage", () => {
     expect(screen.getByText("+7 (495) 123-45-67")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Следующее действие" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Контекст обращения" })).toBeInTheDocument();
-    expect(screen.getByText("Observer · подробности")).toBeInTheDocument();
+    expect(screen.queryByText("Observer · подробности")).not.toBeInTheDocument();
     expect(screen.queryByText("browser_no_device")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Дополнительные возможности" })).not.toBeInTheDocument();
     const navigation = screen.getByRole("navigation", { name: "Разделы правой панели" });
@@ -1524,15 +1524,8 @@ describe("TicketListPage", () => {
         reason: "operator_requested_from_support_workspace",
       });
     });
-    expect(screen.getByText("Трасса операции: trace-ru...")).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Трасса операции" })[0]).toHaveAttribute(
-      "href",
-      "/app/admin/observer?trace_id=trace-running-1",
-    );
-    expect(screen.getAllByRole("link", { name: "Root trace" })[0]).toHaveAttribute(
-      "href",
-      "/app/admin/observer?trace_id=trace-root-1",
-    );
+    expect(screen.queryByText(/Трасса операции/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Root trace" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Детали операции" })[0]).toHaveAttribute("href", "/api/operations/op-running");
     fireEvent.click(screen.getByRole("button", { name: "Отменить операцию" }));
     await waitFor(() => {
@@ -2499,7 +2492,7 @@ describe("TicketListPage", () => {
     expect(screen.getByText("Похожие тикеты")).toBeInTheDocument();
   });
 
-  it("renders compact observer diagnostics in the context sidebar", async () => {
+  it("keeps Observer traces out of the ticket context sidebar", async () => {
     fetchSupportQueueMock.mockResolvedValue(queuePayload());
     const payload = workspacePayload();
     payload.detail.observer = {
@@ -2553,16 +2546,10 @@ describe("TicketListPage", () => {
 
     renderTicketListPage("/app/tickets/ticket-1");
 
-    const observerSummary=await screen.findByText("Observer · подробности");
+    await screen.findByRole("heading", { name: "Устройство и агент" });
     expect(screen.queryByTestId("observer-diagnostic-card")).not.toBeInTheDocument();
-    fireEvent.click(observerSummary);
-    const card = await screen.findByTestId("observer-diagnostic-card");
-    expect(within(card).getByText("Диагностика тикета")).toBeInTheDocument();
-    expect(within(card).getByText("Есть ошибки")).toBeInTheDocument();
-    expect(within(card).getByText("HTTP 502 Bad Gateway")).toBeInTheDocument();
-    expect(within(card).getByText("Top signature")).toBeInTheDocument();
-    expect(within(card).getByText("diagnose.website")).toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "Открыть" })).toHaveAttribute("href", "/app/admin/observer?trace_id=trace-root-1");
+    expect(screen.queryByText("HTTP 502 Bad Gateway")).not.toBeInTheDocument();
+    expect(screen.queryByText("Observer · подробности")).not.toBeInTheDocument();
   });
 
   it("renders the unavailable Knowledge projection from the aggregate workspace payload", async () => {

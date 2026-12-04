@@ -28,6 +28,7 @@ from app.repos import (
 )
 from app.repos.ticket_admin_config_repo import TicketAdminConfigRepo
 from auth.context import AuthContext, AuthType
+from auth.middleware import require_auth
 from config import TICKET_AUTO_CLOSE_HOURS
 from tickets.assignment_service import (
     MAX_ACTIVE_TICKETS_PER_OPERATOR,
@@ -2766,6 +2767,7 @@ def _parse_period(request: web.Request) -> tuple[datetime, datetime]:
     return now - timedelta(days=7), now
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_backlog(request: web.Request) -> web.Response:
     queue_id = request.query.get("queue_id")
     qid = int(queue_id) if queue_id else None
@@ -2774,6 +2776,7 @@ async def handle_ticket_metrics_backlog(request: web.Request) -> web.Response:
         return _json_ok(rows=await repo.get_metrics_backlog(queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_aging(request: web.Request) -> web.Response:
     queue_id = request.query.get("queue_id")
     qid = int(queue_id) if queue_id else None
@@ -2782,6 +2785,7 @@ async def handle_ticket_metrics_aging(request: web.Request) -> web.Response:
         return _json_ok(rows=await repo.get_metrics_aging(queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_sla(request: web.Request) -> web.Response:
     start, end = _parse_period(request)
     queue_id = request.query.get("queue_id")
@@ -2791,6 +2795,7 @@ async def handle_ticket_metrics_sla(request: web.Request) -> web.Response:
         return _json_ok(**await repo.get_metrics_sla(start, end, queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_reopen_rate(request: web.Request) -> web.Response:
     start, end = _parse_period(request)
     queue_id = request.query.get("queue_id")
@@ -2800,6 +2805,7 @@ async def handle_ticket_metrics_reopen_rate(request: web.Request) -> web.Respons
         return _json_ok(**await repo.get_metrics_reopen_rate(start, end, queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_top(request: web.Request) -> web.Response:
     start, end = _parse_period(request)
     queue_id = request.query.get("queue_id")
@@ -2809,6 +2815,7 @@ async def handle_ticket_metrics_top(request: web.Request) -> web.Response:
         return _json_ok(**await repo.get_metrics_top(start, end, queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_status_age(request: web.Request) -> web.Response:
     queue_id = request.query.get("queue_id")
     qid = int(queue_id) if queue_id else None

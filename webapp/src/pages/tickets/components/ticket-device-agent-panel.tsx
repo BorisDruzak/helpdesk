@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { ENDPOINT_CONSOLE_URL } from "../../../features/admin/endpoint-console";
 import { OperatorInventoryDevices } from "../../../features/inventory/operator-inventory-devices";
 import type { SupportTicketDetailPayload, SupportTicketInventoryContext } from "../../../features/queues/api";
 import type { SupportWorkspaceContext } from "../../../features/queues/support-workspace-model";
@@ -35,9 +35,8 @@ export function TicketDeviceAgentPanel({ ticketId, inventoryContext, deviceConte
     {context ? <>
       {inventory ? <details className="mt-3"><summary className="cursor-pointer text-sm font-semibold">Характеристики устройства</summary><ContextSnapshotContent snapshot={inventory} /></details> : <p className="mt-3 text-sm text-slate-500">Характеристики устройства пока не получены.</p>}
       {inventoryContext?.registry ? <RegistryContext registry={inventoryContext.registry} /> : null}
-      <Link to={`/app/admin/device?device=${encodeURIComponent(context.device.id)}`}>Открыть карточку устройства</Link>
     </> : <p className="mt-3 text-sm text-slate-500">{missingContext}</p>}
-    <Link className="mt-3 block" to="/app/admin/inventory">Открыть устройства</Link>
+    {hasDevice ? <a className="mt-3 block underline" href={ENDPOINT_CONSOLE_URL} target="_blank" rel="noreferrer">Открыть Endpoint Console</a> : null}
     {ticketId ? <OperatorInventoryDevices ticketId={ticketId} /> : null}
   </section>;
 }

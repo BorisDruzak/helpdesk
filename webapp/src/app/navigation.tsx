@@ -1,7 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
   BarChart3,
-  BookOpen,
   Bot,
   Building2,
   ClipboardCheck,
@@ -11,17 +10,13 @@ import {
   Home,
   KeyRound,
   Layers3,
-  MailPlus,
   MonitorCog,
   PlusCircle,
   Radar,
   Route,
   Server,
   Settings2,
-  ShieldCheck,
-  SlidersHorizontal,
   Ticket,
-  UploadCloud,
   UserRound,
   Workflow,
 } from "lucide-react";
@@ -30,6 +25,15 @@ import { hasPermission } from "../features/auth/permissions";
 
 export const SUPPORT_HOME_PATH = "/app/support";
 export const ADMIN_HOME_PATH = "/app/admin";
+export const ADMIN_USERS_PATH = "/app/admin/users";
+export const ADMIN_SETTINGS_PATH = "/app/admin/settings";
+export const ADMIN_STATUS_PATH = `${ADMIN_SETTINGS_PATH}/status`;
+export const ADMIN_TECH_PATH = `${ADMIN_SETTINGS_PATH}/tech`;
+export const ADMIN_OBSERVER_PATH = `${ADMIN_SETTINGS_PATH}/observer`;
+export const ADMIN_INTEGRATIONS_PATH = `${ADMIN_SETTINGS_PATH}/integrations`;
+export const MANAGEMENT_HOME_PATH = "/app/management";
+export const MANAGEMENT_SERVICES_PATH = "/app/management/services";
+export const MANAGEMENT_REPORTS_PATH = "/app/management/reports";
 export const REQUESTER_HOME_PATH = "/app/requester";
 export const REQUESTER_NEW_PATH = "/app/requester/new";
 export const REQUESTER_TICKETS_PATH = "/app/requester/tickets";
@@ -38,20 +42,19 @@ export const REQUESTER_PROFILE_SETUP_PATH = "/app/requester/profile/setup";
 export const REQUESTER_DEVICES_PATH = "/app/requester/devices";
 export const REQUESTER_DEVICES_LINK_PATH = "/app/requester/devices/link";
 
-export type AppWorkspaceId = "support" | "admin" | "requester";
+export type AppWorkspaceId = "support" | "admin" | "requester" | "management";
 export type AppDomainId =
   | "support-primary"
   | "requester-primary"
-  | "devices-agents"
+  | "management-primary"
   | "catalog-intake"
-  | "automation"
   | "service-management"
-  | "ai-integration"
   | "system";
 
 export type AppNavItem = {
   hidden?: boolean;
   activePatterns?: string[];
+  exact?: boolean;
   description: string;
   domainId: AppDomainId;
   icon: LucideIcon;
@@ -98,52 +101,36 @@ export const appNavigationDomains: AppNavigationDomain[] = [
     order: 10,
   },
   {
-    id: "devices-agents",
+    id: "management-primary",
+    workspace: "management",
+    label: "Управление поддержкой",
+    description: "Обращения, услуги и отчёты",
+    icon: ClipboardCheck,
+    order: 10,
+  },
+  {
+    id: "service-management",
     workspace: "admin",
-    label: "Устройства",
-    description: "Устройства Endpoint, бизнес-контекст Registry и трассы",
-    icon: MonitorCog,
+    label: "Техническая поддержка",
+    description: "Пользователи, реестры и управление поддержкой",
+    icon: Ticket,
     order: 10,
   },
   {
     id: "catalog-intake",
     workspace: "admin",
-    label: "Каталог и обращения",
-    description: "Студия обращений и экспертные разделы каталога, форм и политик",
+    label: "Услуги",
+    description: "Студия обращений и сценарии диагностики",
     icon: FolderKanban,
     order: 20,
   },
   {
-    id: "automation",
-    workspace: "admin",
-    label: "Автоматизация",
-    description: "Модули, возможности и сценарии",
-    icon: Layers3,
-    order: 40,
-  },
-  {
-    id: "service-management",
-    workspace: "admin",
-    label: "Управление сервисом",
-    description: "Качество, проблемы и изменения",
-    icon: Gauge,
-    order: 50,
-  },
-  {
-    id: "ai-integration",
-    workspace: "admin",
-    label: "Интеграция ИИ",
-    description: "MCP, Codex и read-only диагностика",
-    icon: Bot,
-    order: 55,
-  },
-  {
     id: "system",
     workspace: "admin",
-    label: "Система",
-    description: "Пользователи, реестры и настройки",
+    label: "Настройки",
+    description: "Состояние, журнал и интеграции",
     icon: Settings2,
-    order: 60,
+    order: 30,
   },
 ];
 
@@ -257,8 +244,42 @@ export const appNavigation: AppNavItem[] = [
     order: 50,
   },
   {
-    label: "Центр администрирования",
-    description: "Карта доменов администрирования",
+    label: "Обращения",
+    description: "Статусы, исполнители и ход работы",
+    icon: Ticket,
+    section: "management",
+    workspace: "management",
+    domainId: "management-primary",
+    to: MANAGEMENT_HOME_PATH,
+    permission: "workspace.management.view",
+    order: 10,
+    isWorkspaceHome: true,
+  },
+  {
+    label: "Услуги",
+    description: "Черновики услуг поддержки",
+    icon: FolderKanban,
+    section: "management",
+    workspace: "management",
+    domainId: "management-primary",
+    to: MANAGEMENT_SERVICES_PATH,
+    permission: "service.catalog.author",
+    order: 20,
+  },
+  {
+    label: "Отчёты",
+    description: "Показатели работы технической поддержки",
+    icon: BarChart3,
+    section: "management",
+    workspace: "management",
+    domainId: "management-primary",
+    to: MANAGEMENT_REPORTS_PATH,
+    permission: "reports.view",
+    order: 30,
+  },
+  {
+    label: "Состояние системы",
+    description: "Ресурсы сервера и состояние компонентов",
     icon: Gauge,
     section: "admin",
     workspace: "admin",
@@ -268,62 +289,6 @@ export const appNavigation: AppNavItem[] = [
     order: 0,
     isPrimary: true,
     isWorkspaceHome: true,
-  },
-  {
-    label: "Устройства",
-    shortLabel: "Устройства",
-    description: "Список устройств и статус",
-    icon: MonitorCog,
-    section: "admin",
-    workspace: "admin",
-    domainId: "devices-agents",
-    to: "/app/admin/inventory",
-    permission: "admin.inventory.view",
-    order: 10,
-  },
-  {
-    label: "Карточка устройства",
-    description: "Единая device card",
-    icon: ShieldCheck,
-    section: "admin",
-    workspace: "admin",
-    domainId: "devices-agents",
-    to: "/app/admin/device",
-    permission: "admin.inventory.view",
-    order: 20,
-  },
-  {
-    label: "Observer",
-    description: "Трассы и деградации",
-    icon: Radar,
-    section: "admin",
-    workspace: "admin",
-    domainId: "devices-agents",
-    to: "/app/admin/observer",
-    permission: "admin.observer.view",
-    order: 50,
-  },
-  {
-    label: "Техпанель",
-    description: "Готовность стенда, безопасность, runtime, PostgreSQL, Endpoint, операции и smoke",
-    icon: Server,
-    section: "admin",
-    workspace: "admin",
-    domainId: "devices-agents",
-    to: "/app/admin/tech",
-    permission: "admin.observer.view",
-    order: 55,
-  },
-  {
-    label: "MCP сервер",
-    description: "Статус helpdesk-server-debug, runtime snapshots и reload после deploy",
-    icon: Bot,
-    section: "admin",
-    workspace: "admin",
-    domainId: "ai-integration",
-    to: "/app/admin/ai-integration",
-    permission: "admin.observer.view",
-    order: 10,
   },
   {
     label: "Студия обращений",
@@ -363,25 +328,25 @@ export const appNavigation: AppNavItem[] = [
   },
   {
     label: "Возможности",
-    description: "Диагностика, провайдеры, evidence",
+    description: "Диагностические проверки и поставщики данных",
     icon: Layers3,
     section: "admin",
     workspace: "admin",
-    domainId: "automation",
+    domainId: "catalog-intake",
     to: "/app/admin/capabilities",
     permission: "admin.modules.view",
-    order: 20,
+    order: 50,
   },
   {
     label: "Сценарии",
-    description: "Диагностика и guided actions поддержки",
+    description: "Настройка сценариев диагностики для обращений",
     icon: Route,
     section: "admin",
     workspace: "admin",
-    domainId: "automation",
+    domainId: "catalog-intake",
     to: "/app/admin/playbooks",
     permission: "admin.playbooks.view",
-    order: 30,
+    order: 60,
   },
   {
     label: "Качество",
@@ -392,7 +357,7 @@ export const appNavigation: AppNavItem[] = [
     domainId: "service-management",
     to: "/app/admin/quality",
     permission: "admin.forms.view",
-    order: 10,
+    order: 30,
   },
   {
     label: "Проблемы",
@@ -403,7 +368,7 @@ export const appNavigation: AppNavItem[] = [
     domainId: "service-management",
     to: "/app/admin/problems",
     permission: "admin.forms.view",
-    order: 20,
+    order: 40,
   },
   {
     label: "Изменения",
@@ -414,63 +379,86 @@ export const appNavigation: AppNavItem[] = [
     domainId: "service-management",
     to: "/app/admin/changes",
     permission: "admin.forms.view",
-    order: 30,
-  },
-  {
-    label: "Приглашения",
-    description: "Выдача и отзыв кодов регистрации для сотрудников из инвентаризации",
-    icon: MailPlus,
-    section: "admin",
-    workspace: "admin",
-    domainId: "service-management",
-    to: "/app/admin/inventory-invitations",
-    permission: "admin.registry.view",
-    order: 40,
-  },
-  {
-    label: "Реестры",
-    description: "Устройства, привязки, заявки, качество и справочники",
-    icon: Building2,
-    section: "admin",
-    workspace: "admin",
-    domainId: "system",
-    to: "/app/admin/registry",
-    permission: "admin.registry.view",
-    order: 10,
+    order: 50,
   },
   {
     label: "Пользователи",
-    description: "Люди, учётные записи, роли и рабочие очереди",
+    description: "Профили, учётные записи и закреплённые устройства",
     icon: UserRound,
     section: "admin",
     workspace: "admin",
-    domainId: "system",
-    to: "/app/admin/users",
+    domainId: "service-management",
+    to: ADMIN_USERS_PATH,
     activePatterns: ["/app/admin/access"],
     permission: "admin.access.view",
+    order: 10,
+  },
+  {
+    label: "Реестры",
+    description: "Наборы данных и справочники поддержки",
+    icon: Building2,
+    section: "admin",
+    workspace: "admin",
+    domainId: "service-management",
+    to: "/app/admin/registry",
+    permission: "admin.registry.view",
     order: 20,
   },
   {
-    label: "Настройки службы",
-    description: "Общие политики и состояние службы",
-    icon: Settings2,
+    label: "Состояние",
+    description: "Нагрузка, память и работа компонентов",
+    icon: Gauge,
     section: "admin",
     workspace: "admin",
     domainId: "system",
-    to: "/app/admin/settings",
-    permission: "settings.view",
+    to: ADMIN_STATUS_PATH,
+    permission: "workspace.admin.view",
+    order: 10,
+  },
+  {
+    label: "Техпанель",
+    description: "Диагностика сервера, PostgreSQL и Endpoint",
+    icon: Server,
+    section: "admin",
+    workspace: "admin",
+    domainId: "system",
+    to: ADMIN_TECH_PATH,
+    permission: "admin.observer.view",
+    order: 20,
+  },
+  {
+    label: "Журнал Observer",
+    description: "Трассы, ошибки и деградации",
+    icon: Radar,
+    section: "admin",
+    workspace: "admin",
+    domainId: "system",
+    to: ADMIN_OBSERVER_PATH,
+    permission: "admin.observer.view",
     order: 30,
   },
   {
-    label: "Бот VK Teams",
-    description: "Входы, привязки аккаунтов и журнал бота",
+    label: "Интеграции",
+    description: "VK Teams, почта и MCP",
     icon: Bot,
     section: "admin",
     workspace: "admin",
     domainId: "system",
-    to: "/app/admin/vk-teams",
+    to: ADMIN_INTEGRATIONS_PATH,
     permission: "workspace.admin.view",
     order: 40,
+  },
+  {
+    label: "Настройки службы",
+    description: "Общие политики и параметры службы",
+    icon: Settings2,
+    section: "admin",
+    workspace: "admin",
+    domainId: "system",
+    to: ADMIN_SETTINGS_PATH,
+    permission: "settings.view",
+    order: 50,
+    exact: true,
   },
 ];
 
@@ -522,6 +510,10 @@ export function getActiveWorkspace(path: string): AppWorkspaceId | null {
     return "support";
   }
 
+  if (pathname === MANAGEMENT_HOME_PATH || pathname.startsWith(`${MANAGEMENT_HOME_PATH}/`)) {
+    return "management";
+  }
+
   if (pathname === ADMIN_HOME_PATH || pathname.startsWith("/app/admin/")) {
     return "admin";
   }
@@ -545,7 +537,7 @@ export function isNavItemActive(item: AppNavItem, path: string) {
     return true;
   }
 
-  if (item.isWorkspaceHome) {
+  if (item.isWorkspaceHome || item.exact) {
     return pathname === itemPath;
   }
 
@@ -557,7 +549,7 @@ export function getVisibleNavigationItems(
   permissions: string[] = [],
   options: { includeWorkspaceHome?: boolean } = {},
 ): AppNavItem[] {
-  const includeWorkspaceHome = options.includeWorkspaceHome ?? workspace === "support";
+  const includeWorkspaceHome = options.includeWorkspaceHome ?? (workspace === "support" || workspace === "management");
   return sortByOrder(
     appNavigation.filter(
       (item) =>
@@ -573,7 +565,7 @@ export function getVisibleNavigationDomains(
   workspace: AppWorkspaceId,
   permissions: string[] = [],
 ): VisibleNavigationDomain[] {
-  const visibleItems = getVisibleNavigationItems(workspace, permissions, { includeWorkspaceHome: false });
+  const visibleItems = getVisibleNavigationItems(workspace, permissions, { includeWorkspaceHome: workspace === "management" });
   return sortByOrder(appNavigationDomains.filter((domain) => domain.workspace === workspace))
     .map((domain) => ({
       ...domain,
@@ -601,7 +593,7 @@ export function getActiveNavigationDomain(
   permissions: string[] = [],
 ): VisibleNavigationDomain | null {
   const activeItem = getActiveNavItem(path, permissions);
-  if (!activeItem || activeItem.isWorkspaceHome) {
+  if (!activeItem || (activeItem.isWorkspaceHome && activeItem.workspace !== "management")) {
     return null;
   }
 
@@ -641,6 +633,9 @@ export function getWorkspaceLabel(pathname: string) {
   if (workspace === "admin") {
     return "Администрирование";
   }
+  if (workspace === "management") {
+    return "Руководитель";
+  }
   if (workspace === "requester") {
     return "Кабинет пользователя";
   }
@@ -649,10 +644,6 @@ export function getWorkspaceLabel(pathname: string) {
 
 export function getSearchPlaceholder(pathname: string) {
   const activeItem = getActiveNavItem(pathname);
-
-  if (activeItem?.domainId === "devices-agents") {
-    return "Поиск по устройствам и трассам";
-  }
 
   if (activeItem?.domainId === "catalog-intake") {
     return "Поиск по услугам, формам и политикам";

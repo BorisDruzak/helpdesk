@@ -1,4 +1,4 @@
-import { BarChart3, RefreshCcw } from "lucide-react";
+import { RefreshCcw } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -81,7 +81,8 @@ export function ReportsPage() {
     refetchInterval: 60_000,
   });
 
-  const payload = reportsQuery.data;
+  const payload = reportsQuery.isSuccess ? reportsQuery.data : undefined;
+  const queueOptions = reportsQuery.data?.filters.queue_options ?? [];
   const maxTrendValue = Math.max(
     1,
     ...((payload?.daily_trend ?? []).flatMap((item) => [item.created_count, item.closed_count]))
@@ -94,6 +95,7 @@ export function ReportsPage() {
         actions={
           <>
             <Select
+              aria-label="Период отчёта"
               onChange={(event) => setDays(Number(event.target.value))}
               value={String(days)}
             >
@@ -104,17 +106,19 @@ export function ReportsPage() {
               ))}
             </Select>
             <Select
+              aria-label="Очередь"
               onChange={(event) => setQueueId(event.target.value ? Number(event.target.value) : null)}
               value={queueId === null ? "" : String(queueId)}
             >
               <option value="">Все очереди</option>
-              {(payload?.filters.queue_options ?? []).map((option) => (
+              {queueOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
               ))}
             </Select>
             <Button
+              disabled={reportsQuery.isFetching}
               leadingIcon={<RefreshCcw className="h-4 w-4" />}
               onClick={() => void reportsQuery.refetch()}
               size="sm"
@@ -129,9 +133,9 @@ export function ReportsPage() {
         title="Отчёты"
       />
 
-      {reportsQuery.isLoading ? <p className="text-sm text-slate-500">Собираем реальные ticket metrics…</p> : null}
+      {reportsQuery.isPending ? <p className="text-sm text-slate-500" role="status">Загружаем отчёт…</p> : null}
       {reportsQuery.isError ? (
-        <p className="text-sm text-rose-600">
+        <p className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800" role="alert">
           {reportsQuery.error instanceof Error ? reportsQuery.error.message : "Не удалось загрузить отчёты."}
         </p>
       ) : null}
@@ -334,7 +338,7 @@ export function ReportsPage() {
                       </div>
                       <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-400">
                         <span>{ticket.queue_label}</span>
-                        <span>{ticket.requester_id ?? "requester не указан"}</span>
+                        {ticket.requester_id ? <span>{ticket.requester_id}</span> : null}
                         <span>{ticket.updated_at ? new Date(ticket.updated_at).toLocaleString("ru-RU") : "нет updated_at"}</span>
                       </div>
                     </div>
@@ -367,17 +371,7 @@ export function ReportsPage() {
             </Card>
           </div>
         </>
-      ) : (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
-            <BarChart3 className="h-8 w-8 text-brand-700" />
-            <div>
-              <p className="font-semibold text-slate-950">Отчёт пока недоступен</p>
-              <p className="mt-1 text-sm text-slate-500">Когда backend вернёт данные, здесь появятся реальные KPI и срезы по тикетам.</p>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      ) : null}
     </section>
   );
 }

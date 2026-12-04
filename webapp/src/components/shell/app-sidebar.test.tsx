@@ -51,12 +51,12 @@ describe("AppSidebar", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole("button", { name: /Автоматизация/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Система/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Услуги$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Техническая поддержка$/ })).toBeInTheDocument();
     expect(screen.queryByText("Конструктор форм")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Автоматизация/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Система/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Услуги$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Техническая поддержка$/ }));
 
     expect(screen.getByRole("link", { name: "Пользователи" })).toHaveAttribute("href", "/app/admin/users");
     expect(screen.queryByRole("link", { name: "Доступ" })).not.toBeInTheDocument();
@@ -79,17 +79,17 @@ describe("AppSidebar", () => {
 
   it("groups admin navigation by domains and expands the active domain", () => {
     render(
-      <MemoryRouter initialEntries={["/app/admin/inventory?panel=requests"]}>
+      <MemoryRouter initialEntries={["/app/admin/settings/observer?status=failed"]}>
         <AppSidebar hasAdminAccess hasSupportAccess permissions={fullPermissions} />
       </MemoryRouter>,
     );
 
     expect(screen.queryByRole("link", { name: /Тикеты/ })).not.toBeInTheDocument();
 
-    const devicesGroup = screen.getByRole("button", { name: /Устройства/ });
-    expect(devicesGroup).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("link", { name: /Устройства/ })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: /Каталог и обращения/ })).toBeInTheDocument();
+    const settingsGroup = screen.getByRole("button", { name: /^Настройки$/ });
+    expect(settingsGroup).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: /^Журнал Observer$/ })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: /^Услуги$/ })).toBeInTheDocument();
   });
 
   it("allows collapsing the active admin domain after it was auto-expanded", () => {
@@ -99,7 +99,7 @@ describe("AppSidebar", () => {
       </MemoryRouter>,
     );
 
-    const systemGroup = screen.getByRole("button", { name: /Система/ });
+    const systemGroup = screen.getByRole("button", { name: /^Техническая поддержка$/ });
     expect(systemGroup).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("link", { name: /Реестры/ })).toHaveAttribute("aria-current", "page");
 
@@ -117,7 +117,7 @@ describe("AppSidebar", () => {
     );
 
     expect(screen.queryByRole("button", { name: /Устройства/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Система/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /^Техническая поддержка$/ })).toHaveAttribute("aria-expanded", "true");
     const users = screen.getByRole("link", { name: "Пользователи" });
     expect(users).toHaveAttribute("href", "/app/admin/users");
     expect(users).toHaveAttribute("aria-current", "page");
@@ -131,7 +131,7 @@ describe("AppSidebar", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole("button", { name: /Автоматизация/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /^Услуги$/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("link", { name: /Возможности/ })).toHaveAttribute("title", expect.stringContaining("Возможности"));
   });
 

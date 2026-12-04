@@ -33,6 +33,7 @@ from app.db.models import (
     TicketEvent,
     Device,
 )
+from observer.redaction import redact_observer_payload
 from shared.redaction import redact_sensitive_payload
 
 
@@ -444,12 +445,14 @@ async def _get_trace_projection_lock(trace_id: str) -> asyncio.Lock:
 
 
 class ObserverOverlayService:
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, *, project_on_read: bool = True):
         self.session = session
+        self._project_on_read = project_on_read
 
     async def search_traces(self, filters: TraceOverlayFilters, *, limit: int = 50) -> list[dict[str, Any]]:
         await self._ensure_projected(filters, limit=limit, force=False)
-        await self.session.flush()
+        if self._project_on_read:
+            await self.session.flush()
         stmt = select(ObserverTrace)
         operation_trace_ids: list[str] = []
         prefer_ticket_root = (
@@ -522,11 +525,14 @@ class ObserverOverlayService:
         if filters.route:
             route_pattern = f"%{filters.route}%"
             stmt = stmt.where(
-                exists(
-                    select(ObserverSpan.span_id).where(
-                        ObserverSpan.trace_id == ObserverTrace.trace_id,
-                        ObserverSpan.attrs_json.cast(sa.Text).ilike(route_pattern),
-                    )
+                or_(
+                    ObserverTrace.attrs_json["route"].astext.ilike(route_pattern),
+                    exists(
+                        select(ObserverSpan.span_id).where(
+                            ObserverSpan.trace_id == ObserverTrace.trace_id,
+                            ObserverSpan.attrs_json["route"].astext.ilike(route_pattern),
+                        )
+                    ),
                 )
             )
         if filters.source:
@@ -592,6 +598,8 @@ class ObserverOverlayService:
             query = _compact_text(filters.query)
             if query:
                 pattern = f"%{query}%"
+                trace_text_match = [ObserverTrace.attrs_json.cast(sa.Text).ilike(pattern)] if self._project_on_read else []
+                occurrence_text_match = [ObserverErrorOccurrence.message_norm.ilike(pattern)] if self._project_on_read else []
                 stmt = stmt.where(
                     or_(
                         ObserverTrace.trace_id.ilike(pattern),
@@ -600,7 +608,13 @@ class ObserverOverlayService:
                         ObserverTrace.operation_id.ilike(pattern),
                         ObserverTrace.device_id.ilike(pattern),
                         ObserverTrace.job_id.ilike(pattern),
-                        ObserverTrace.attrs_json.cast(sa.Text).ilike(pattern),
+                        *trace_text_match,
+                        exists(
+                            select(Ticket.ticket_id).where(
+                                Ticket.ticket_id == ObserverTrace.ticket_id,
+                                Ticket.ticket_code.ilike(pattern),
+                            )
+                        ),
                         exists(
                             select(ObserverSpan.span_id).where(
                                 ObserverSpan.trace_id == ObserverTrace.trace_id,
@@ -621,7 +635,7 @@ class ObserverOverlayService:
                                     ObserverErrorOccurrence.component.ilike(pattern),
                                     ObserverErrorOccurrence.module_name.ilike(pattern),
                                     ObserverErrorOccurrence.tool_name.ilike(pattern),
-                                    ObserverErrorOccurrence.message_norm.ilike(pattern),
+                                    *occurrence_text_match,
                                 ),
                             )
                         ),
@@ -1054,7 +1068,10 @@ class ObserverOverlayService:
         return annotated
 
     async def get_trace_detail(self, trace_id: str) -> Optional[dict[str, Any]]:
-        trace = await self.project_trace(trace_id, force=False)
+        if self._project_on_read:
+            trace = await self.project_trace(trace_id, force=False)
+        else:
+            trace = await self.session.get(ObserverTrace, trace_id)
         if trace is None:
             return None
         spans = (
@@ -1446,6 +1463,8 @@ class ObserverOverlayService:
             self.session.add(ObserverSpanLink(**payload))
 
     async def _ensure_projected(self, filters: TraceOverlayFilters, *, limit: int, force: bool) -> None:
+        if not self._project_on_read:
+            return
         candidate_ids = await self._candidate_trace_ids(filters, limit=limit)
         await self._release_projection_source_transaction()
         for trace_id in candidate_ids:
@@ -2384,7 +2403,7 @@ class ObserverOverlayService:
                         "ticket_event_id": event.id,
                         "operation_id": event.operation_id,
                         "event_id": event.event_id,
-                        "payload": event.payload or {},
+                        "payload": redact_observer_payload(event.payload or {}),
                     },
                 }
             )
@@ -3144,7 +3163,7 @@ class ObserverOverlayService:
             "duration_ms": trace.duration_ms,
             "span_count": trace.span_count,
             "error_count": trace.error_count,
-            "attrs_json": redact_sensitive_payload(trace.attrs_json or {}),
+            "attrs_json": redact_observer_payload(trace.attrs_json or {}),
         }
 
     def _serialize_span(self, span: ObserverSpan) -> dict[str, Any]:
@@ -3164,7 +3183,7 @@ class ObserverOverlayService:
             "started_at": _iso(span.started_at),
             "finished_at": _iso(span.finished_at),
             "duration_ms": span.duration_ms,
-            "attrs_json": redact_sensitive_payload(span.attrs_json or {}),
+            "attrs_json": redact_observer_payload(span.attrs_json or {}),
         }
 
     def _serialize_span_link(self, link: ObserverSpanLink) -> dict[str, Any]:
@@ -3174,7 +3193,7 @@ class ObserverOverlayService:
             "linked_trace_id": link.linked_trace_id,
             "linked_span_id": link.linked_span_id,
             "reason": link.reason,
-            "attrs_json": redact_sensitive_payload(link.attrs_json or {}),
+            "attrs_json": redact_observer_payload(link.attrs_json or {}),
             "created_at": _iso(link.created_at),
         }
 
@@ -3193,7 +3212,7 @@ class ObserverOverlayService:
             "last_seen_at": _iso(signature.last_seen_at),
             "occurrences_count": signature.occurrences_count,
             "affected_devices_count": signature.affected_devices_count,
-            "attrs_json": redact_sensitive_payload(signature.attrs_json or {}),
+            "attrs_json": redact_observer_payload(signature.attrs_json or {}),
         }
 
     def _serialize_occurrence(self, occurrence: ObserverErrorOccurrence) -> dict[str, Any]:
@@ -3214,7 +3233,7 @@ class ObserverOverlayService:
             "severity": occurrence.severity,
             "message_norm": occurrence.message_norm,
             "stack_hash": occurrence.stack_hash,
-            "attrs_json": redact_sensitive_payload(occurrence.attrs_json or {}),
+            "attrs_json": redact_observer_payload(occurrence.attrs_json or {}),
             "created_at": _iso(occurrence.created_at),
         }
 

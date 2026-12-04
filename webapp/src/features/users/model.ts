@@ -3,7 +3,7 @@ import type { UserAccount } from "./api";
 
 export type Person = AdminRegistryPayload["people"][number];
 export const roleLabels: Record<string, string> = {
-  user: "Пользователь", support: "Сотрудник техподдержки", admin: "Администратор", auditor: "Аудитор",
+  user: "Пользователь", support: "Сотрудник техподдержки", manager: "Руководитель", admin: "Администратор", auditor: "Аудитор",
 };
 export const emptyAccount = (): UserAccount => ({ user_login: "", actor_role: "user", is_active: true, queue_ids: [], group_ids: [] });
 export function toggleId(ids: number[], id: number) {

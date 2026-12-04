@@ -159,6 +159,8 @@ The seed is idempotent, creates baseline services (`workplace`, `access`, `netwo
 
 `GET /api/web/reports/summary` includes `tickets_by_service` and `tickets_by_offering`. Queries use explicit indexed ticket columns and bucket legacy/null rows as `Без каталога / Legacy`.
 
+A failed report read returns HTTP 503 with `status: error` and `error_code: REPORTS_UNAVAILABLE`. A successful report with no matching tickets returns HTTP 200 and zero counts. The browser hides report metrics while the latest request has failed and offers a refresh.
+
 P3 adds `GET /api/web/quality/service-quality` for quality analytics by service/offering. It is aggregate-only and complements the operational report summary: requester comments, requester ids and internal QA findings stay on ticket-level support/admin views, not in catalog analytics.
 
 P5 Change Enablement stores `service_code` and `offering_code` on `changes` and `change_affected_objects`. Change metrics can therefore show upcoming, active, failed and rolled-back changes by service/offering without exposing requester data or internal rollback steps.

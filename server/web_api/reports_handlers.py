@@ -18,6 +18,7 @@ from tickets.form_catalog import (
     resolve_ticket_form_pack,
 )
 from tickets.statuses import status_label_ru
+from tickets.management_visibility import report_ticket_source
 from web_api.dto.common import SuccessResponse, json_model_response
 from web_api.dto.reports import (
     WebReportsAgingBucketItem,
@@ -87,45 +88,17 @@ def _rate_percent(value: float | None) -> float | None:
     return round(max(0.0, value) * 100, 1)
 
 
-def _empty_reports_payload(*, days: int, queue_id: int | None, start_at: datetime, end_at: datetime) -> WebReportsPayload:
-    return WebReportsPayload(
-        period=WebReportsPeriod(
-            days=days,
-            start_at=start_at.isoformat(),
-            end_at=end_at.isoformat(),
-            queue_id=queue_id,
-        ),
-        filters=WebReportsFilters(queue_options=[]),
-        summary=WebReportsSummary(
-            open_backlog_count=0,
-            closed_in_period_count=0,
-            avg_resolution_minutes=None,
-            first_response_compliance_percent=None,
-            resolution_compliance_percent=None,
-            reopen_rate_percent=None,
-        ),
-        daily_trend=[],
-        backlog_by_priority=[],
-        aging_buckets=[],
-        status_age=[],
-        top_queues=[],
-        top_requesters=[],
-        request_kinds=[],
-        tickets_by_service=[],
-        tickets_by_offering=[],
-        recent_tickets=[],
-    )
-
-
 async def _fetch_daily_trend(
     repo: TicketEventsRepo,
     *,
     period_start: datetime,
     period_end: datetime,
     queue_id: int | None,
+    visible_only: bool = False,
 ) -> list[WebReportsTrendPoint]:
+    tickets = report_ticket_source(visible_only=visible_only)
     stmt = text(
-        """
+        f"""
         WITH series AS (
             SELECT generate_series(
                 date_trunc('day', CAST(:start AS timestamptz)),
@@ -135,7 +108,7 @@ async def _fetch_daily_trend(
         ),
         created AS (
             SELECT date_trunc('day', created_at) AS day, count(*)::int AS created_count
-            FROM tickets
+            FROM {tickets}
             WHERE created_at >= :start
               AND created_at < :end
               AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
@@ -143,7 +116,7 @@ async def _fetch_daily_trend(
         ),
         closed AS (
             SELECT date_trunc('day', closed_at) AS day, count(*)::int AS closed_count
-            FROM tickets
+            FROM {tickets}
             WHERE closed_at >= :start
               AND closed_at < :end
               AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
@@ -184,13 +157,15 @@ async def _fetch_request_kinds(
     period_end: datetime,
     queue_id: int | None,
     label_map: dict[str, str] | None = None,
+    visible_only: bool = False,
 ) -> list[WebReportsRequestKindItem]:
+    tickets = report_ticket_source(visible_only=visible_only)
     stmt = text(
-        """
+        f"""
         SELECT
             COALESCE(NULLIF(custom_fields->>'request_kind', ''), NULLIF(ticket_type, ''), 'request') AS request_kind,
             count(*)::int AS count
-        FROM tickets
+        FROM {tickets}
         WHERE created_at >= :start
           AND created_at < :end
           AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
@@ -222,10 +197,12 @@ async def _fetch_recent_tickets(
     *,
     queue_label_map: dict[int, str],
     queue_id: int | None,
+    visible_only: bool = False,
 ) -> list[WebReportsRecentTicketItem]:
     tickets = await repo.list_tickets(
         filters={
             "exclude_archived": True,
+            "visible_in_management": visible_only,
             **({"queue_id": queue_id} if queue_id is not None else {}),
         },
         order_by="updated_at",
@@ -241,7 +218,7 @@ async def _fetch_recent_tickets(
             status=ticket.status,
             status_label=_status_label(ticket.status),
             queue_label=queue_label_map.get(getattr(ticket, "queue_id", None) or -1, "Без очереди"),
-            requester_id=ticket.requester_id,
+            requester_id=None if visible_only else ticket.requester_id,
             created_at=ticket.created_at.isoformat() if ticket.created_at else None,
             updated_at=ticket.updated_at.isoformat() if ticket.updated_at else None,
         )
@@ -256,6 +233,7 @@ async def _fetch_service_catalog_aggregates(
     period_end: datetime,
     queue_id: int | None,
     dimension: str,
+    visible_only: bool = False,
 ) -> list[WebReportsServiceCatalogItem]:
     if dimension not in {"service", "offering"}:
         raise ValueError("unsupported report dimension")
@@ -273,6 +251,7 @@ async def _fetch_service_catalog_aggregates(
         service_select = "NULLIF(t.service_code, '')"
         offering_select = "NULLIF(t.offering_code, '')"
         group_expr = "NULLIF(t.service_code, ''), NULLIF(t.offering_code, ''), label"
+    tickets = report_ticket_source(visible_only=visible_only, aliased=True)
     stmt = text(
         f"""
         SELECT
@@ -287,7 +266,7 @@ async def _fetch_service_catalog_aggregates(
             )::int AS breached_sla_count,
             avg(EXTRACT(EPOCH FROM (COALESCE(t.resolution_at, t.closed_at) - t.created_at)) / 60.0)
                 FILTER (WHERE COALESCE(t.resolution_at, t.closed_at) IS NOT NULL) AS avg_resolution_minutes
-        FROM tickets t
+        FROM {tickets}
         {join_sql}
         WHERE t.created_at >= :start
           AND t.created_at < :end
@@ -315,12 +294,13 @@ async def _fetch_service_catalog_aggregates(
     return rows
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_reports_summary(request: web.Request) -> web.Response:
     days = _normalize_days(request.query.get("days"))
     queue_id = _normalize_queue_id(request.query.get("queue_id"))
     period_end = datetime.now(timezone.utc)
     period_start = period_end - timedelta(days=days)
+    management_scope = request["auth_context"].actor_role == "manager"
 
     try:
         async with get_session() as session:
@@ -339,19 +319,21 @@ async def handle_web_reports_summary(request: web.Request) -> web.Response:
             )
             request_kind_labels = build_request_kind_title_map(form_pack)
 
-            backlog_rows = await repo.get_metrics_backlog(queue_id=queue_id)
-            aging_rows = await repo.get_metrics_aging(queue_id=queue_id)
-            sla = await repo.get_metrics_sla(period_start, period_end, queue_id=queue_id)
-            reopen = await repo.get_metrics_reopen_rate(period_start, period_end, queue_id=queue_id)
-            top = await repo.get_metrics_top(period_start, period_end, queue_id=queue_id)
-            status_age_rows = await repo.get_metrics_status_age(queue_id=queue_id)
-            closed_count = await repo.get_metrics_closed_count(period_start, period_end, queue_id=queue_id)
-            avg_resolution = await repo.get_metrics_avg_resolution_minutes(period_start, period_end, queue_id=queue_id)
+            metrics_scope = {"queue_id": queue_id, "visible_only": management_scope}
+            backlog_rows = await repo.get_metrics_backlog(**metrics_scope)
+            aging_rows = await repo.get_metrics_aging(**metrics_scope)
+            sla = await repo.get_metrics_sla(period_start, period_end, **metrics_scope)
+            reopen = await repo.get_metrics_reopen_rate(period_start, period_end, **metrics_scope)
+            top = {} if management_scope else await repo.get_metrics_top(period_start, period_end, queue_id=queue_id)
+            status_age_rows = await repo.get_metrics_status_age(**metrics_scope)
+            closed_count = await repo.get_metrics_closed_count(period_start, period_end, **metrics_scope)
+            avg_resolution = await repo.get_metrics_avg_resolution_minutes(period_start, period_end, **metrics_scope)
             daily_trend = await _fetch_daily_trend(
                 repo,
                 period_start=period_start,
                 period_end=period_end,
                 queue_id=queue_id,
+                visible_only=management_scope,
             )
             request_kinds = await _fetch_request_kinds(
                 repo,
@@ -359,6 +341,7 @@ async def handle_web_reports_summary(request: web.Request) -> web.Response:
                 period_end=period_end,
                 queue_id=queue_id,
                 label_map=request_kind_labels,
+                visible_only=management_scope,
             )
             tickets_by_service = await _fetch_service_catalog_aggregates(
                 repo,
@@ -366,6 +349,7 @@ async def handle_web_reports_summary(request: web.Request) -> web.Response:
                 period_end=period_end,
                 queue_id=queue_id,
                 dimension="service",
+                visible_only=management_scope,
             )
             tickets_by_offering = await _fetch_service_catalog_aggregates(
                 repo,
@@ -373,22 +357,25 @@ async def handle_web_reports_summary(request: web.Request) -> web.Response:
                 period_end=period_end,
                 queue_id=queue_id,
                 dimension="offering",
+                visible_only=management_scope,
             )
             recent_tickets = await _fetch_recent_tickets(
                 repo,
                 queue_label_map=queue_label_map,
                 queue_id=queue_id,
+                visible_only=management_scope,
             )
             await session.commit()
     except Exception as exc:
-        logger.warning(f"[web_reports] failed to build reports summary: {exc}")
-        payload = _empty_reports_payload(
-            days=days,
-            queue_id=queue_id,
-            start_at=period_start,
-            end_at=period_end,
+        logger.warning("[web_reports] failed to build reports summary ({})", type(exc).__name__)
+        return web.json_response(
+            {
+                "status": "error",
+                "error": "Данные отчёта временно недоступны. Повторите попытку.",
+                "error_code": "REPORTS_UNAVAILABLE",
+            },
+            status=503,
         )
-        return json_model_response(SuccessResponse[WebReportsPayload](data=payload))
 
     backlog_by_priority_map: dict[str, int] = {}
     queue_open_map: dict[int | None, int] = {}

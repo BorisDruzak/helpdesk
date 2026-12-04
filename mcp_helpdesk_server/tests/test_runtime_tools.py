@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
 import pytest
 
 
@@ -14,72 +18,49 @@ async def test_runtime_snapshot_absent_returns_partial_not_crash() -> None:
 
 
 @pytest.mark.asyncio
-async def test_presence_snapshot_absent_returns_partial_not_crash() -> None:
+async def test_presence_snapshot_without_mapping_omits_local_device_data() -> None:
     from observer.debug_facade import agent_presence_snapshot
 
-    class EmptyResult:
-        def scalars(self):
-            return self
-
-        def all(self):
-            return []
-
-    class FakeSession:
+    class UnmappedSession:
         async def execute(self, stmt):
-            return EmptyResult()
+            return SimpleNamespace(scalar_one_or_none=lambda: None)
 
-        async def get(self, model, key):
-            return None
+    payload = await agent_presence_snapshot(UnmappedSession(), device_id="device-1", limit=5)
 
-    payload = await agent_presence_snapshot(FakeSession(), limit=5)
-
-    assert payload["status"] == "partial"
-    assert payload["presence_snapshot_available"] is False
-    assert payload["confidence"] == "unknown"
+    assert payload == {
+        "status": "unknown",
+        "source": "endpoint",
+        "error_code": "ENDPOINT_DEVICE_MAPPING_MISSING",
+    }
 
 
 @pytest.mark.asyncio
-async def test_presence_snapshot_available_returns_db_snapshot() -> None:
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
-
+async def test_presence_snapshot_reads_mapped_safe_endpoint_context(monkeypatch) -> None:
+    from domain_ports import DomainPortContainer
+    from domain_ports.endpoint import EndpointDeviceRef
+    from domain_ports.endpoint_context import EndpointContextDevice, EndpointDeviceContext
     from observer.debug_facade import agent_presence_snapshot
 
-    now = datetime.now(timezone.utc)
+    context = EndpointDeviceContext(
+        device=EndpointContextDevice(
+            id=uuid4(), device_identifier="endpoint-1", display_name="Test workstation",
+            last_seen_at=None, retired_at=None, online=False,
+        ),
+        profiles=(),
+        snapshots=(),
+    )
+    read_context = AsyncMock(return_value=context)
+    monkeypatch.setattr(
+        DomainPortContainer,
+        "from_config",
+        lambda: SimpleNamespace(endpoint=SimpleNamespace(read_device_context=read_context)),
+    )
 
-    class Result:
-        def __init__(self, rows):
-            self.rows = rows
-
-        def scalars(self):
-            return self
-
-        def all(self):
-            return self.rows
-
-    class FakeSession:
+    class MappedSession:
         async def execute(self, stmt):
-            return Result(
-                [
-                    SimpleNamespace(
-                        id="presence-1",
-                        device_id="device-1",
-                        collected_at=now,
-                        received_at=now,
-                        session_state="active",
-                        current_user="user",
-                        idle_seconds=3,
-                        locked=False,
-                        snapshot={"token": "secret"},
-                    )
-                ]
-            )
+            return SimpleNamespace(scalar_one_or_none=lambda: SimpleNamespace(endpoint_device_ref="endpoint-1"))
 
-        async def get(self, model, key):
-            return None
+    payload = await agent_presence_snapshot(MappedSession(), device_id="device-1", limit=5)
 
-    payload = await agent_presence_snapshot(FakeSession(), device_id="device-1", limit=5)
-
-    assert payload["status"] == "ok"
-    assert payload["presence_snapshot_available"] is True
-    assert payload["snapshots"][0]["snapshot"]["token"] == "***REDACTED***"
+    read_context.assert_awaited_once_with(EndpointDeviceRef(external_id="endpoint-1"))
+    assert payload == {"status": "ok", "source": "endpoint", "context": context.model_dump(mode="json")}

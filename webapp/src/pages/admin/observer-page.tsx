@@ -55,15 +55,17 @@ export function AdminObserverPage() {
   return (
     <section className="space-y-6">
       <PageHeading
-        description="Observer-вкладка теперь показывает реальные hot traces, деградации, dangerous flows и drilldown в том же интерфейсе, без моковых карточек."
-        eyebrow="Observability"
-        title="Observer"
+        description="Трассы, ошибки и состояние компонентов Helpdesk."
+        eyebrow="Настройки"
+        title="Журнал Observer"
       />
+
+      <ObserverQuickPanel deviceId={null} />
 
       <Card>
         <CardHeader>
-          <CardTitle>Operational Integrity Observer</CardTitle>
-          <CardDescription>OBS1 runtime invariants, dedupe and known-contamination suppression.</CardDescription>
+          <CardTitle>Целостность данных</CardTitle>
+          <CardDescription>Нарушения, обнаруженные проверками Observer.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap gap-2">
@@ -82,13 +84,12 @@ export function AdminObserverPage() {
             <div className="space-y-3">
               {integrity.items.map((event) => <IntegrityEventRow event={event} key={event.event_id} />)}
             </div>
-          ) : !integrityQuery.isLoading ? (
-            <p className="rounded-lg border border-dashed border-border px-4 py-5 text-sm text-slate-500">Active OBS1 integrity events are not present.</p>
+          ) : integrityQuery.isSuccess ? (
+            <p className="rounded-lg border border-dashed border-border px-4 py-5 text-sm text-slate-500">Активных нарушений нет.</p>
           ) : null}
         </CardContent>
       </Card>
 
-      <ObserverQuickPanel deviceId={null} deviceLabel="всему контуру администрирования" />
     </section>
   );
 }

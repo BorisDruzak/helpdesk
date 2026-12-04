@@ -6,7 +6,7 @@ import { catalogFixture, registryFixture, summaryFixture } from "../../features/
 import { AdminUsersPage } from "./users-page";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(status === 200 ? { status: "success", data } : { status: "error", error: data }), { status, headers: { "Content-Type": "application/json" } });
-function setup(options: { error?: boolean; readError?: boolean; degraded?: boolean; accounts?: Record<string, unknown[]>; delayed?: Promise<Response>; profileDelay?: Promise<Response> } = {}) {
+function setup(options: { error?: boolean; readError?: boolean; degraded?: boolean; invitations?: boolean; accounts?: Record<string, unknown[]>; delayed?: Promise<Response>; profileDelay?: Promise<Response> } = {}) {
   const writes: Array<{ url: string; body: Record<string, unknown> }> = [];
   const registry = structuredClone(registryFixture);
   const accounts = structuredClone(options.accounts ?? {}) as Record<string, Array<Record<string, unknown>>>;
@@ -26,6 +26,22 @@ function setup(options: { error?: boolean; readError?: boolean; degraded?: boole
       accounts[personKey] = [...(accounts[personKey] ?? []).filter((item) => item.user_login !== account.user_login), account];
       return json({ account });
     }
+    if (url.endsWith("/session/capabilities")) return json({
+      self_registration_enabled: Boolean(options.invitations),
+      sso_enabled: false,
+      inventory_invitation_enabled: Boolean(options.invitations),
+    });
+    if (url.endsWith("/session/registration-options")) return json({
+      departments: [{ value: "finance", label: "Финансовый отдел" }],
+    });
+    if (url.endsWith("/registry/inventory-people/search")) return json({
+      people: [{ inventory_person_id: "14a1ac43-25f7-44b2-98ff-872a2781bef0", full_name: "Анна Петрова", department: "Финансовый отдел", has_agent: false }],
+      refine: false,
+    });
+    if (init?.method === "POST" && url.endsWith("/registry/inventory-invitations")) {
+      writes.push({ url, body: JSON.parse(init.body as string) });
+      return json({ code: "fixture-code", expires_at: "2026-12-03T08:30:00Z", full_name: "Анна Петрова" });
+    }
     if (url.endsWith("/registry")) return json(registry);
     if (url.endsWith("/catalog")) return json(catalogFixture);
     if (url.endsWith("/summary")) return json(options.degraded ? { ...summaryFixture, queues: [], access_groups: [], users: [], notes: ["DB-backed users/queues are temporarily unavailable."] } : summaryFixture);
@@ -37,7 +53,7 @@ function setup(options: { error?: boolean; readError?: boolean; degraded?: boole
   });
   vi.stubGlobal("fetch", fetchMock);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter><AdminUsersPage /></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter><AdminUsersPage canManageInvitations={options.invitations} /></MemoryRouter></QueryClientProvider>);
   return { writes, client, accounts };
 }
 afterEach(() => vi.unstubAllGlobals());
@@ -186,6 +202,35 @@ describe("unified users workspace", () => {
     expect(screen.getByLabelText("Роль")).toHaveValue("support");
     expect(screen.getByRole("button", { name: "Сохранить доступ" })).toBeEnabled();
   });
+  it("opens registration invitations as an action in Users and restores focus on close", async () => {
+    setup({ invitations: true });
+    const opener = await screen.findByRole("button", { name: "Приглашения" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(await screen.findByRole("dialog", { name: "Приглашения сотрудников" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Подготовить приглашение" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Закрыть" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+  it("issues an invitation for the selected inventory employee", async () => {
+    const { writes } = setup({ invitations: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Приглашения" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Подготовить приглашение" }));
+    fireEvent.change(await screen.findByLabelText("Имя или фамилия в инвентаризации"), { target: { value: "Петрова" } });
+    fireEvent.click(screen.getByRole("button", { name: "Найти" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Анна Петрова/ }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Отдел Helpdesk" }));
+    fireEvent.click(screen.getByRole("option", { name: "Финансовый отдел" }));
+    fireEvent.change(screen.getByLabelText("Основание"), { target: { value: "Регистрация нового сотрудника" } });
+    fireEvent.click(screen.getByRole("button", { name: "Выдать код" }));
+    expect(await screen.findByLabelText("Одноразовый код")).toHaveValue("fixture-code");
+    expect(writes).toEqual([{
+      url: "/api/web/admin/registry/inventory-invitations",
+      body: { inventory_person_id: "14a1ac43-25f7-44b2-98ff-872a2781bef0", department_id: "finance", reason: "Регистрация нового сотрудника" },
+    }]);
+  });
+
   it("focuses a modal create form, restores focus on cancel, and opens a created profile", async () => {
     setup();
     const opener = await screen.findByRole("button", { name: "Добавить пользователя" });

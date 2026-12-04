@@ -318,8 +318,8 @@ class ApprovalConsentCenterService:
             actions.append(
                 ApprovalConsentAction(
                     key="open_device_operations",
-                    label="Открыть устройство",
-                    href=f"/app/admin/device?device={endpoint_ref}" if endpoint_ref else None,
+                    label="Открыть Endpoint Console",
+                    href="https://endpoint.sosnadmin.local/admin" if endpoint_ref else None,
                     enabled=endpoint_ref is not None,
                     disabled_reason=None if endpoint_ref else "Нет проверенной связи с Endpoint",
                 )

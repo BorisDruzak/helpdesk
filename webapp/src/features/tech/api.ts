@@ -1,8 +1,10 @@
-export type AdminObserverTraceStatusFilter = "all" | "running" | "failed" | "succeeded" | "timed_out";
+export type AdminObserverTraceStatusFilter =
+  | "all" | "running" | "failed" | "error" | "warning" | "succeeded" | "ok" | "timed_out" | "canceled";
 export type AdminObserverRootKindFilter =
   | "all"
   | "ticket"
   | "tool_call"
+  | "requester_web"
   | "agent_update"
   | "module_install"
   | "module_reconcile"
@@ -121,6 +123,9 @@ export type AdminObserverTracesPayload = {
     playbook_run_id?: number | null;
     step_run_id?: number | null;
     route?: string | null;
+    source?: string | null;
+    error_code?: string | null;
+    event_type?: string | null;
   };
   summary: {
     visible_count: number;
@@ -283,6 +288,7 @@ async function readSuccessResponse<T>(response: Response, fallbackMessage: strin
 type ObserverQuickParams = {
   lookbackHours: number;
   deviceId?: string | null;
+  storedOnly?: boolean;
 };
 
 type ObserverTracesParams = {
@@ -302,26 +308,13 @@ type ObserverTracesParams = {
   playbookRunId?: number | null;
   stepRunId?: number | null;
   route?: string | null;
+  source?: string | null;
+  errorCode?: string | null;
+  eventType?: string | null;
+  storedOnly?: boolean;
 };
 
-function buildObserverSearchParams(params: {
-  deviceId?: string | null;
-  lookbackHours?: number;
-  statusFilter?: AdminObserverTraceStatusFilter;
-  rootKindFilter?: AdminObserverRootKindFilter;
-  limit?: number;
-  query?: string | null;
-  traceId?: string | null;
-  ticketId?: string | null;
-  operationId?: string | null;
-  toolName?: string | null;
-  moduleName?: string | null;
-  errorSignature?: string | null;
-  minDurationMs?: number | null;
-  playbookRunId?: number | null;
-  stepRunId?: number | null;
-  route?: string | null;
-}): string {
+function buildObserverSearchParams(params: Partial<ObserverTracesParams>): string {
   const searchParams = new URLSearchParams();
   if (params.deviceId) {
     searchParams.set("device_id", params.deviceId);
@@ -371,13 +364,26 @@ function buildObserverSearchParams(params: {
   if (params.route) {
     searchParams.set("route", params.route);
   }
+  if (params.source) {
+    searchParams.set("source", params.source);
+  }
+  if (params.errorCode) {
+    searchParams.set("error_code", params.errorCode);
+  }
+  if (params.eventType) {
+    searchParams.set("event_type", params.eventType);
+  }
+  if (params.storedOnly) {
+    searchParams.set("stored_only", "1");
+  }
   return searchParams.toString();
 }
 
 export async function fetchAdminObserverQuick(params: ObserverQuickParams): Promise<AdminObserverQuickPayload> {
   const queryString = buildObserverSearchParams({
     deviceId: params.deviceId,
-    lookbackHours: params.lookbackHours
+    lookbackHours: params.lookbackHours,
+    storedOnly: params.storedOnly,
   });
   const response = await fetch(`/api/web/admin/observer/quick?${queryString}`, {
     credentials: "same-origin"
@@ -387,22 +393,8 @@ export async function fetchAdminObserverQuick(params: ObserverQuickParams): Prom
 
 export async function fetchAdminObserverTraces(params: ObserverTracesParams): Promise<AdminObserverTracesPayload> {
   const queryString = buildObserverSearchParams({
-    deviceId: params.deviceId,
-    lookbackHours: params.lookbackHours,
-    statusFilter: params.statusFilter,
-    rootKindFilter: params.rootKindFilter,
+    ...params,
     limit: params.limit ?? 12,
-    query: params.query,
-    traceId: params.traceId,
-    ticketId: params.ticketId,
-    operationId: params.operationId,
-    toolName: params.toolName,
-    moduleName: params.moduleName,
-    errorSignature: params.errorSignature,
-    minDurationMs: params.minDurationMs,
-    playbookRunId: params.playbookRunId,
-    stepRunId: params.stepRunId,
-    route: params.route,
   });
   const response = await fetch(`/api/web/admin/observer/traces?${queryString}`, {
     credentials: "same-origin"
