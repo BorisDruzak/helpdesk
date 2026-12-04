@@ -202,3 +202,48 @@ async def test_new_recipe_results_keep_safe_facts(capability, schema, facts, con
 
     step["safe_result"].update(contradiction)
     assert isinstance(await read_operation(payload), EndpointInvalidProjection)
+
+@pytest.mark.asyncio
+async def test_primitive_discovery_opts_in_to_https_and_peripherals(monkeypatch):
+    from unittest.mock import AsyncMock
+    from urllib.parse import parse_qs, urlsplit
+
+    from endpoint_adapter.modules_http import EndpointModulesHttpMixin
+
+    adapter = EndpointModulesHttpMixin()
+    read = AsyncMock(return_value=object())
+    monkeypatch.setattr(adapter, "_module_projection", read)
+    assert await adapter.list_primitives() is read.return_value
+
+    method, path, _model = read.await_args.args
+    address = urlsplit(path)
+    assert method == "GET"
+    assert address.path == "/api/v1/module-capabilities"
+    assert parse_qs(address.query) == {
+        "include_https_head": ["true"],
+        "include_peripheral_summary": ["true"],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("capability", "schema", "code", "facts", "contradiction"), [
+    ("https.head", "https_head_result_v1", "tls_failed",
+     {"target": "helpdesk.example.test", "tls_verified": False, "http_status": None}, {"tls_verified": True}),
+    ("peripheral.summary", "peripheral_summary_result_v1", "peripheral_inventory_failed",
+     {"kind": "display", "source": None, "detected_count": None, "problem_count": None}, {"detected_count": 1}),
+])
+async def test_failed_probe_does_not_claim_unobserved_facts(capability, schema, code, facts, contradiction):
+    payload = operation_payload()
+    payload["status"] = "failed"
+    step = payload["steps"][0]
+    step.update(capability=capability, status="failed", error_code=code)
+    step["safe_result"] = {
+        **facts, "schema_version": schema, "status": "failed", "error_code": code,
+        "collected_at": payload["completed_at"],
+    }
+
+    detail = await read_operation(payload)
+    assert detail.steps[0].safe_result.error_code == code
+
+    step["safe_result"].update(contradiction)
+    assert isinstance(await read_operation(payload), EndpointInvalidProjection)
