@@ -216,6 +216,7 @@ _OFFICE_ENTRIES = {
 }
 _NEXTCLOUD_OFFERING = "workplace.map_b29cc631be0e149937d0e8e1aaf6d99a"
 _SITE_PROFILES = {
+    "helpdesk.sosnadmin.local": "helpdesk",
     **{host: profile for profile, host in CATALOG_WEBSITE_HOSTS.items()},
     **{host: profile for profile, (host, _) in _PUBLIC_PORTAL_PROBES.items()},
 }
@@ -357,7 +358,10 @@ def scenario_check_plan(ticket, fields=None):
             recipes.append("network_control")
     elif network and source == "webselect":
         website = _reported_site_profile(offering, entry, scenario, _SITE_PROFILES)
-        recipes.extend(("network_control", website or "network_no_internet"))
+        if website == "helpdesk":
+            recipes.append(website)
+        else:
+            recipes.extend(("network_control", website or "network_no_internet"))
         monitor = _MONITORS.get(website, ("wan", "central"))
     elif network and source == "budget":
         website = _reported_site_profile(offering, entry, scenario, _BUDGET_SITE_PROFILES)

@@ -31,6 +31,8 @@
   offering and entry, while `playbooks/form_triggers.py` queues the reserved
   deferred run. Designated site answers can select an existing probe by an
   exact hostname match. Unknown targets use the control profiles and WAN status.
+  An answer naming the canonical Helpdesk host selects the Helpdesk service
+  health observation and its own recipe for that target.
   Direct website entries schedule a separate Helpdesk control probe alongside
   the site probe.
   The ViPNet resource entry accepts one IPv4 from the confirmed problem answer.

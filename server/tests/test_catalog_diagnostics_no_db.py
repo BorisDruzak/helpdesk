@@ -118,6 +118,18 @@ def test_direct_website_entries_keep_independent_network_control():
     assert checked_profiles == CATALOG_WEBSITE_HOSTS.keys()
 
 
+def test_reported_helpdesk_site_uses_its_own_diagnostic_profile():
+    browser = ticket("workplace.map_37e149857377b49e3b0fa04d68f71463", "site")
+    browser.custom_fields["request_scenario"]["answers"] = {
+        "site_details": "https://helpdesk.sosnadmin.local/app/login Сайт не открывается",
+    }
+
+    plan = scenario_check_plan(browser)
+
+    assert plan.recipe_profiles == ("helpdesk",)
+    assert plan.monitor == ("services", "helpdesk-production-health")
+
+
 def test_wrong_scenario_field_cannot_choose_a_site_probe():
     browser = ticket("workplace.map_37e149857377b49e3b0fa04d68f71463", "tls")
     browser.custom_fields["request_scenario"]["answers"] = {"site_details": "https://pos.gosuslugi.ru"}
