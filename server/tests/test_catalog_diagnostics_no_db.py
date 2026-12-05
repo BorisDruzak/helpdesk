@@ -51,6 +51,11 @@ def device_platform_context(device_id, platform):
     ("windows", None, True, False, True),
     ("windows", "windows", False, False, True),
     ("window", "windows", True, False, False),
+    ("windows, linux", "linux", True, True, True),
+    ("windows, linux", "windows", True, True, True),
+    ("windows, linux", None, True, False, True),
+    ("windows, linux", "linux", False, False, True),
+    ("windows,invalid", "windows", True, False, False),
 ])
 async def test_catalog_agent_platform_scope(monkeypatch, scope, platform, same_device, allowed, read):
     device = EndpointDeviceRef(external_id="22222222-2222-4222-8222-222222222222")
@@ -63,6 +68,19 @@ async def test_catalog_agent_platform_scope(monkeypatch, scope, platform, same_d
         endpoint.read_device_context.assert_awaited_once_with(device)
     else:
         endpoint.read_device_context.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_combined_platform_scope_rejects_conflicting_device_snapshots(monkeypatch):
+    device = EndpointDeviceRef(external_id="22222222-2222-4222-8222-222222222222")
+    linux = device_platform_context(device.external_id, "linux")
+    windows = device_platform_context(device.external_id, "windows")
+    context = linux.model_copy(update={"snapshots": [*linux.snapshots, *windows.snapshots]})
+    endpoint = SimpleNamespace(read_device_context=AsyncMock(return_value=context))
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_AGENT_PLATFORM", "windows,linux")
+
+    assert not await catalog_diagnostics._agent_platform_allowed(endpoint, device)
+    endpoint.read_device_context.assert_awaited_once_with(device)
 
 
 def ticket(offering=NETWORK, entrance="no_internet"):

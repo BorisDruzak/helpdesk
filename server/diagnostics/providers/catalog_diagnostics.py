@@ -87,7 +87,8 @@ async def _agent_platform_allowed(endpoint, device: EndpointDeviceRef) -> bool:
     scope = os.getenv("HELPDESK_CATALOG_DIAGNOSTIC_AGENT_PLATFORM", "").strip().lower()
     if not scope:
         return True
-    if scope not in {"windows", "linux"}:
+    allowed_platforms = {platform.strip() for platform in scope.split(",")}
+    if not allowed_platforms <= {"windows", "linux"}:
         return False
     context = await endpoint.read_device_context(device)
     if (not isinstance(context, EndpointDeviceContext) or str(context.device.id) != device.external_id
@@ -99,7 +100,7 @@ async def _agent_platform_allowed(endpoint, device: EndpointDeviceRef) -> bool:
         if isinstance(snapshot.sections, (BaselineSectionsV1, InventorySectionsV1))
         and snapshot.sections.system.platform is not None
     }
-    return platforms == {scope}
+    return len(platforms) == 1 and platforms <= allowed_platforms
 
 
 def _approved_vipnet_ipv4(value):

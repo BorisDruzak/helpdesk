@@ -41,8 +41,8 @@
   `diagnostics/providers/catalog_diagnostics.py` verifies the
   Registry binding and creates Endpoint tool intents independently of UI_VPN
   monitor reads. The optional `HELPDESK_CATALOG_DIAGNOSTIC_AGENT_PLATFORM`
-  setting checks the device's stored Endpoint platform before enqueue and
-  dispatch.
+  setting accepts a comma-separated list of platforms and checks the device's
+  stored Endpoint platform before enqueue and dispatch.
   `diagnostics/catalog_endpoint_evidence.py` projects terminal
   automatic Endpoint results onto the operating ticket. The webapp diagnostics
   panel renders scenario summaries and terminal results from the ticket overview.
