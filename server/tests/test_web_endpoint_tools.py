@@ -182,7 +182,7 @@ async def test_operator_mcp_selects_device_and_reads_printer_tool_result(
     from app.services.endpoint_tool_reconciler import EndpointToolReconciler
     from auth import middleware
     from domain_ports.container import DomainPortContainer
-    from domain_ports.endpoint import EndpointDeviceProjection, EndpointDeviceRef
+    from domain_ports.endpoint import EndpointDeviceProjection, EndpointDeviceRef, EndpointUnavailable
     from domain_ports.endpoint_module_contracts_generated import (
         EndpointDeviceModulesPageV1, ModuleCapabilityAuthoringV1, ModuleCapabilityCatalogV1,
         ModuleOperationDetailV1, ModuleOperationV1, ModuleVersionViewV1,
@@ -251,6 +251,7 @@ async def test_operator_mcp_selects_device_and_reads_printer_tool_result(
         )),
         read_module_version=AsyncMock(return_value=module),
         create_module_operation=AsyncMock(return_value=ModuleOperationV1(**remote_projection, status="queued")),
+        read_module_delivery=AsyncMock(return_value=EndpointUnavailable()),
         read_module_operation=AsyncMock(return_value=ModuleOperationDetailV1(
             **remote_projection, status="succeeded", completed_at=now, expected_step_count=3,
             steps=[{"sequence": index, "status": "succeeded", "capability": capability,
@@ -305,3 +306,4 @@ async def test_operator_mcp_selects_device_and_reads_printer_tool_result(
         assert result["safe_result"]["steps"][2]["safe_result"]["queued_count"] == 2
     modules.create_module_operation.assert_awaited_once()
     modules.read_module_operation.assert_awaited_once()
+    modules.read_module_delivery.assert_awaited_once()
