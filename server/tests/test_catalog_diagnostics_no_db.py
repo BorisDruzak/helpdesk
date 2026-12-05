@@ -18,12 +18,51 @@ from diagnostics.providers import ui_vpn_monitor
 from diagnostics.providers.catalog_diagnostics import _recipe, run_sources
 from diagnostics.providers.ui_vpn_monitor import _website
 from diagnostics.catalog_endpoint_evidence import _summarize
+from domain_ports.endpoint import EndpointDeviceRef
+from domain_ports.endpoint_context import EndpointDeviceContext
 from domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1, ModuleOperationStepV1, ModuleVersionViewV1
 from scripts.plan_catalog_agent_network_recipes import build_plan
 
 
 pytestmark = pytest.mark.no_db
 NETWORK = "network.map_ffd1970874d5741c19061d2dea08c023"
+
+
+def device_platform_context(device_id, platform):
+    now = datetime.now(timezone.utc)
+    return EndpointDeviceContext.model_validate({
+        "device": {"id": device_id, "device_identifier": "test-agent", "display_name": "Test agent",
+                   "retired_at": None, "last_seen_at": now, "online": True},
+        "profiles": [{"profile": "inventory_v1", "status": "completed", "last_collected_at": now}],
+        "snapshots": [{"id": "55555555-5555-4555-8555-555555555555", "profile": "inventory_v1",
+                       "collected_at": now, "semantic_hash": None, "warnings": [], "sections": {
+                           "system": {"platform": platform}, "hardware": {},
+                           "memory": {"module_count": 0, "modules": []},
+                           "storage": {"physical_devices": []}, "interfaces": [],
+                       }}],
+    })
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("scope", "platform", "same_device", "allowed", "read"), [
+    ("", "linux", True, True, False),
+    ("Windows", "windows", True, True, True),
+    ("windows", "linux", True, False, True),
+    ("windows", None, True, False, True),
+    ("windows", "windows", False, False, True),
+    ("window", "windows", True, False, False),
+])
+async def test_catalog_agent_platform_scope(monkeypatch, scope, platform, same_device, allowed, read):
+    device = EndpointDeviceRef(external_id="22222222-2222-4222-8222-222222222222")
+    device_id = device.external_id if same_device else "99999999-9999-4999-8999-999999999999"
+    endpoint = SimpleNamespace(read_device_context=AsyncMock(return_value=device_platform_context(device_id, platform)))
+    monkeypatch.setenv("HELPDESK_CATALOG_DIAGNOSTIC_AGENT_PLATFORM", scope)
+
+    assert await catalog_diagnostics._agent_platform_allowed(endpoint, device) is allowed
+    if read:
+        endpoint.read_device_context.assert_awaited_once_with(device)
+    else:
+        endpoint.read_device_context.assert_not_awaited()
 
 
 def ticket(offering=NETWORK, entrance="no_internet"):

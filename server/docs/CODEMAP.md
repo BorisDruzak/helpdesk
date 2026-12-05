@@ -38,7 +38,10 @@
   dispatches an exact pinned `route.get` recipe with one declared input.
   `diagnostics/providers/catalog_diagnostics.py` verifies the
   Registry binding and creates Endpoint tool intents independently of UI_VPN
-  monitor reads. `diagnostics/catalog_endpoint_evidence.py` projects terminal
+  monitor reads. The optional `HELPDESK_CATALOG_DIAGNOSTIC_AGENT_PLATFORM`
+  setting checks the device's stored Endpoint platform before enqueue and
+  dispatch.
+  `diagnostics/catalog_endpoint_evidence.py` projects terminal
   automatic Endpoint results onto the operating ticket. The webapp diagnostics
   panel renders scenario summaries and terminal results from the ticket overview.
   Printing evidence reports a missing service separately from a stopped one and

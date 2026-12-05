@@ -18,6 +18,8 @@ from diagnostics.capability_models import DiagnosticEvidencePreview
 from diagnostics.providers.ui_vpn_monitor import read_ui_vpn_monitor
 from domain_ports.container import DomainPortContainer
 from domain_ports.endpoint import EndpointDevicePresenceProjection, EndpointDeviceRef
+from domain_ports.endpoint_context import EndpointDeviceContext
+from domain_ports.endpoint_context_sections import BaselineSectionsV1, InventorySectionsV1
 from domain_ports.endpoint_module_contracts_generated import ModuleVersionViewV1
 from domain_ports.endpoint_tools import ToolRunRequestV1
 from domain_ports.registry_contracts import ActiveBindingProjection, DeviceContextProjection, DeviceRef, RegistryNotFound
@@ -79,6 +81,25 @@ async def _registry_device(ticket, registry):
     if mapping.device != device or not mapping.endpoint_device_ref:
         return None
     return EndpointDeviceRef(external_id=mapping.endpoint_device_ref)
+
+
+async def _agent_platform_allowed(endpoint, device: EndpointDeviceRef) -> bool:
+    scope = os.getenv("HELPDESK_CATALOG_DIAGNOSTIC_AGENT_PLATFORM", "").strip().lower()
+    if not scope:
+        return True
+    if scope not in {"windows", "linux"}:
+        return False
+    context = await endpoint.read_device_context(device)
+    if (not isinstance(context, EndpointDeviceContext) or str(context.device.id) != device.external_id
+            or context.device.retired_at is not None):
+        return False
+    platforms = {
+        snapshot.sections.system.platform
+        for snapshot in context.snapshots
+        if isinstance(snapshot.sections, (BaselineSectionsV1, InventorySectionsV1))
+        and snapshot.sections.system.platform is not None
+    }
+    return platforms == {scope}
 
 
 def _approved_vipnet_ipv4(value):
@@ -238,11 +259,13 @@ async def automatic_tool_target_error(run, session_factory):
             target_ipv4 = _approved_vipnet_ipv4(plan.vipnet_resource_ipv4)
             if target_ipv4 is None or run.request.inputs != {VIPNET_RESOURCE_INPUT: target_ipv4}:
                 return "endpoint_vipnet_target_changed"
-        registry = DomainPortContainer.from_config(registry_session=session).registry
-        device = await _registry_device(ticket, registry)
-        if device is None or device.external_id != run.device_ref:
-            return "endpoint_device_changed"
-        return None
+        ports = DomainPortContainer.from_config(registry_session=session)
+        device = await _registry_device(ticket, ports.registry)
+    if device is None or device.external_id != run.device_ref:
+        return "endpoint_device_changed"
+    if not await _agent_platform_allowed(ports.endpoint, device):
+        return "endpoint_catalog_platform_scope"
+    return None
 
 
 async def _queue_endpoint(ticket_id, plan, sessions):
@@ -260,6 +283,8 @@ async def _queue_endpoint(ticket_id, plan, sessions):
         return _UNAVAILABLE
     if presence.retired or not presence.online:
         return ("offline", "Привязанный Endpoint Agent сейчас вне сети.")
+    if not await _agent_platform_allowed(ports.endpoint, device):
+        return ("skipped", "Платформа устройства не подтверждена для автоматических проверок агента.")
 
     intents = {p: ToolRunRequestV1(kind="context_collection", profile=p) for p in plan.context_profiles}
     recipes, incomplete = await _recipe_intents(ports.endpoint_modules, plan)
