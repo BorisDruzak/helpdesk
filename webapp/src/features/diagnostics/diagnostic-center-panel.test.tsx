@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -43,6 +43,39 @@ afterEach(() => {
 });
 
 describe("DiagnosticCenterPanel", () => {
+  it("shows all scenario results even when absent from the latest evidence", async () => {
+    const automatic = ["DNS Helpdesk", "HTTPS Helpdesk", "DNS Endpoint", "HTTPS Endpoint"].map((title, index) => ({
+      id: 'scenario-' + index,
+      kind: "catalog.endpoint_result",
+      title,
+      summary: "Проверка завершена",
+      status: "ok",
+      observed_at: "2026-12-05T20:12:00Z",
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/web/support/bootstrap")) {
+        return jsonResponse({ status: "success", data: { features: ["endpoint_tools_workspace"] } });
+      }
+      if (url.endsWith("/diagnostics/overview")) {
+        return jsonResponse({ status: "success", data: {
+          automatic_evidence: automatic,
+          latest_evidence: [automatic[3], { ...automatic[0], title: "Ручная проверка", kind: "manual.note" }],
+        } });
+      }
+      return jsonResponse({ status: "error", error: "Unexpected request" }, 404);
+    }));
+
+    renderWithQueryClient(<DiagnosticCenterPanel ticketId="ticket-1" />);
+    const section = await screen.findByRole("region", { name: "Автоматические проверки" });
+
+    expect(within(section).getAllByRole("article")).toHaveLength(4);
+    for (const { title } of automatic) {
+      expect(within(section).getByRole("heading", { name: title })).toBeVisible();
+    }
+    expect(within(section).queryByText("Ручная проверка")).not.toBeInTheDocument();
+  });
+
   it.each([
     ["mapping_missing", "Привяжите подтверждённый компьютер к заявке."],
     ["agent_offline", "Endpoint Agent на привязанном компьютере не в сети."],

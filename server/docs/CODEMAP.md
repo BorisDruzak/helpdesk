@@ -91,6 +91,9 @@
   `scripts/provision_vpn_diagnostics.py` publishes the playbook and its catalog
   policy. The scheduler executes the route check after ticket commit.
 - `diagnostics/service.py` projects the VPN workflow into the ticket overview.
+  `latest_evidence` holds the eight most recent facts. `automatic_evidence`
+  includes every scenario summary and automatic Endpoint result for the ticket,
+  ordered from newest to oldest, for the operator's automatic checks panel.
   `diagnostics/handlers.py` checks ticket access, operator permission, and
   Endpoint presence before submitting a separate operator-initiated operation
   for the verified device. The reconciler persists the Endpoint result.

@@ -189,6 +189,10 @@ class DiagnosticOverviewService:
             "evidence_counts": _counts(evidence),
             "perspectives": _perspectives(evidence),
             "latest_evidence": [evidence_to_dict(item) for item in evidence[:8]],
+            "automatic_evidence": [
+                evidence_to_dict(item) for item in evidence
+                if item.kind in {"catalog.diagnostics", "catalog.endpoint_result"}
+            ],
             "latest_operations": [operation_to_dict(item) for item in operations],
             **({"vpn_workflow": vpn_workflow} if vpn_workflow is not None else {}),
             "endpoint_operations": [

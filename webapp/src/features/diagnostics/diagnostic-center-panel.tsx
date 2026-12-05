@@ -283,7 +283,8 @@ export function DiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) 
     refetchInterval: query => vpnWorkflowIsActive(query.state.data?.vpn_workflow) ? 2500 : false,
   });
   const workflow = overviewQuery.data?.vpn_workflow;
-  const automaticEvidence = overviewQuery.data?.latest_evidence.filter(item =>
+  const overview = overviewQuery.data;
+  const automaticEvidence = overview?.automatic_evidence ?? overview?.latest_evidence.filter(item =>
     item.kind === "catalog.diagnostics" || item.kind === "catalog.endpoint_result",
   ) ?? [];
   return (

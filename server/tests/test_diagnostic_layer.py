@@ -97,6 +97,42 @@ async def test_empty_diagnostics_overview_is_unknown(test_engine):
 
 
 @pytest.mark.asyncio
+async def test_overview_keeps_scenario_evidence_outside_recent_window(test_engine):
+    session_maker = async_sessionmaker(test_engine, expire_on_commit=False)
+    ticket_id, other_ticket_id, device_id = (str(uuid.uuid4()) for _ in range(3))
+    now = datetime.now(timezone.utc)
+    kinds = ["catalog.diagnostics", *(["catalog.endpoint_result"] * 4), *(["manual.note"] * 8)]
+    async with session_maker() as session:
+        session.add_all([_ticket(ticket_id, device_id), _ticket(other_ticket_id, device_id)])
+        await session.flush()
+        for index, kind in enumerate([*kinds, "catalog.endpoint_result"]):
+            session.add(DiagnosticEvidence(
+                id=str(uuid.uuid4()),
+                ticket_id=ticket_id if index < len(kinds) else other_ticket_id,
+                source_type="test",
+                kind=kind,
+                domain="network",
+                perspective="endpoint",
+                title=f"Result {index}",
+                status="ok",
+                observed_at=now - timedelta(minutes=len(kinds) - index),
+            ))
+        await session.commit()
+
+    async with session_maker() as session:
+        overview = await DiagnosticOverviewService(session).get_ticket_diagnostics_overview(
+            ticket_id, actor=None,
+        )
+
+    assert [item["title"] for item in overview["latest_evidence"]] == [
+        f"Result {i}" for i in range(12, 4, -1)
+    ]
+    assert [item["title"] for item in overview["automatic_evidence"]] == [
+        f"Result {i}" for i in range(4, -1, -1)
+    ]
+
+
+@pytest.mark.asyncio
 async def test_operation_and_diag_logs_artifact_project_to_evidence(test_engine):
     session_maker = async_sessionmaker(test_engine, expire_on_commit=False)
     ticket_id = str(uuid.uuid4())

@@ -101,6 +101,7 @@ export type DiagnosticOverview = {
   evidence_counts: Record<string, number>;
   perspectives: Record<string, DiagnosticPerspectiveSummary>;
   latest_evidence: DiagnosticEvidence[];
+  automatic_evidence?: DiagnosticEvidence[];
   latest_operations: Array<Record<string, unknown>>;
   endpoint_operations?: EndpointDiagnosticOperation[];
   vpn_workflow?: VpnDiagnosticWorkflow;
