@@ -1151,6 +1151,8 @@ Endpoint. The generated DTOs and `endpoint-tools/tool-result.tsx` preserve TLS,
 HTTP status, device class and counts through the ticket result view.
 The same ticket flow accepts fixed service-path destinations, resource samples,
 printer queue facts and event metadata from the linked Endpoint contract.
+The reconciler saves the latest matching Endpoint delivery snapshot and
+exposes it in the authorized run detail and selected passport evidence.
 `webapp/tests/endpoint-tools.spec.ts` covers fixture browser races, partial batches,
 passport capture, degradation and390/1366/1920/2582 layouts; it is not live Agent proof.
 

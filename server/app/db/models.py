@@ -3442,6 +3442,7 @@ class EndpointToolRun(Base):
     caller_key: Mapped[str] = mapped_column(String(128), nullable=False)
     execution_kind: Mapped[str] = mapped_column(String(32), nullable=False)
     request_snapshot_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    delivery_snapshot_json: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     batch_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()"))

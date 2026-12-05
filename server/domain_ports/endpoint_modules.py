@@ -3,7 +3,7 @@ from typing import Protocol, runtime_checkable
 
 from .endpoint import EndpointDeviceRef, EndpointFailureOutcome, EndpointOperationRef
 from .endpoint_module_contracts_generated import (
-    EndpointDeviceModulesPageV1, ModuleCapabilityCatalogV1, ModuleOperationCreateV1,
+    EndpointDiagnosticDeliveryV1, EndpointDeviceModulesPageV1, ModuleCapabilityCatalogV1, ModuleOperationCreateV1,
     ModuleOperationDetailV1, ModuleOperationV1, ModuleVersionViewV1,
 )
 
@@ -17,6 +17,7 @@ class EndpointModulesPort(Protocol):
     async def create_module_operation(self, device: EndpointDeviceRef, request: ModuleOperationCreateV1,
         *, idempotency_key: str, correlation_id: str) -> ModuleOperationV1 | EndpointFailureOutcome: ...
     async def read_module_operation(self, ref: EndpointOperationRef) -> ModuleOperationDetailV1 | EndpointFailureOutcome: ...
+    async def read_module_delivery(self, ref: EndpointOperationRef, /) -> EndpointDiagnosticDeliveryV1 | EndpointFailureOutcome: ...
 
 
 class UnavailableEndpointModulesPort:
@@ -37,4 +38,7 @@ class UnavailableEndpointModulesPort:
         return await self.list_primitives()
 
     async def read_module_operation(self, ref):
+        return await self.list_primitives()
+
+    async def read_module_delivery(self, _ref, /):
         return await self.list_primitives()

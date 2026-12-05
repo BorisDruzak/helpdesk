@@ -23,6 +23,15 @@ except ModuleNotFoundError as error:
     from server.domain_ports.endpoint_module_contracts_generated import EndpointRecipeModuleSpecV1
 
 
+def validate_delivery_binding(delivery, device_ref, operation_ref, recipe):
+    if (str(delivery.operation_id) != operation_ref or str(delivery.device_id) != device_ref
+            or recipe is None or len(delivery.steps) != len(recipe.steps)):
+        raise ValueError("foreign or incomplete module delivery")
+    for index, (fact, step) in enumerate(zip(delivery.steps, recipe.steps, strict=True)):
+        if (fact.sequence, fact.step_id, fact.capability) != (index, step.step_id, step.capability):
+            raise ValueError("delivery does not match the saved recipe")
+
+
 def validate_module_projection(projection):
     """Reject contradictory metadata, recipes, lifecycle and safe result facts."""
     if hasattr(projection, "recipe"):

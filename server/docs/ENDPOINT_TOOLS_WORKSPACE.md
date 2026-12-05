@@ -64,7 +64,9 @@ are disabled. A named
 container switches parameters/result to two columns at640px. Query identity
 includes account, ticket, device, exact module/version and selected run; older
 responses cannot replace a newer selection. Results display their own collection
-time and request parameters. Browser intent keys survive an uncertain response
+time and request parameters. A retained delivery snapshot shows the run and
+command identifiers, timestamps and stage outcomes even after the result expires.
+Browser intent keys survive an uncertain response
 and must be saved before dispatch; storage failure prevents the launch.
 
 The general collection shows six independent child statuses and a partial outcome

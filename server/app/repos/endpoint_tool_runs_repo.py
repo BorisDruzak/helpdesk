@@ -1,5 +1,5 @@
 """Transactional immutable intents and leases. No network calls in transactions."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -9,6 +9,8 @@ from sqlalchemy import select, or_
 from app.db.models import EndpointToolRun, EndpointOperationLink, Operation, Ticket, DiagnosticSession, DiagnosticStep, TicketAdminAudit
 from app.repos.operations_repo import OperationsRepo
 from domain_ports.endpoint_tools import ToolRunRequestV1
+from domain_ports.endpoint_module_contracts_generated import EndpointDiagnosticDeliveryV1
+from endpoint_adapter.modules_wire import validate_delivery_binding
 from domain_ports.endpoint import EndpointDeviceRef
 
 TERMINAL = frozenset({"succeeded", "failed", "canceled", "expired"})
@@ -45,6 +47,7 @@ class ToolRunStoredV1:
     created_at: datetime
     batch_id: str | None
     attempt_count: int
+    delivery_snapshot: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,7 @@ class ToolRunProjection:
     safe_result: dict | None = None
     error_code: str | None = None
     retry_seconds: float = 2
+    delivery_snapshot: dict | None = None
 
 
 class EndpointToolRunsRepo:
@@ -70,7 +74,8 @@ class EndpointToolRunsRepo:
         return ToolRunStoredV1(marker.run_id, marker.ticket_id, marker.actor_id, link.endpoint_device_ref,
             ToolRunRequestV1.model_validate(marker.request_snapshot_json), link.remote_status,
             link.endpoint_collection_ref if marker.execution_kind == "context_collection" else link.endpoint_operation_ref,
-            link.safe_result_snapshot_json, link.last_error_code, marker.created_at, marker.batch_id, link.attempt_count)
+            link.safe_result_snapshot_json, link.last_error_code, marker.created_at, marker.batch_id, link.attempt_count,
+            marker.delivery_snapshot_json)
 
     async def get_authorized_run(self, run_id, ticket_id):
         row = (await self.session.execute(select(EndpointToolRun, EndpointOperationLink)
@@ -174,9 +179,18 @@ class EndpointToolRunsRepo:
             if len(canonical_json(projection.safe_result).encode()) > 1048576: raise ValueError("unbounded projection")
             # Remote codecs validate before this write. Keep the last accepted snapshot on TTL/not-found.
             link.safe_result_snapshot_json = projection.safe_result
+        if projection.delivery_snapshot is not None:
+            delivery = EndpointDiagnosticDeliveryV1.model_validate(projection.delivery_snapshot)
+            validate_delivery_binding(
+                delivery, claim.run.device_ref, getattr(link, ref_field), claim.run.request.recipe,
+            )
+            marker = await self.session.get(EndpointToolRun, claim.run.run_id)
+            previous = claim.run.delivery_snapshot
+            if previous is None or delivery.observed_at >= EndpointDiagnosticDeliveryV1.model_validate(previous).observed_at:
+                marker.delivery_snapshot_json = delivery.model_dump(mode="json")
         progress = {"create_pending": 0, "queued": 1, "delivered": 2, "acknowledged": 3, "running": 4}
         if projection.status not in TERMINAL and progress[projection.status] < progress.get(link.remote_status, 0):
-            projection = ToolRunProjection(link.remote_status, projection.remote_ref, projection.safe_result, projection.error_code, projection.retry_seconds)
+            projection = replace(projection, status=link.remote_status)
         link.remote_status, link.last_error_code = projection.status, projection.error_code
         link.next_attempt_at = now + timedelta(seconds=projection.retry_seconds)
         link.last_synced_at, link.lease_owner, link.lease_until = now, None, None

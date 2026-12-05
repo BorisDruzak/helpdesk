@@ -247,3 +247,68 @@ async def test_failed_probe_does_not_claim_unobserved_facts(capability, schema, 
 
     step["safe_result"].update(contradiction)
     assert isinstance(await read_operation(payload), EndpointInvalidProjection)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("detail", "expected"), [
+    ({"code": "endpoint_module_operation_unavailable", "reason_code": "capability_not_announced"},
+     "capability_not_announced"),
+    ({"code": "endpoint_module_operation_idempotency_conflict"}, "endpoint_idempotency_conflict"),
+    ({"code": "endpoint_module_operation_unavailable", "reason_code": "foreign_value"}, "endpoint_conflict"),
+    ({"code": "endpoint_module_operation_unavailable", "reason_code": "capability_not_announced",
+      "extra": "x" * 2048}, "endpoint_conflict"),
+])
+async def test_module_creation_projects_only_known_conflict_reasons(detail, expected):
+    async def reject(request):
+        return web.json_response({"detail": detail}, status=409, headers={"X-Correlation-ID": "module-test"})
+
+    app = web.Application()
+    app.router.add_post("/api/v1/devices/{device_id}/module-operations", reject)
+    async with TestServer(app) as server:
+        adapter = ExternalEndpointHttpAdapter(
+            base_url=str(server.make_url("")), service_token="test-only", ca_file="",
+            timeout_seconds=1, allow_insecure_test_url=True,
+        )
+        result = await adapter.create_module_operation(
+            EndpointDeviceRef(external_id=DEVICE),
+            {"schema_version": "endpoint_module_operation_create_v1", "module_key": "diagnostics.endpoint.path",
+             "version": "1.0.0", "inputs": {}},
+            idempotency_key="module-test-idempotency", correlation_id="module-test",
+        )
+    assert (result.status, result.code) == ("conflict", expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["valid", "foreign"])
+async def test_delivery_read_accepts_only_a_valid_requested_operation(variant):
+    payload = {
+        "schema_version": "endpoint_diagnostic_delivery_v1",
+        "operation_id": "22222222-2222-4222-8222-222222222222" if variant == "foreign" else DEVICE,
+        "device_id": DEVICE,
+        "observed_at": datetime.now(UTC).isoformat(),
+        "state": "running",
+        "last_transition_at": None,
+        "steps": [{
+            "sequence": 0, "step_id": "path", "capability": "network.service_path",
+            "command_id": DEVICE, "state": "running", "execution": "active",
+            "last_transition_at": None, "gateway_elapsed_ms": None,
+            "evidence_state": "unavailable", "observation": None,
+        }],
+    }
+
+    async def delivery(request):
+        return web.json_response({"data": payload}, headers={"X-Correlation-ID": "module-test"})
+
+    app = web.Application()
+    app.router.add_get("/api/v1/module-operations/{operation_id}/delivery", delivery)
+    async with TestServer(app) as server:
+        adapter = ExternalEndpointHttpAdapter(
+            base_url=str(server.make_url("")), service_token="test-only", ca_file="",
+            timeout_seconds=1, allow_insecure_test_url=True, correlation_id_factory=lambda: "module-test",
+        )
+        result = await adapter.read_module_delivery(EndpointOperationRef(external_id=DEVICE))
+    if variant != "valid":
+        assert isinstance(result, EndpointInvalidProjection)
+    else:
+        assert str(result.operation_id) == DEVICE
+        assert result.steps[0].execution == "active"

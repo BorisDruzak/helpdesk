@@ -14,8 +14,10 @@ from domain_ports.endpoint import (
     EndpointOperationCreateRequest, EndpointOperationCorrelation, EndpointDiagnosticParameters,
 )
 from domain_ports.endpoint_context import EndpointContextCollection, EndpointCollectionDetails, EndpointDeviceContext
-from domain_ports.endpoint_module_contracts_generated import ModuleOperationCreateV1, ModuleOperationV1, ModuleOperationDetailV1
-from endpoint_adapter.modules_wire import validate_module_projection, validate_result_request
+from domain_ports.endpoint_module_contracts_generated import (
+    EndpointDiagnosticDeliveryV1, ModuleOperationCreateV1, ModuleOperationV1, ModuleOperationDetailV1,
+)
+from endpoint_adapter.modules_wire import validate_delivery_binding, validate_module_projection, validate_result_request
 
 _LOG = logging.getLogger(__name__)
 
@@ -95,6 +97,7 @@ class EndpointToolReconciler:
             if str(result.device_id) != run.device_ref or result.module_key != request.module_key or result.version != request.version or run.remote_ref and str(result.operation_id) != run.remote_ref:
                 return ToolRunProjection("failed", error_code="endpoint_invalid_projection")
             validate_module_projection(result)
+            delivery_snapshot = None
             if isinstance(result, ModuleOperationDetailV1):
                 if [s.capability for s in result.steps] != [s.capability for s in request.recipe.steps]:
                     return ToolRunProjection("failed", error_code="endpoint_invalid_projection")
@@ -103,14 +106,27 @@ class EndpointToolReconciler:
                         validate_result_request(step, recipe_step, request.inputs)
                 except ValueError:
                     return ToolRunProjection("failed", error_code="endpoint_invalid_projection")
+                delivery = await self.modules.read_module_delivery(EndpointOperationRef(external_id=run.remote_ref))
+                if isinstance(delivery, EndpointDiagnosticDeliveryV1):
+                    try:
+                        validate_delivery_binding(delivery, run.device_ref, run.remote_ref, request.recipe)
+                    except ValueError:
+                        pass
+                    else:
+                        # Detail and delivery are separate reads. Pair only the same lifecycle states.
+                        if delivery.state == result.status and all(
+                            fact.state == step.status for fact, step in zip(delivery.steps, result.steps, strict=True)
+                        ):
+                            delivery_snapshot = delivery.model_dump(mode="json")
                 if result.status == "succeeded" and any(s.status != "succeeded" or s.safe_result is None for s in result.steps):
-                    return ToolRunProjection("failed", remote_ref=str(result.operation_id), error_code="endpoint_result_expired")
+                    return ToolRunProjection("failed", remote_ref=str(result.operation_id), error_code="endpoint_result_expired",
+                                             delivery_snapshot=delivery_snapshot)
                 snapshot = result.model_dump(mode="json")
             else:
                 snapshot = None
             # Creation acknowledges an intent; poll detail even if the returned parent is terminal.
             status = result.status if snapshot is not None else ("running" if result.status in {"succeeded", "failed", "expired", "canceled"} else result.status)
-            return ToolRunProjection(status, str(result.operation_id), snapshot)
+            return ToolRunProjection(status, str(result.operation_id), snapshot, delivery_snapshot=delivery_snapshot)
         if request.kind == "context_collection":
             if run.remote_ref:
                 result = await self.endpoint.read_context_collection(UUID(run.remote_ref))

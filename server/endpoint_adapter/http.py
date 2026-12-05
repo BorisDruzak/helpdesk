@@ -185,6 +185,7 @@ class ExternalEndpointHttpAdapter(EndpointModulesHttpMixin, EndpointContextHttpM
         binding_contract: bool = False,
         context_contract: bool = False,
         bounded_response: bool = False,
+        module_create_conflict: bool = False,
         unwrap_data: bool = True,
         correlation_id_override: str | None = None,
     ) -> Mapping[str, object] | BaseModel:
@@ -221,6 +222,8 @@ class ExternalEndpointHttpAdapter(EndpointModulesHttpMixin, EndpointContextHttpM
                         return EndpointNotFound(code="endpoint_binding_unavailable")
                     if binding_contract and response.status == 429:
                         return EndpointUnavailable(code="endpoint_binding_throttled")
+                    if module_create_conflict and response.status == 409:
+                        return await self._decode_module_create_conflict(response)
                     if response.status in _HTTP_FAILURES:
                         return _HTTP_FAILURES[response.status]()
                     if bounded_response and 300 <= response.status < 400:
@@ -239,7 +242,7 @@ class ExternalEndpointHttpAdapter(EndpointModulesHttpMixin, EndpointContextHttpM
                             envelope = json.loads(raw)
                         else:
                             envelope = await response.json(content_type=None)
-                    except (aiohttp.ClientError, json.JSONDecodeError, ValueError):
+                    except (aiohttp.ClientError, RecursionError, ValueError):
                         return EndpointInvalidProjection()
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
             return _TRANSPORT_UNAVAILABLE

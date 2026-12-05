@@ -124,3 +124,43 @@ async def test_completed_context_reuses_only_a_current_snapshot_reobserved_at_co
     result = await worker.project(run)
     assert result.status == ("succeeded" if observed_same_collection else "failed")
     assert (result.safe_result is not None) == observed_same_collection
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["current", "raced", "foreign", "unavailable"])
+async def test_delivery_is_optional_and_bound_to_a_matching_poll(variant):
+    from app.services.endpoint_tool_reconciler import EndpointToolReconciler
+    from domain_ports.endpoint import EndpointNotFound
+    from domain_ports.endpoint_module_contracts_generated import EndpointDiagnosticDeliveryV1, ModuleOperationDetailV1
+    from domain_ports.endpoint_tools import ToolRunRequestV1
+    from tests.test_endpoint_modules_adapter import DEVICE, operation_payload
+
+    detail = ModuleOperationDetailV1.model_validate(operation_payload())
+    delivery = EndpointDiagnosticDeliveryV1.model_validate({
+        "operation_id": DEVICE, "device_id": uuid4() if variant == "foreign" else DEVICE,
+        "observed_at": datetime.now(timezone.utc), "last_transition_at": None,
+        "state": "running" if variant == "raced" else "succeeded",
+        "steps": [{
+            "sequence": 0, "step_id": "dns", "capability": "dns.resolve", "command_id": uuid4(),
+            "state": "succeeded", "execution": "finished", "last_transition_at": None,
+            "gateway_elapsed_ms": 8, "collection_elapsed_ms": 3,
+            "evidence_state": "available", "observation": None,
+        }],
+    })
+    request = ToolRunRequestV1(kind="module", module_key=detail.module_key, version=detail.version, inputs={},
+        recipe={"schema_version": "endpoint_recipe_module_v1", "module_key": detail.module_key,
+                "supported_platforms": ["linux_amd64"], "inputs": [],
+                "steps": [{"step_id": "dns", "capability": "dns.resolve",
+                           "parameters": {"target": {"kind": "literal", "value": "example.test"},
+                                          "family": {"kind": "literal", "value": "any"}}}]})
+    modules = SimpleNamespace(
+        read_module_operation=AsyncMock(return_value=detail),
+        read_module_delivery=AsyncMock(return_value=EndpointNotFound() if variant == "unavailable" else delivery),
+    )
+    worker = EndpointToolReconciler(endpoint_port=None, modules_port=modules, session_factory=None)
+    projection = await worker.project(SimpleNamespace(
+        run_id=str(uuid4()), device_ref=DEVICE, remote_ref=DEVICE, request=request,
+    ))
+    assert projection.status == "succeeded"
+    assert projection.safe_result is not None
+    assert projection.delivery_snapshot == (delivery.model_dump(mode="json") if variant == "current" else None)
