@@ -1,7 +1,7 @@
 {
   "schema_version": "endpoint_contract_lock_v1",
   "provider_repository": "BorisDruzak/endpoint_platform",
-  "provider_commit": "1cc8415393579f28d429ca38ec70776f7e01a358",
+  "provider_commit": "53c2cd6199eed421ec6755fdb98a8e21c13e1859",
   "openapi_path": "contracts/openapi/endpoint-platform-v1.yaml",
-  "openapi_sha256": "b0e3e6d88550b912238105d6ce6818aee007b4e442d16a6a68cea06330406b62"
+  "openapi_sha256": "1ea3fd7d1ed144d84cba6cb2633b6a17876594b371fb1541aa949e65e4d9be6a"
 }

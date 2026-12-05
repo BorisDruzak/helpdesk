@@ -1,4 +1,5 @@
 """Semantic checks supplement public JSON Schema constraints."""
+from datetime import timedelta
 import ipaddress
 import re
 
@@ -82,6 +83,10 @@ CAPABILITY_RESULT_SCHEMAS = {
     "filesystem.free_space": "filesystem_free_space_result_v1", "filesystem.path_exists": "filesystem_path_exists_result_v1",
     "filesystem.file_metadata": "filesystem_file_metadata_result_v1", "eventlog.query": "eventlog_query_result_v1",
     "eventlog.recent_errors": "eventlog_recent_errors_result_v1",
+    "network.service_path": "network_service_path_result_v1",
+    "system.resource_series": "system_resource_series_result_v1",
+    "eventlog.metadata": "eventlog_metadata_result_v1",
+    "printer.queue.inspect": "printer_queue_inspect_result_v1",
 }
 
 
@@ -94,7 +99,10 @@ def validate_result_request(step, recipe_step, inputs):
     parameters = {key: binding.value if binding.kind == "literal" else inputs[binding.name]
                   for key, binding in recipe_step.parameters.items()}
     payload = step.safe_result.model_dump(mode="json")
-    for key in ("target", "port", "name", "printer_name", "path_key", "profile", "lookback_minutes", "service_key", "kind"):
+    for key in (
+        "target", "port", "name", "printer_name", "path_key", "profile",
+        "lookback_minutes", "service_key", "kind", "destination_key",
+    ):
         if key in parameters and key in payload and payload[key] != parameters[key]:
             raise ValueError("result request mismatch")
     if parameters.get("family") in {"ipv4", "ipv6"}:
@@ -105,6 +113,16 @@ def validate_result_request(step, recipe_step, inputs):
     if "service_key" in parameters and payload.get("service") is not None:
         if payload["service"]["service_key"] != parameters["service_key"]:
             raise ValueError("service result request mismatch")
+    if step.capability == "eventlog.metadata":
+        result = step.safe_result
+        earliest = result.collected_at - timedelta(minutes=parameters["lookback_minutes"])
+        # Match the clock-skew allowance of the locked Endpoint Gateway.
+        latest = result.collected_at + timedelta(minutes=1)
+        if len(result.events) > parameters["max_events"] or any(
+            item.severity != parameters["severity"] or not earliest <= item.timestamp <= latest
+            for item in result.events
+        ):
+            raise ValueError("event metadata does not match the requested bounds")
     if "printer_name" in parameters and payload.get("printer") is not None:
         if payload["printer"]["name"] != parameters["printer_name"]:
             raise ValueError("printer result request mismatch")
@@ -118,7 +136,12 @@ def validate_safe_result(capability, result):
     for field in ("target", "canonical_name"):
         if payload.get(field) is not None:
             _validate_network_fact(payload[field])
-    if status == "succeeded" and payload.get("error_code") is not None:
+    partial_process_find = (
+        capability == "process.find" and payload["present"] and payload.get("error_code") in {
+            "process_find_name_unavailable", "process_find_metrics_unavailable", "process_find_metrics_timed_out",
+        }
+    )
+    if status == "succeeded" and payload.get("error_code") is not None and not partial_process_find:
         raise ValueError("successful result contains an error")
     if status == "failed" and payload.get("error_code") is None:
         raise ValueError("failed result lacks an error")
@@ -185,6 +208,8 @@ def validate_safe_result(capability, result):
             raise ValueError("failed peripheral summary contains counts")
     if capability == "filesystem.file_metadata" and status == "succeeded" and payload["exists"] and (payload["size"] is None or payload["modified_at"] is None):
         raise ValueError("existing file lacks safe metadata")
+    if capability in _WORKSTATION_VALIDATORS:
+        _WORKSTATION_VALIDATORS[capability](result)
     for field in ("resolved_ip", "source_ip"):
         if payload.get(field) is not None:
             ipaddress.ip_address(payload[field])
@@ -193,3 +218,95 @@ def validate_safe_result(capability, result):
         if record["family"] != ("ipv4" if address.version == 4 else "ipv6"):
             raise ValueError("IP family mismatch")
     return result
+
+
+def _validate_service_path(result):
+    stages = ("dns", "route", "tcp", "tls", "http")
+    if tuple(step.stage for step in result.steps) != stages:
+        raise ValueError("unexpected service path stage order")
+    first_failure = None
+    for step in result.steps:
+        if (step.status == "skipped") != (first_failure is not None):
+            raise ValueError("service stage does not match its dependencies")
+        if step.status == "failed":
+            first_failure = step.reason
+            if first_failure is None or first_failure == "dependency_failed":
+                raise ValueError("failed service stage lacks an observation")
+        elif step.status == "skipped":
+            if step.reason != "dependency_failed" or step.duration_ms:
+                raise ValueError("skipped service stage contains observations")
+        elif step.reason is not None:
+            raise ValueError("successful service stage has a failure reason")
+    unobserved = first_failure in {"destination_not_configured", "network_target_denied"}
+    expected = (
+        ("failed", first_failure, "unknown") if unobserved
+        else ("succeeded", None, "unhealthy" if first_failure else "healthy")
+    )
+    if (result.status, result.error_code, result.outcome) != expected:
+        raise ValueError("service path outcome does not match the stages")
+    checked, source = result.checked_address, result.route_source_address
+    for index, address in enumerate((checked, source)):
+        if (address is not None) != (result.steps[index].status == "succeeded"):
+            raise ValueError("service path address lacks an observed stage")
+        if address is not None and address.family != f"ipv{ipaddress.ip_address(address.address).version}":
+            raise ValueError("IP family mismatch")
+    if source is not None and (checked is None or source.family != checked.family):
+        raise ValueError("route source family does not match the checked address")
+    http = result.steps[-1]
+    if (result.http_status is not None) != (
+        http.status == "succeeded" or http.reason in {"http_redirect", "http_status_unhealthy"}
+    ):
+        raise ValueError("missing or unexpected HTTP status")
+    if result.http_status is not None:
+        status = result.http_status
+        expected_reason = None if status < 300 else "http_redirect" if status < 400 else "http_status_unhealthy"
+        if http.reason != expected_reason:
+            raise ValueError("HTTP stage reason does not match its status")
+
+
+def _validate_resource_series(result):
+    for sample in result.samples:
+        validate_safe_result("system.resource_snapshot", sample)
+    successes = sum(sample.status == "succeeded" for sample in result.samples)
+    expected = (
+        ("succeeded", "complete", None) if successes == len(result.samples)
+        else ("succeeded", "partial", None) if successes
+        else ("failed", "unavailable", "resource_series_unavailable")
+    )
+    if (result.status, result.completeness, result.error_code) != expected:
+        raise ValueError("resource series status does not match its samples")
+    if result.collected_at != result.samples[0].collected_at:
+        raise ValueError("resource series must be dated from the first sample")
+
+
+def _validate_event_metadata(result):
+    unavailable = result.completeness == "unavailable"
+    if result.event_count != len(result.events) or (unavailable and result.events):
+        raise ValueError("contradictory event metadata")
+    if unavailable != (result.status == "failed"):
+        raise ValueError("event metadata completeness does not match its status")
+    if result.source == "unsupported" and result.error_code != "eventlog_unsupported":
+        raise ValueError("unsupported event source lacks its reason")
+
+
+def _validate_printer_queue(result):
+    unavailable = result.completeness == "unavailable"
+    if unavailable != (result.status == "failed") or (result.queue_exists is None) != unavailable:
+        raise ValueError("queue availability does not match its status")
+    if (result.queue_exists is False) != (result.state == "not_found"):
+        raise ValueError("queue state does not match its existence")
+    counters = result.queued_count, result.held_count
+    if result.queue_exists is True and None in counters:
+        raise ValueError("observed queue lacks counters")
+    if result.queue_exists is not True and (*counters, result.oldest_job_age_seconds) != (None, None, None):
+        raise ValueError("unobserved queue contains workload facts")
+    if result.completeness == "truncated" and (not result.queue_exists or result.oldest_job_age_seconds is not None):
+        raise ValueError("truncated queue contains a complete workload claim")
+
+
+_WORKSTATION_VALIDATORS = {
+    "network.service_path": _validate_service_path,
+    "system.resource_series": _validate_resource_series,
+    "eventlog.metadata": _validate_event_metadata,
+    "printer.queue.inspect": _validate_printer_queue,
+}

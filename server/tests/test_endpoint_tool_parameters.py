@@ -178,3 +178,28 @@ def test_helpdesk_probes_reject_out_of_scope_parameters(parameter, value, messag
     step["parameters"][parameter]["value"] = value
     with pytest.raises(ValueError, match=message):
         tools.derive_recipe_inputs(recipe, catalog)
+
+
+def test_service_path_accepts_only_a_configured_destination_key():
+    tools = parameters_module()
+    recipe, metadata = _helpdesk_probe_recipe_and_catalog()
+    recipe["steps"].append({
+        "step_id": "service_path",
+        "capability": "network.service_path",
+        "parameters": {"destination_key": {"kind": "literal", "value": "endpoint_health"}},
+    })
+    metadata["items"].append({
+        "capability": "network.service_path",
+        "parameter_schema_version": "network_service_path_parameters_v1",
+        "parameters": [{"name": "destination_key", "value_type": "string", "allowed_sources": ["literal"]}],
+    })
+
+    schema = tools.derive_recipe_inputs(recipe, metadata)
+    assert schema.inputs == ()
+    assert {item.parameter for item in schema.fixed_settings} == {
+        "target", "timeout_ms", "kind", "destination_key",
+    }
+
+    recipe["steps"][-1]["parameters"]["destination_key"]["value"] = "https://endpoint.example.test/"
+    with pytest.raises(ValueError, match="configured destination key"):
+        tools.derive_recipe_inputs(recipe, metadata)

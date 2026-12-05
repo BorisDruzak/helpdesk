@@ -1149,6 +1149,8 @@ before copying one selected step into immutable passport evidence.
 `endpoint_adapter/modules_http.py` requests HTTPS and peripheral metadata from
 Endpoint. The generated DTOs and `endpoint-tools/tool-result.tsx` preserve TLS,
 HTTP status, device class and counts through the ticket result view.
+The same ticket flow accepts fixed service-path destinations, resource samples,
+printer queue facts and event metadata from the linked Endpoint contract.
 `webapp/tests/endpoint-tools.spec.ts` covers fixture browser races, partial batches,
 passport capture, degradation and390/1366/1920/2582 layouts; it is not live Agent proof.
 

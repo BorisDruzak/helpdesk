@@ -40,6 +40,18 @@ export type EventFactV1 = {
   readonly "timestamp": string;
 };
 
+export type EventMetadataResultV1 = {
+  readonly "collected_at": string;
+  readonly "completeness": "complete" | "truncated" | "unavailable";
+  readonly "error_code"?: "eventlog_access_denied" | "eventlog_source_disabled" | "eventlog_source_unavailable" | "eventlog_query_failed" | "eventlog_timed_out" | "eventlog_unsupported" | null;
+  readonly "event_count": number;
+  readonly "events": ReadonlyArray<EventFactV1>;
+  readonly "profile": "system" | "application" | "print" | "endpoint";
+  readonly "schema_version": "eventlog_metadata_result_v1";
+  readonly "source": "windows_event_log" | "systemd_journal" | "unsupported";
+  readonly "status": "succeeded" | "failed";
+};
+
 export type EventQueryResultV1 = {
   readonly "collected_at": string;
   readonly "error_code"?: string | null;
@@ -80,9 +92,9 @@ export type HttpsHeadResultV1 = {
 };
 
 export type ModuleOperationStepV1 = {
-  readonly "capability": "dns.resolve" | "network.ping" | "tcp.connect" | "route.get" | "adapter.list" | "system.service_status" | "system.resource_snapshot" | "process.list" | "process.find" | "service.list" | "service.status" | "printer.list" | "printer.status" | "printer.queue.summary" | "software.list" | "software.find" | "filesystem.free_space" | "filesystem.path_exists" | "filesystem.file_metadata" | "eventlog.query" | "eventlog.recent_errors" | "https.head" | "peripheral.summary";
+  readonly "capability": "dns.resolve" | "network.ping" | "tcp.connect" | "network.service_path" | "route.get" | "adapter.list" | "system.service_status" | "system.resource_snapshot" | "process.list" | "process.find" | "service.list" | "service.status" | "printer.list" | "printer.status" | "printer.queue.summary" | "printer.queue.inspect" | "software.list" | "software.find" | "filesystem.free_space" | "filesystem.path_exists" | "filesystem.file_metadata" | "eventlog.query" | "eventlog.recent_errors" | "https.head" | "peripheral.summary" | "eventlog.metadata" | "system.resource_series";
   readonly "error_code"?: string | null;
-  readonly "safe_result"?: DnsResolveResultV1 | NetworkPingResultV1 | TcpConnectResultV1 | HttpsHeadResultV1 | PeripheralSummaryResultV1 | RouteGetResultV1 | AdapterListResultV1 | endpoint_contracts__read_only_primitives__ServiceStatusResultV1 | SystemResourceSnapshotResultV1 | ProcessListResultV1 | ProcessFindResultV1 | ServiceListResultV1 | endpoint_contracts__service_printer_primitives__ServiceStatusResultV1 | PrinterListResultV1 | PrinterStatusResultV1 | PrinterQueueSummaryResultV1 | SoftwareListResultV1 | SoftwareFindResultV1 | FreeSpaceResultV1 | PathExistsResultV1 | FileMetadataResultV1 | EventQueryResultV1 | RecentErrorsResultV1 | null;
+  readonly "safe_result"?: DnsResolveResultV1 | NetworkPingResultV1 | TcpConnectResultV1 | HttpsHeadResultV1 | PeripheralSummaryResultV1 | NetworkServicePathResultV1 | RouteGetResultV1 | AdapterListResultV1 | endpoint_contracts__read_only_primitives__ServiceStatusResultV1 | SystemResourceSnapshotResultV1 | SystemResourceSeriesResultV1 | ProcessListResultV1 | ProcessFindResultV1 | ServiceListResultV1 | endpoint_contracts__service_printer_primitives__ServiceStatusResultV1 | PrinterListResultV1 | PrinterStatusResultV1 | PrinterQueueSummaryResultV1 | PrinterQueueInspectResultV1 | SoftwareListResultV1 | SoftwareFindResultV1 | FreeSpaceResultV1 | PathExistsResultV1 | FileMetadataResultV1 | EventQueryResultV1 | RecentErrorsResultV1 | EventMetadataResultV1 | null;
   readonly "sequence": number;
   readonly "status": "queued" | "delivered" | "acknowledged" | "running" | "succeeded" | "failed" | "canceled" | "expired";
 };
@@ -106,6 +118,28 @@ export type NetworkPingResultV1 = {
   readonly "status": "succeeded" | "failed";
   readonly "target": string;
   readonly "transmitted": number;
+};
+
+export type NetworkServicePathResultV1 = {
+  readonly "checked_address"?: NetworkAddressV1 | null;
+  readonly "collected_at": string;
+  readonly "destination_key": string;
+  readonly "error_code"?: "destination_not_configured" | "network_target_denied" | null;
+  readonly "http_status"?: number | null;
+  readonly "outcome": "healthy" | "unhealthy" | "unknown";
+  readonly "route_source_address"?: NetworkAddressV1 | null;
+  readonly "schema_version": "network_service_path_result_v1";
+  readonly "source": "endpoint_agent";
+  readonly "status": "succeeded" | "failed";
+  readonly "steps": ReadonlyArray<NetworkServicePathStepV1>;
+};
+
+export type NetworkServicePathStepV1 = {
+  readonly "collected_at": string;
+  readonly "duration_ms": number;
+  readonly "reason"?: "destination_not_configured" | "network_target_denied" | "dns_not_found" | "dns_timed_out" | "dns_failed" | "route_unavailable" | "route_timed_out" | "tcp_refused" | "tcp_timed_out" | "tcp_unreachable" | "tls_certificate_untrusted" | "tls_hostname_mismatch" | "tls_certificate_expired" | "tls_timed_out" | "tls_failed" | "http_redirect" | "http_status_unhealthy" | "http_timed_out" | "http_failed" | "dependency_failed" | null;
+  readonly "stage": "dns" | "route" | "tcp" | "tls" | "http";
+  readonly "status": "succeeded" | "failed" | "skipped";
 };
 
 export type PathExistsResultV1 = {
@@ -142,6 +176,21 @@ export type PrinterListResultV1 = {
   readonly "error_code"?: string | null;
   readonly "printers"?: ReadonlyArray<PrinterFactV1>;
   readonly "schema_version": "printer_list_result_v1";
+  readonly "status": "succeeded" | "failed";
+};
+
+export type PrinterQueueInspectResultV1 = {
+  readonly "collected_at": string;
+  readonly "completeness": "complete" | "truncated" | "unavailable";
+  readonly "error_code"?: "print_service_unavailable" | "printer_queue_unsupported" | "printer_queue_access_denied" | "printer_queue_timed_out" | "printer_queue_inspect_failed" | null;
+  readonly "held_count"?: number | null;
+  readonly "oldest_job_age_seconds"?: number | null;
+  readonly "printer_name": string;
+  readonly "queue_exists"?: boolean | null;
+  readonly "queued_count"?: number | null;
+  readonly "schema_version": "printer_queue_inspect_result_v1";
+  readonly "source": "windows_spooler" | "cups_ipp" | "unsupported";
+  readonly "state": "ready" | "paused" | "offline" | "error" | "unknown" | "not_found";
   readonly "status": "succeeded" | "failed";
 };
 
@@ -261,6 +310,15 @@ export type SoftwareListResultV1 = {
   readonly "status": "succeeded" | "failed";
 };
 
+export type SystemResourceSeriesResultV1 = {
+  readonly "collected_at": string;
+  readonly "completeness": "complete" | "partial" | "unavailable";
+  readonly "error_code"?: "resource_series_unavailable" | null;
+  readonly "samples": ReadonlyArray<SystemResourceSnapshotResultV1>;
+  readonly "schema_version": "system_resource_series_result_v1";
+  readonly "status": "succeeded" | "failed";
+};
+
 export type SystemResourceSnapshotResultV1 = {
   readonly "collected_at": string;
   readonly "cpu_percent"?: number | null;
@@ -323,6 +381,77 @@ export type ModuleOperationDetailV1 = {
   readonly "status": "queued" | "delivered" | "acknowledged" | "running" | "succeeded" | "failed" | "canceled" | "expired";
   readonly "steps": ReadonlyArray<ModuleOperationStepV1>;
   readonly "version": string;
+};
+
+export type EndpointDiagnosticDeliveryStepV1 = {
+  readonly "sequence": number;
+  readonly "step_id": string;
+  readonly "capability": "dns.resolve" | "network.ping" | "tcp.connect" | "network.service_path" | "route.get" | "adapter.list" | "system.service_status" | "system.resource_snapshot" | "process.list" | "process.find" | "service.list" | "service.status" | "printer.list" | "printer.status" | "printer.queue.summary" | "printer.queue.inspect" | "software.list" | "software.find" | "filesystem.free_space" | "filesystem.path_exists" | "filesystem.file_metadata" | "eventlog.query" | "eventlog.recent_errors" | "https.head" | "peripheral.summary" | "eventlog.metadata" | "system.resource_series";
+  readonly "command_id": string | null;
+  readonly "state": "queued" | "delivered" | "acknowledged" | "running" | "succeeded" | "failed" | "canceled" | "expired";
+  readonly "execution": "pending" | "active" | "finished" | "skipped";
+  readonly "last_transition_at": string | null;
+  readonly "gateway_elapsed_ms": number | null;
+  readonly "collection_elapsed_ms"?: number | null;
+  readonly "evidence_state": "available" | "unavailable" | "expired";
+  readonly "observation": EndpointDiagnosticObservationV1 | null;
+  readonly "reason"?: string | null;
+};
+
+export type EndpointDiagnosticDeliveryV1 = {
+  readonly "schema_version"?: "endpoint_diagnostic_delivery_v1";
+  readonly "operation_id": string;
+  readonly "device_id": string;
+  readonly "observed_at": string;
+  readonly "state": "queued" | "delivered" | "acknowledged" | "running" | "succeeded" | "failed" | "canceled" | "expired";
+  readonly "last_transition_at": string | null;
+  readonly "reason"?: string | null;
+  readonly "steps": ReadonlyArray<EndpointDiagnosticDeliveryStepV1>;
+};
+
+export type EndpointDiagnosticObservationV1 = {
+  readonly "source": "endpoint_agent" | "windows_event_log" | "systemd_journal" | "windows_spooler" | "cups_ipp";
+  readonly "collected_at": string;
+  readonly "outcome": "positive" | "negative" | "observed" | "unknown";
+  readonly "completeness": "complete" | "partial" | "truncated" | "unavailable" | "unknown";
+  readonly "reason"?: string | null;
+};
+
+export type BrowserDiagnosticObservationV1 = {
+  readonly "source"?: "browser_sensor";
+  readonly "context"?: "browser";
+  readonly "browser_family": "chrome" | "yandex";
+  readonly "state": "active" | "closed" | "not_installed" | "unknown";
+  readonly "observed_at": string | null;
+  readonly "extension_seen_at": string | null;
+  readonly "reason"?: "unobserved" | "unavailable" | "stale" | null;
+};
+
+export type EndpointDiagnosticPresenceV1 = {
+  readonly "schema_version"?: "endpoint_diagnostic_presence_v1";
+  readonly "device_id": string;
+  readonly "observed_at": string;
+  readonly "last_seen_at": string | null;
+  readonly "state": "current" | "no_current_session" | "stale" | "unknown";
+  readonly "agent_version": string | null;
+  readonly "effective_capabilities": ReadonlyArray<string>;
+};
+
+export type EndpointDiagnosticSessionV1 = {
+  readonly "schema_version"?: "endpoint_diagnostic_session_v1";
+  readonly "device_id": string;
+  readonly "observed_at": string;
+  readonly "service_presence": EndpointDiagnosticPresenceV1;
+  readonly "interactive": InteractiveDiagnosticObservationV1;
+  readonly "browsers": readonly [BrowserDiagnosticObservationV1, BrowserDiagnosticObservationV1];
+};
+
+export type InteractiveDiagnosticObservationV1 = {
+  readonly "source"?: "session_v1";
+  readonly "context"?: "interactive";
+  readonly "state": "present" | "absent" | "unknown";
+  readonly "observed_at": string | null;
+  readonly "reason"?: "unobserved" | "unavailable" | "stale" | null;
 };
 
 export type EndpointPrimitiveResult = NonNullable<ModuleOperationStepV1['safe_result']>;

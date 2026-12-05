@@ -8,6 +8,47 @@ const state=(value:string|null|undefined)=>({running:"Работает",stopped:
 const yes=(value:boolean)=>value?"Да":"Нет";
 const bytes=(value:number|null|undefined)=>value==null?"Нет данных":`${(value/1024**3).toLocaleString("ru-RU",{maximumFractionDigits:2})} ГБ`;
 const date=(value:string|null|undefined)=>value && !Number.isNaN(Date.parse(value))?new Date(value).toLocaleString("ru-RU"):"Нет данных";
+const completeness = (value: string) => ({
+  complete: "Полные данные",
+  partial: "Частичные данные",
+  truncated: "Показана часть данных",
+  unavailable: "Сбор недоступен",
+} as const)[value as "complete" | "partial" | "truncated" | "unavailable"];
+const pathStage = { dns: "DNS", route: "Маршрут", tcp: "TCP", tls: "TLS", http: "HTTP" } as const;
+const pathState = { succeeded: "Пройдено", failed: "Сбой", skipped: "Пропущено" } as const;
+const resultReasons: Readonly<Record<string, string>> = {
+  destination_not_configured: "Назначение не настроено на ПК",
+  network_target_denied: "Назначение запрещено сетевой политикой",
+  dns_not_found: "Нет ответа DNS",
+  dns_timed_out: "Истекло время ожидания DNS",
+  dns_failed: "Ошибка разрешения имени",
+  route_unavailable: "Маршрут недоступен",
+  route_timed_out: "Истекло время проверки маршрута",
+  tcp_refused: "Порт отклонил соединение",
+  tcp_timed_out: "Истекло время подключения TCP",
+  tcp_unreachable: "TCP-соединение недоступно",
+  tls_certificate_untrusted: "Сертификат не доверен",
+  tls_hostname_mismatch: "Имя сервиса не совпадает с сертификатом",
+  tls_certificate_expired: "Срок сертификата истёк",
+  tls_timed_out: "Истекло время проверки TLS",
+  tls_failed: "Ошибка TLS",
+  http_redirect: "Сервис вернул перенаправление",
+  http_status_unhealthy: "Сервис вернул ошибку HTTP",
+  http_timed_out: "Истекло время ожидания HTTP",
+  http_failed: "Ошибка HTTP",
+  dependency_failed: "Предыдущий этап завершился сбоем",
+  resource_series_unavailable: "Замеры ресурсов недоступны",
+  print_service_unavailable: "Служба печати недоступна",
+  printer_queue_unsupported: "Очередь печати не поддерживается",
+  printer_queue_access_denied: "Доступ к очереди печати запрещён",
+  printer_queue_timed_out: "Истекло время чтения очереди",
+  printer_queue_inspect_failed: "Ошибка чтения очереди печати",
+  eventlog_access_denied: "Доступ к журналу запрещён",
+  eventlog_unsupported: "Журнал недоступен на этой платформе",
+  eventlog_timed_out: "Истекло время чтения журнала",
+};
+const resultReason = (code: string) => resultReasons[code] ?? reasonText(code);
+
 export function ResultFacts({rows}:{rows:readonly Fact[]}) {return <dl className="grid min-w-0 gap-3">{rows.map(([label,value],i)=><div className="min-w-0 rounded-lg bg-surface-subtle p-3" key={`${label}:${i}`}><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-900">{value??"Нет данных"}</dd></div>)}</dl>;}
 export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
   switch(r.schema_version) {
@@ -41,6 +82,41 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
     case "filesystem_path_exists_result_v1":return [["Расположение",fixedValue(r.path_key)],["Существует",yes(r.exists)],["Тип",state(r.kind)]];
     case "filesystem_file_metadata_result_v1":return [["Расположение",fixedValue(r.path_key)],["Существует",yes(r.exists)],["Размер, байт",r.size],["Изменён",date(r.modified_at)],["Версия",r.version]];
     case "eventlog_query_result_v1":case "eventlog_recent_errors_result_v1":return [["Событий",r.event_count],...(r.events??[]).map(e=>[`${e.provider} · ${e.event_id}`,`${fixedValue(e.severity)} · ${date(e.timestamp)} · ${e.message_code}`] as Fact)];
+    case "network_service_path_result_v1":
+      return [
+        ["Назначение", r.destination_key],
+        ["Доступность сервиса", { healthy: "Доступен", unhealthy: "Обнаружен сбой", unknown: "Не определена" }[r.outcome]],
+        ["Проверенный IP-адрес", r.checked_address?.address], ["Исходный IP-адрес", r.route_source_address?.address],
+        ["Ответ HTTP", r.http_status],
+        ...r.steps.map(step => [pathStage[step.stage], [
+          pathState[step.status], step.status === "skipped" ? null : `${step.duration_ms} мс`,
+          step.reason ? resultReason(step.reason) : null,
+        ].filter(Boolean).join(" · ")] as Fact),
+      ];
+    case "system_resource_series_result_v1":
+      return [
+        ["Полнота", completeness(r.completeness)],
+        ...r.samples.map((sample, index) => {
+          const metrics = sample.status === "failed" ? "Данные недоступны"
+            : `CPU ${sample.cpu_percent}% · Память доступна ${bytes(sample.memory_available_bytes)} · Свободно на диске ${bytes(sample.system_drive_free_bytes)}`;
+          return [`Замер ${index + 1} · ${date(sample.collected_at)}`, metrics] as Fact;
+        }),
+      ];
+    case "eventlog_metadata_result_v1":
+      return [
+        ["Источник", { windows_event_log: "Журнал Windows", systemd_journal: "Журнал systemd", unsupported: "Недоступен" }[r.source]],
+        ["Полнота", completeness(r.completeness)], ["Событий", r.event_count],
+        ...(r.error_code ? [["Причина", resultReason(r.error_code)] as Fact] : []),
+        ...r.events.map(event => [`${event.provider} · ${event.event_id}`,
+          `${fixedValue(event.severity)} · ${date(event.timestamp)} · ${event.message_code}`] as Fact),
+      ];
+    case "printer_queue_inspect_result_v1":
+      return [
+        ["Очередь", r.printer_name], ["Состояние", state(r.state)], ["Полнота", completeness(r.completeness)],
+        ["В очереди", r.queued_count], ["Приостановлено", r.held_count],
+        ["Самое старое задание, сек", r.oldest_job_age_seconds],
+        ...(r.error_code ? [["Причина", resultReason(r.error_code)] as Fact] : []),
+      ];
     default:return [["Формат","Результат не поддерживается"]];
   }
 }

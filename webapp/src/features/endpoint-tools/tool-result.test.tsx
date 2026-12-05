@@ -40,3 +40,26 @@ it("shows Windows display counts and omits the Windows-only counter for Linux", 
     ["Обнаружено", 2],
   ]);
 });
+
+it("shows the failed TLS step and the skipped HTTP step separately", () => {
+  const steps = (["dns", "route", "tcp"] as const).map(stage => ({
+    stage, status: "succeeded" as const, duration_ms: 4, collected_at: collectedAt,
+  }));
+  const facts = primitiveFacts({
+    schema_version: "network_service_path_result_v1",
+    source: "endpoint_agent",
+    status: "succeeded",
+    outcome: "unhealthy",
+    destination_key: "endpoint_health",
+    collected_at: collectedAt,
+    steps: [
+      ...steps,
+      { stage: "tls", status: "failed", duration_ms: 7, reason: "tls_certificate_untrusted", collected_at: collectedAt },
+      { stage: "http", status: "skipped", duration_ms: 0, reason: "dependency_failed", collected_at: collectedAt },
+    ],
+  });
+
+  expect(facts).toContainEqual(["Доступность сервиса", "Обнаружен сбой"]);
+  expect(facts).toContainEqual(["TLS", "Сбой · 7 мс · Сертификат не доверен"]);
+  expect(facts).toContainEqual(["HTTP", "Пропущено · Предыдущий этап завершился сбоем"]);
+});

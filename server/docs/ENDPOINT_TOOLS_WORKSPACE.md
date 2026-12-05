@@ -54,6 +54,10 @@ includes `https.head` and `peripheral.summary` when the provider offers them.
 The HTTPS and display checks use fixed recipe values. The HTTPS target is an
 absolute DNS hostname and the timeout is 100–5000 ms. Helpdesk accepts fixed
 `audio`, `camera`, `display`, `imaging`, and `usb` kinds for `peripheral.summary`.
+The service-path recipe uses a fixed destination key from the published recipe.
+Its result shows DNS, route, TCP, TLS and HTTP observations in order. Other
+published workstation checks show resource samples, printer queue counts and
+structured event metadata when the selected PC supports them.
 HTTPS results show certificate verification and the HTTP status. Display results
 show detected devices and reported Windows device problems. Unsupported controls
 are disabled. A named

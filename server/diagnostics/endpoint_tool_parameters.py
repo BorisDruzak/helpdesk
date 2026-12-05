@@ -61,6 +61,14 @@ PARAMETERS = {
         "severity": ("string", None, None, ("error", "warning", "information"), False), "max_events": ("integer", 1, 32, None, True)},
     "eventlog.recent_errors": {"profile": _PROFILE, "lookback_minutes": ("integer", 1, 60, None, True)},
     "peripheral.summary": {"kind": ("string", None, None, ("audio", "camera", "display", "imaging", "usb"), False)},
+    "network.service_path": {"destination_key": ("string", None, None, None, False)},
+    "system.resource_series": {},
+    "printer.queue.inspect": {"printer_name": _NAME},
+    "eventlog.metadata": {
+        "profile": _PROFILE, "lookback_minutes": ("integer", 1, 60, None, True),
+        "severity": ("string", None, None, ("error", "warning", "information"), False),
+        "max_events": ("integer", 1, 32, None, True),
+    },
 }
 _HOSTNAME = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?\Z")
 
@@ -96,6 +104,8 @@ def _check(value, bounds, parameter):
 
 
 def _check_semantics(value, capability, parameter):
+    if capability == "network.service_path" and re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", value) is None:
+        raise ValueError("invalid configured destination key")
     if capability == "software.find" and parameter == "name" and any(char in value for char in "*?[]"):
         raise ValueError("software name must be plain text")
     if capability == "https.head" and parameter == "target":
