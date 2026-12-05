@@ -27,7 +27,9 @@ history/detail and six-step collection routes under
 ticket/queue access and permissions apply, with read access for auditors and
 execution for support/admin. Cookie mutations retain the shared same-origin CSRF
 middleware. Responses are no-store and bounded to 1 MiB. Provider auth failures
-are 502 errors, preserving the human session. The default-off
+are 502 errors, preserving the human session. Endpoint and upstream proxy 5xx
+responses produce Endpoint unavailability. Helpdesk can still read results and
+delivery snapshots already stored with the ticket. The default-off
 `ENDPOINT_TOOLS_WORKSPACE_ENABLED` controls admission, never worker resumption.
 Catalog primitives cache for 60 seconds and exact-device pages for 5 seconds;
 mutations bypass both caches and validate the exact published version afresh.

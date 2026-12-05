@@ -216,6 +216,9 @@ class ExternalEndpointHttpAdapter(EndpointModulesHttpMixin, EndpointContextHttpM
                     allow_redirects=False,
                     ssl=ssl_context,
                 ) as response:
+                    # An upstream proxy can emit a server error before Endpoint adds the correlation header.
+                    if response.status >= 500:
+                        return _TRANSPORT_UNAVAILABLE
                     if not binding_contract and not context_contract and response.headers.get("X-Correlation-ID") != correlation_id:
                         return EndpointInvalidProjection()
                     if binding_contract and response.status == 400:
@@ -230,7 +233,7 @@ class ExternalEndpointHttpAdapter(EndpointModulesHttpMixin, EndpointContextHttpM
                         return EndpointInvalidProjection()
                     if response.status == 422:
                         return EndpointInvalidProjection()
-                    if response.status == 429 or response.status >= 500 or response.status not in expected_statuses:
+                    if response.status == 429 or response.status not in expected_statuses:
                         return _TRANSPORT_UNAVAILABLE
                     try:
                         if binding_contract or context_contract or bounded_response:
