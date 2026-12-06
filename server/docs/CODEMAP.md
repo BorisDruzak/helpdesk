@@ -988,7 +988,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   tickets; unknown provider state never falls back to Helpdesk transport presence.
   The HTTP adapter projects only `context.diagnostic.collect`
   into Helpdesk; its read-only risk, consent and parameter schema remain exact.
-  Other published descriptors never authorize additional Helpdesk operations.
+  Published Windows native capability descriptors are validated in the same
+  response and never authorize additional Helpdesk operations.
 - `server/app/repos/` persists ticket, operation and Endpoint facade state.
 - `server/tests/test_endpoint_operation_persistence.py` checks PostgreSQL
   rollback before remote dispatch and persisted-key replay after a simulated
