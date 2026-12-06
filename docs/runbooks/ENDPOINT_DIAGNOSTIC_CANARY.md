@@ -51,10 +51,13 @@ context and rejects every redirect; it never disables certificate or hostname
 validation. The CA path is process configuration, not manifest or evidence
 content, and must not be printed.
 
-For a Windows agent canary, use manifest schema
-`endpoint_diagnostic_canary_v2`. Its `agent` identity must name
-`windows_amd64`, `EndpointAgent`, `EndpointAgentUpdater`, the immutable source
-revision, MSI version, and MSI SHA-256. Before either mutable stage, an
+For a Windows agent canary, use `endpoint_diagnostic_canary_v3`. Set
+`agent.version` and `agent.source_revision` to the installed Core selector
+version and source. Set `agent.package_version` and `agent.package_sha256`
+to the installed Foundation MSI version and SHA-256. The approval variable
+`CANARY_WINDOWS_MSI_VERSION` must match `agent.package_version`. Existing v2
+manifests use `agent.version` for both identities. `agent` names
+`windows_amd64`, `EndpointAgent`, and `EndpointAgentUpdater`. Before either mutable stage, an
 operator must supply the exact approval variables and a protected technical
 proof JSON:
 
