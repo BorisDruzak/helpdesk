@@ -124,8 +124,8 @@ fails closed.
 ## Stage 1 — TLS and read-only provider smoke
 
 Set Endpoint `ENDPOINT_OPERATIONS_API_ENABLED=true`. Set Helpdesk
-`ENDPOINT_PORT_MODE=external` and leave
-`ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=legacy`.
+`ENDPOINT_PORT_MODE=external` and
+`ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=endpoint`.
 
 Using the real Helpdesk service credential over strict internal TLS, verify
 only `GET /api/v1/devices/{ref}` and
@@ -142,11 +142,7 @@ event and the safe device snapshot. Do not start a diagnostic operation.
 ## Stage 3 — isolated endpoint execution
 
 Use an isolated canary Helpdesk environment, or an explicitly approved short
-maintenance window. Set:
-
-```
-ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=endpoint
-```
+maintenance window. Keep the Endpoint and Helpdesk settings from Stage 1.
 
 Start exactly one `endpoint.context.diagnostic.collect` request for the
 dedicated ticket. Do not retry manually while it is non-terminal.
@@ -173,19 +169,17 @@ stage is the separately approved real-agent verification.
 
 ## Rollback
 
-1. Block new Endpoint diagnostics.
-2. Return `ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=legacy` through the approved
-   Helpdesk deployment process.
-3. Keep the reconciler in read-only completion mode for existing remote
-   operations until each reaches a terminal state.
-4. Do not create legacy duplicates for any existing Endpoint operation.
-5. Verify that no new `EndpointOperationLink` rows are created.
-6. If needed, return `ENDPOINT_PORT_MODE=unavailable` through the approved
-   deployment process.
-7. Leave the Endpoint API enabled only with a separate decision; otherwise
-   disable its feature flag through the approved Endpoint deployment process.
-8. Do not perform database downgrade.
-9. Preserve the safe canary evidence and record the rollback reason.
+1. Stop submitting new canary operations and allow the external reconciler to
+   finish existing remote operations before changing the port mode.
+2. Set `ENDPOINT_PORT_MODE=unavailable` through the approved Helpdesk deployment
+   process. Keep `ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=endpoint`.
+3. Disable `ENDPOINT_OPERATIONS_API_ENABLED` through the approved Endpoint
+   deployment process unless the Endpoint API is separately required.
+4. Verify that the diagnostic route rejects new requests, the count of
+   `EndpointOperationLink` rows remains stable, and the previous terminal
+   result is still visible.
+5. Do not perform database downgrade. Preserve the safe canary evidence
+   and record the rollback reason.
 
 ## Immediate stop conditions
 
