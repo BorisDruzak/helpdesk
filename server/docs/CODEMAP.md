@@ -988,7 +988,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   tickets; unknown provider state never falls back to Helpdesk transport presence.
   The HTTP adapter projects only `context.diagnostic.collect`
   into Helpdesk; its read-only risk, consent and parameter schema remain exact.
-  Other published descriptors never authorize additional Helpdesk operations.
+  Published Windows native capability descriptors are validated in the same
+  response and never authorize additional Helpdesk operations.
 - `server/app/repos/` persists ticket, operation and Endpoint facade state.
 - `server/tests/test_endpoint_operation_persistence.py` checks PostgreSQL
   rollback before remote dispatch and persisted-key replay after a simulated
@@ -1080,6 +1081,9 @@ This also includes the retired UIA create-ticket harness for the local agent.
 - `scripts/helpdesk_database_backup.py`: mandatory verified production
   pre-migration custom backup and isolated restore drill; called by
   `server/scripts/run_migrations.py`. Reuses Tech Panel backup/restore markers.
+- Alembic revision `171_endpoint_tool_delivery` merges `170` and the deployed
+  `167_endpoint_tool_delivery` branch. The latter owns the delivery snapshot
+  column and preserves existing values when its database upgrades to head.
 
 - Tech Panel Runtime includes a bounded Endpoint dependency signal: one typed read-only device request using a saved ticket mapping, two-second timeout, no raw DTO/credentials/identifiers in the snapshot. Configuration readiness alone is not live health; absent mapping is unknown. Dependency failure warns without changing core liveness.
 
