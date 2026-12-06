@@ -1159,6 +1159,9 @@ Endpoint. The generated DTOs and `endpoint-tools/tool-result.tsx` preserve TLS,
 HTTP status, device class and counts through the ticket result view.
 The same ticket flow accepts fixed service-path destinations, resource samples,
 printer queue facts and event metadata from the linked Endpoint contract.
+Resource cards show observation age from the saved collection time. Each
+sample in a series retains its own timestamp, and the age refreshes in the
+open card without requesting another collection.
 For a completed group with process and application-event checks,
 `endpoint-tools/application-timing.tsx` reads the existing authorized run
 details and compares event times with ticket registration and process

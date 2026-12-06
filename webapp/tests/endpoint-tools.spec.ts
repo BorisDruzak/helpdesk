@@ -64,6 +64,41 @@ test("operator can reopen application timing from the ticket history", async ({ 
   await verifyTiming();
 });
 
+test("operator can read the original age of each resource sample after reload", async ({ page }) => {
+  const {catalog, runs} = await installEndpointToolsFixture(page);
+  const older = new Date(Date.now() - 430_000).toISOString();
+  const newer = new Date(Date.now() - 190_000).toISOString();
+  const sample = {
+    schema_version: "system_resource_snapshot_result_v1", status: "succeeded", collected_at: older,
+    cpu_percent: 8, memory_available_bytes: 4096, system_drive_free_bytes: 8192,
+  } as const;
+  const recipe = "diagnostics.resources.series";
+  runs.set("resources", {
+    schema_version: "endpoint_tool_run_v1", run_id: "resources", ticket_id: "ticket-1",
+    device_ref: catalog.device_ref!, kind: "module", module_key: recipe, version: "1.0.0", profile: null,
+    inputs: {}, status: "succeeded", remote_ref: "operation", created_at: older, batch_id: null, error_code: null,
+    safe_result: {
+      schema_version: "endpoint_module_operation_v1", operation_id: "operation", device_id: catalog.device_ref!,
+      module_key: recipe, version: "1.0.0", status: "succeeded", created_at: older, deadline_at: newer,
+      expected_step_count: 1, steps: [{sequence: 0, capability: "system.resource_series", status: "succeeded",
+        safe_result: {schema_version: "system_resource_series_result_v1", status: "succeeded", completeness: "complete",
+          collected_at: newer, samples: [sample, {...sample, collected_at: newer}]}}],
+    },
+  });
+  const verifyAges = async () => {
+    await openTools(page);
+    await page.getByText("История запусков", {exact: true}).click();
+    await page.getByRole("button", {name: /^diagnostics\.resources\.series/}).click();
+    const result = page.getByRole("region", {name: "Выбранный результат"});
+    await expect(result.getByText("7 минут назад", {exact: true})).toBeVisible();
+    await expect(result.getByText("3 минуты назад", {exact: true})).toBeVisible();
+  };
+  await login(page);
+  await verifyAges();
+  await page.reload();
+  await verifyAges();
+});
+
 test("operator can distinguish an incomplete process scan after a reload", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

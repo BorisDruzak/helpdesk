@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { EndpointContextSnapshot } from "../admin/endpoint-context-types";
 import type { EndpointDiagnosticDeliveryV1, EndpointPrimitiveResult } from "./endpoint-module-types.generated";
 import { fixedValue } from "./tool-inputs";
+import { ObservationAge } from "./observation-age";
 import { STATUS_LABELS,activeStatus,processSearchIncomplete,reasonText,type ToolRun } from "./types";
 type Fact=readonly [string,ReactNode];
 const state=(value:string|null|undefined)=>({running:"Работает",stopped:"Остановлено",paused:"Приостановлено",failed:"Ошибка",not_found:"Не найдено",unknown:"Неизвестно",up:"Подключён",down:"Отключён",automatic:"Автоматически",manual:"Вручную",disabled:"Отключено",ready:"Готов",offline:"Не в сети",error:"Ошибка",missing:"Отсутствует"} as Record<string,string>)[value??""]??value??"Нет данных";
@@ -66,7 +67,7 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
     case "route_get_result_v1":return [["Адрес",r.target],["Порт",r.port],["IP-адрес",r.resolved_ip],["Исходный адрес",r.source_ip],["Интерфейс",r.interface_name],["Метод","Определение через UDP-сокет"]];
     case "adapter_list_result_v1":return [["Всего / подключено",`${r.adapter_count} / ${r.up_count}`],...(r.adapters??[]).map(a=>[a.name,`${state(a.state)} · ${a.ipv4_addresses?.join(", ")||"Нет IPv4"} · ${a.ipv6_addresses?.join(", ")||"Нет IPv6"} · ${a.speed_mbps} Мбит/с`] as Fact)];
     case "service_status_result_v1":return [["Служба",fixedValue(r.service_key)],["Установлена",yes(r.installed)],["Состояние",state(r.state)],["Запуск",state(r.start_mode)]];
-    case "system_resource_snapshot_result_v1":return [["Время работы, сек",r.uptime_seconds],["CPU, %",r.cpu_percent],["Память всего",bytes(r.memory_total_bytes)],["Память доступна",bytes(r.memory_available_bytes)],["Свободно на системном диске",bytes(r.system_drive_free_bytes)]];
+    case "system_resource_snapshot_result_v1":return [["Давность наблюдения",<ObservationAge key="age" collectedAt={r.collected_at}/>],["Время работы, сек",r.uptime_seconds],["CPU, %",r.cpu_percent],["Память всего",bytes(r.memory_total_bytes)],["Память доступна",bytes(r.memory_available_bytes)],["Свободно на системном диске",bytes(r.system_drive_free_bytes)]];
     case "process_list_result_v1":return [["Процессов",r.process_count],...(r.processes??[]).map(p=>[`${p.name} · PID ${p.pid}`,`${state(p.state)} · CPU ${p.cpu_percent??"Нет данных"}% · ${bytes(p.memory_bytes)}`] as Fact)];
     case "process_find_result_v1": {
       const incomplete = processSearchIncomplete(r);
@@ -121,7 +122,12 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
         ...r.samples.map((sample, index) => {
           const metrics = sample.status === "failed" ? "Данные недоступны"
             : `CPU ${sample.cpu_percent}% · Память доступна ${bytes(sample.memory_available_bytes)} · Свободно на диске ${bytes(sample.system_drive_free_bytes)}`;
-          return [`Замер ${index + 1} · ${date(sample.collected_at)}`, metrics] as Fact;
+          return [`Замер ${index + 1} · ${date(sample.collected_at)}`, <>
+            {metrics}
+            <span className="mt-1 block text-xs text-slate-500">
+              Давность наблюдения · <ObservationAge collectedAt={sample.collected_at} />
+            </span>
+          </>] as Fact;
         }),
       ];
     case "eventlog_metadata_result_v1":
@@ -147,7 +153,7 @@ function contextFacts(snapshot:EndpointContextSnapshot):Fact[] {
   switch(snapshot.profile) {
     case "baseline_v1": {const v=snapshot.sections;return [["ОС",v.system.distribution],["Модель",v.hardware.model],["CPU",v.hardware.cpu_model],["Память",bytes(v.hardware.memory_bytes)],["Диски",v.storage.map(d=>`${d.model} · ${bytes(d.size_bytes)}`).join("\n")||"Список пуст"],["Программы",v.software.map(x=>`${x.name} ${x.version}`).join("\n")||"Список пуст"]];}
     case "inventory_v1": {const v=snapshot.sections;return [["Устройство",v.system.hostname],["ОС",[v.system.os_name,v.system.os_version].filter(Boolean).join(" ")],["Модель",v.hardware.model],["CPU",v.hardware.cpu_model],["Память",bytes(v.memory.total_bytes)],["Сетевые интерфейсы",v.interfaces.map(x=>`${x.name} · ${[...x.ipv4,...x.ipv6].join(", ")}`).join("\n")||"Список пуст"]];}
-    case "health_v1": {const v=snapshot.sections;return [["Время работы, сек",v.resources.uptime_seconds],["Нагрузка за минуту",v.resources.load_1m],["Свободно на диске",bytes(v.resources.free_bytes)],...v.services.map(x=>[x.name,state(x.status)] as Fact)];}
+    case "health_v1": {const v=snapshot.sections;return [["Давность наблюдения",<ObservationAge key="age" collectedAt={snapshot.collected_at}/>],["Время работы, сек",v.resources.uptime_seconds],["Нагрузка за минуту",v.resources.load_1m],["Свободно на диске",bytes(v.resources.free_bytes)],...v.services.map(x=>[x.name,state(x.status)] as Fact)];}
     case "network_v1": {const v=snapshot.sections;return [["Маршрут по умолчанию",v.default_route.gateway],["Интерфейс маршрута",v.default_route.interface],["Интерфейсы",v.interfaces.map(x=>`${x.name} · ${x.addresses.join(", ")}`).join("\n")||"Список пуст"]];}
     case "session_v1":return [["Пользователь",snapshot.sections.current_user_login],["Интерактивный сеанс",yes(snapshot.sections.interactive_session_present)]];
     default:void s;return [];

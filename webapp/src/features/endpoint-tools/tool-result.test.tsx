@@ -1,5 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import type { PeripheralSummaryResultV1 } from "./endpoint-module-types.generated";
 import { EndpointToolResult, primitiveFacts } from "./tool-result";
@@ -110,6 +110,39 @@ const run: ToolRun = {
     }],
   },
 };
+
+it("updates the age of each resource observation from its own collection time", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-04T08:06:00Z"));
+  try {
+    const snapshot = {
+      schema_version: "system_resource_snapshot_result_v1", status: "succeeded", collected_at: collectedAt,
+      cpu_percent: 5, memory_available_bytes: 4096, system_drive_free_bytes: 8192,
+    } as const;
+    render(<EndpointToolResult run={{
+      ...run, module_key: "diagnostics.resources.series", delivery_snapshot: null,
+      safe_result: {
+        schema_version: "endpoint_module_operation_v1", operation_id: "operation", device_id: "device",
+        module_key: "diagnostics.resources.series", version: "1.0.0", status: "succeeded",
+        created_at: collectedAt, deadline_at: now, expected_step_count: 1,
+        steps: [{sequence: 0, capability: "system.resource_series", status: "succeeded", safe_result: {
+          schema_version: "system_resource_series_result_v1", status: "succeeded", completeness: "complete",
+          collected_at: "2026-12-04T08:05:00Z",
+          samples: [snapshot, {...snapshot, collected_at: "2026-12-04T08:05:00Z"}],
+        }}],
+      },
+    }}/>);
+    expect(screen.getByText("6 минут назад")).toBeVisible();
+    expect(screen.getByText("1 минуту назад")).toBeVisible();
+
+    act(() => vi.advanceTimersByTime(60_000));
+
+    expect(screen.getByText("7 минут назад")).toBeVisible();
+    expect(screen.getByText("2 минуты назад")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("shows the received delivery timings and the observed failure independently", () => {
   render(<EndpointToolResult run={run}/>);
