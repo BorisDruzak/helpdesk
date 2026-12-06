@@ -270,6 +270,7 @@ from web_api.endpoint_operation_handlers import (
 from web_api.endpoint_tool_handlers import (
     handle_tool_catalog, handle_tool_run_create, handle_tool_run_get, handle_tool_runs_list,
     handle_tool_batch_create, handle_tool_batch_get, handle_tool_attach,
+    handle_tool_module_batch_create, handle_tool_module_batch_get,
 )
 from web_api.mail_handlers import (
     handle_mail_confirm, handle_mail_recovery_request, handle_mail_reset,
@@ -685,6 +686,8 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/support/tickets/{ticket_id}/endpoint-tools/runs/{run_id}/passport-evidence', handle_tool_attach),
         web.post('/api/web/support/tickets/{ticket_id}/endpoint-tools/collections', handle_tool_batch_create),
         web.get('/api/web/support/tickets/{ticket_id}/endpoint-tools/collections/{run_id}', handle_tool_batch_get),
+        web.post('/api/web/support/tickets/{ticket_id}/endpoint-tools/module-batches', handle_tool_module_batch_create),
+        web.get('/api/web/support/tickets/{ticket_id}/endpoint-tools/module-batches/{batch_id}', handle_tool_module_batch_get),
         web.post('/api/web/support/tickets/{ticket_id}/diagnostics/capabilities/{capability_id}/run', handle_ticket_diagnostics_capability_run),
         web.put('/api/admin/tickets/{ticket_id}/endpoint-device-mapping', handle_admin_ticket_endpoint_device_mapping),
         web.get('/api/web/support/tickets/{ticket_id}/diagnostics/sessions', handle_ticket_diagnostics_sessions),

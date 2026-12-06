@@ -26,8 +26,9 @@ class CanaryManifestError(ValueError):
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _HELPDESK_ENDPOINT_DIAGNOSTIC_CAPABILITY_ID = "endpoint.context.diagnostic.collect"
 _REQUIRED_TOP_LEVEL = frozenset({"schema_version", "environment", "revisions", "targets", "baseline", "execution", "rollback", "result"})
-_V2_TOP_LEVEL = _REQUIRED_TOP_LEVEL | frozenset({"agent"})
-_V2_AGENT_KEYS = frozenset({
+_WINDOWS_MANIFEST_SCHEMAS = ("endpoint_diagnostic_canary_v2", "endpoint_diagnostic_canary_v3")
+_WINDOWS_TOP_LEVEL = _REQUIRED_TOP_LEVEL | frozenset({"agent"})
+_WINDOWS_AGENT_KEYS = frozenset({
     "platform", "host_safe_label", "device_id", "service_name", "updater_service_name",
     "source_revision", "version", "package_name", "package_sha256",
 })
@@ -125,9 +126,11 @@ def _required_string(section: Mapping[str, Any], key: str) -> str:
     return value
 
 
-def _validate_v2_agent(manifest: Mapping[str, Any], *, targets: Mapping[str, Any]) -> str:
+def _validate_windows_agent(manifest: Mapping[str, Any], *, targets: Mapping[str, Any]) -> str:
     agent = _mapping(manifest.get("agent"), name="agent")
-    if set(agent) != _V2_AGENT_KEYS:
+    separate_package = manifest.get("schema_version") == "endpoint_diagnostic_canary_v3"
+    expected_keys = _WINDOWS_AGENT_KEYS | {"package_version"} if separate_package else _WINDOWS_AGENT_KEYS
+    if set(agent) != expected_keys:
         raise CanaryManifestError("agent schema is invalid")
     if agent.get("platform") != "windows_amd64":
         raise CanaryManifestError("Windows agent platform is invalid")
@@ -137,6 +140,8 @@ def _validate_v2_agent(manifest: Mapping[str, Any], *, targets: Mapping[str, Any
         raise CanaryManifestError("Windows updater service name is invalid")
     for key in ("host_safe_label", "device_id", "source_revision", "version", "package_name"):
         _required_string(agent, key)
+    if separate_package:
+        _required_string(agent, "package_version")
     package_sha256 = agent.get("package_sha256")
     if not isinstance(package_sha256, str) or not _SHA256.fullmatch(package_sha256):
         raise CanaryManifestError("Windows package SHA-256 is invalid")
@@ -187,8 +192,8 @@ def validate_manifest(
     schema_version = manifest.get("schema_version")
     if schema_version == "endpoint_diagnostic_canary_v1":
         expected_top_level = _REQUIRED_TOP_LEVEL
-    elif schema_version == "endpoint_diagnostic_canary_v2":
-        expected_top_level = _V2_TOP_LEVEL
+    elif schema_version in _WINDOWS_MANIFEST_SCHEMAS:
+        expected_top_level = _WINDOWS_TOP_LEVEL
     else:
         raise CanaryManifestError("unsupported manifest schema")
     if set(manifest) != expected_top_level:
@@ -201,7 +206,7 @@ def validate_manifest(
     result = _mapping(manifest["result"], name="result")
     if environment_data.get("environment_class") != "staging":
         raise CanaryManifestError("manifest is not staging")
-    if schema_version == "endpoint_diagnostic_canary_v2" and environment_data.get("production_changed") is not False:
+    if schema_version in _WINDOWS_MANIFEST_SCHEMAS and environment_data.get("production_changed") is not False:
         raise CanaryManifestError("manifest must state production_changed=false")
     if result.get("production_changed") is not False:
         raise CanaryManifestError("manifest must state production_changed=false")
@@ -215,8 +220,8 @@ def validate_manifest(
     device_id = _required_string(targets, "endpoint_device_id")
     ticket_id = _required_string(targets, "helpdesk_ticket_id")
     platform = "linux_amd64"
-    if schema_version == "endpoint_diagnostic_canary_v2":
-        platform = _validate_v2_agent(manifest, targets=targets)
+    if schema_version in _WINDOWS_MANIFEST_SCHEMAS:
+        platform = _validate_windows_agent(manifest, targets=targets)
     if apply:
         missing = [key for key in _APPLY_ENVIRONMENT_KEYS if not env.get(key)]
         if missing:
@@ -229,14 +234,14 @@ def validate_manifest(
         }
         if any(env.get(key) != value for key, value in expected.items()):
             raise CanaryManifestError("canary approval variables do not match manifest")
-        if schema_version != "endpoint_diagnostic_canary_v2":
-            raise CanaryManifestError("mutable canary requires a Windows v2 manifest")
+        if schema_version not in _WINDOWS_MANIFEST_SCHEMAS:
+            raise CanaryManifestError("mutable canary requires a Windows manifest")
         agent = _mapping(manifest["agent"], name="agent")
         windows_expected = {
             "CANARY_AGENT_PLATFORM": agent["platform"],
             "CANARY_WINDOWS_SERVICE": agent["service_name"],
             "CANARY_WINDOWS_UPDATER_SERVICE": agent["updater_service_name"],
-            "CANARY_WINDOWS_MSI_VERSION": agent["version"],
+            "CANARY_WINDOWS_MSI_VERSION": agent.get("package_version", agent["version"]),
             "CANARY_WINDOWS_MSI_SHA256": agent["package_sha256"],
             "CANARY_WINDOWS_SOURCE_REVISION": agent["source_revision"],
         }
@@ -291,7 +296,7 @@ def _validate_windows_preflight(
         raise CanaryManifestError("Windows preflight immutable runtime is invalid")
     msi = _mapping(windows_preflight.get("msi"), name="Windows preflight MSI")
     if (
-        msi.get("version") != manifest_agent.get("version")
+        msi.get("version") != manifest_agent.get("package_version", manifest_agent.get("version"))
         or msi.get("sha256") != manifest_agent.get("package_sha256")
     ):
         raise CanaryManifestError("Windows preflight MSI identity does not match manifest")

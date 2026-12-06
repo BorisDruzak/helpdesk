@@ -45,10 +45,12 @@ import { normalizeCapabilityParamSchema } from "./params-schema";
 import { clearEndpointRunKey, pendingEndpointRunKey } from "./endpoint-run-intent";
 import { fetchSupportBootstrap } from "../queues/api";
 import { EndpointToolsPanel } from "../endpoint-tools/endpoint-tools-panel";
+import { TicketRegistrationTimeContext } from "../endpoint-tools/application-timing";
 import { VpnDiagnosticWorkflowPanel, vpnWorkflowIsActive } from "./vpn-diagnostic-workflow";
 
 type DiagnosticCenterPanelProps = {
   ticketId: string;
+  ticketCreatedAt?: string | null;
 };
 
 type ManualEvidenceDraft = {
@@ -273,7 +275,7 @@ function summarizeRunResult(result: Record<string, unknown> | null): string | nu
   return `Статус: ${String(result.status ?? "ok")}`;
 }
 
-export function DiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) {
+export function DiagnosticCenterPanel({ ticketId, ticketCreatedAt }: DiagnosticCenterPanelProps) {
   const { session } = useSession();
   const feature=useQuery({queryKey:["support-bootstrap",session?.user_login],queryFn:fetchSupportBootstrap,staleTime:60000,retry:false});
   const overviewQuery = useQuery({
@@ -312,7 +314,9 @@ export function DiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) 
                 ))}
               </section>
             )}
-            <EndpointToolsPanel ticketId={ticketId} />
+            <TicketRegistrationTimeContext value={ticketCreatedAt ?? null}>
+              <EndpointToolsPanel ticketId={ticketId} />
+            </TicketRegistrationTimeContext>
           </>
         : <LegacyDiagnosticCenterPanel ticketId={ticketId} overviewQuery={overviewQuery} />}
     </div>

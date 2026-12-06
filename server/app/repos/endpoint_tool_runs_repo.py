@@ -25,12 +25,23 @@ def tool_run_id(actor, ticket, key):
     return str(uuid5(NAMESPACE_URL, canonical_json(["helpdesk-tool-v1", actor, ticket, key])))
 
 
+def validate_tool_caller_key(caller_key):
+    if (
+        not isinstance(caller_key, str) or not 1 <= len(caller_key) <= 128
+        or any(ord(char) < 33 or ord(char) > 126 for char in caller_key)
+    ):
+        raise ValueError("invalid caller key")
+
+
 def remote_tool_key(kind, run_id):
     prefix = {"module": "helpdesk-endpoint-module", "context_collection": "helpdesk-endpoint-context", "diagnostic": "helpdesk-endpoint-operation"}[kind]
     return f"{prefix}:{run_id}"
 
 
 class ToolRunConflict(ValueError): pass
+
+
+class ToolRunDeviceChanged(ToolRunConflict): pass
 
 
 @dataclass(frozen=True)
@@ -89,23 +100,40 @@ class EndpointToolRunsRepo:
         rows = (await self.session.execute(query.order_by(EndpointToolRun.created_at.desc(), EndpointToolRun.run_id).limit(limit))).all()
         return [self._stored(*row) for row in rows]
 
-    async def create_pending(self, request, *, actor_id, ticket_id, device_ref, caller_key, batch_id=None,
-                             actor_role="support", via_operator_mcp=False):
-        request = ToolRunRequestV1.model_validate(request)
-        if not isinstance(caller_key, str) or not 1 <= len(caller_key) <= 128 or any(ord(c) < 33 or ord(c) > 126 for c in caller_key):
-            raise ValueError("invalid caller key")
-        if not actor_id or len(actor_id) > 128: raise ValueError("invalid actor")
-        device_ref = EndpointDeviceRef(external_id=device_ref).external_id
+    async def list_module_batch_runs(self, ticket_id, batch_id):
+        # A child key ends in its single-digit position in the submitted batch.
+        rows = (await self.session.execute(
+            select(EndpointToolRun, EndpointOperationLink)
+            .join(EndpointOperationLink, EndpointOperationLink.operation_id == EndpointToolRun.run_id)
+            .where(EndpointToolRun.ticket_id == ticket_id, EndpointToolRun.batch_id == batch_id,
+                   EndpointToolRun.execution_kind == "module")
+            .order_by(EndpointToolRun.caller_key)
+            .limit(7)
+        )).all()
+        return [self._stored(*row) for row in rows]
+
+    async def lock_ticket_for_create(self, ticket_id, device_ref, actor_id, actor_role, *, via_operator_mcp=False):
         # Serialize intents for this ticket, including concurrent browser replay.
         ticket = await self.session.get(Ticket, ticket_id, with_for_update=True)
         if ticket is None: raise LookupError("ticket not found")
-        if ticket.endpoint_device_ref != device_ref: raise ToolRunConflict("ticket device changed during admission")
+        if ticket.endpoint_device_ref != device_ref: raise ToolRunDeviceChanged("ticket device changed during admission")
         if via_operator_mcp and ticket.assignee_id != actor_id:
             raise PermissionError("ticket assignee changed")
         if actor_role == "support" and (via_operator_mcp or (ticket.queue_id is not None and ticket.assignee_id != actor_id)):
             from app.repos.ticket_events_repo import TicketEventsRepo
             if not await TicketEventsRepo(self.session).is_actor_in_queue(ticket.queue_id, actor_id):
                 raise PermissionError("ticket queue access changed")
+        return ticket
+
+    async def create_pending(self, request, *, actor_id, ticket_id, device_ref, caller_key, batch_id=None,
+                             actor_role="support", via_operator_mcp=False):
+        request = ToolRunRequestV1.model_validate(request)
+        validate_tool_caller_key(caller_key)
+        if not actor_id or len(actor_id) > 128: raise ValueError("invalid actor")
+        device_ref = EndpointDeviceRef(external_id=device_ref).external_id
+        ticket = await self.lock_ticket_for_create(
+            ticket_id, device_ref, actor_id, actor_role, via_operator_mcp=via_operator_mcp,
+        )
         run_id = tool_run_id(actor_id, ticket_id, caller_key)
         snapshot = request.model_dump(mode="json")
         digest = hashlib.sha256(canonical_json(snapshot).encode()).hexdigest()

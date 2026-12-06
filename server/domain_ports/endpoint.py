@@ -12,6 +12,7 @@ from .endpoint_context import (
     EndpointCollectionDetails, EndpointContextHistory, EndpointContextComparison,
     SafeContextProfile, HistoryContextProfile,
 )
+from .endpoint_module_contracts_generated import EndpointDiagnosticSessionV1
 
 
 # Opaque Endpoint references are transport values. Helpdesk must never parse,
@@ -266,6 +267,8 @@ class EndpointPort(Protocol):
     async def list_device_fleet(self, *, limit: int = 250, cursor: UUID | None = None) -> EndpointDeviceFleet | EndpointFailureOutcome: ...
 
     async def read_device_context(self, device: EndpointDeviceRef) -> EndpointDeviceContext | EndpointFailureOutcome: ...
+
+    async def read_diagnostic_session(self, device: EndpointDeviceRef, /) -> EndpointDiagnosticSessionV1 | EndpointFailureOutcome: ...
 
     async def request_context_collection(self, device: EndpointDeviceRef, profile: SafeContextProfile, *, idempotency_key: OpaqueEndpointRef) -> EndpointContextCollection | EndpointFailureOutcome: ...
 

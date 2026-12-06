@@ -51,10 +51,13 @@ context and rejects every redirect; it never disables certificate or hostname
 validation. The CA path is process configuration, not manifest or evidence
 content, and must not be printed.
 
-For a Windows agent canary, use manifest schema
-`endpoint_diagnostic_canary_v2`. Its `agent` identity must name
-`windows_amd64`, `EndpointAgent`, `EndpointAgentUpdater`, the immutable source
-revision, MSI version, and MSI SHA-256. Before either mutable stage, an
+For a Windows agent canary, use `endpoint_diagnostic_canary_v3`. Set
+`agent.version` and `agent.source_revision` to the installed Core selector
+version and source. Set `agent.package_version` and `agent.package_sha256`
+to the installed Foundation MSI version and SHA-256. The approval variable
+`CANARY_WINDOWS_MSI_VERSION` must match `agent.package_version`. Existing v2
+manifests use `agent.version` for both identities. `agent` names
+`windows_amd64`, `EndpointAgent`, and `EndpointAgentUpdater`. Before either mutable stage, an
 operator must supply the exact approval variables and a protected technical
 proof JSON:
 
@@ -121,8 +124,8 @@ fails closed.
 ## Stage 1 — TLS and read-only provider smoke
 
 Set Endpoint `ENDPOINT_OPERATIONS_API_ENABLED=true`. Set Helpdesk
-`ENDPOINT_PORT_MODE=external` and leave
-`ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=legacy`.
+`ENDPOINT_PORT_MODE=external` and
+`ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=endpoint`.
 
 Using the real Helpdesk service credential over strict internal TLS, verify
 only `GET /api/v1/devices/{ref}` and
@@ -139,11 +142,7 @@ event and the safe device snapshot. Do not start a diagnostic operation.
 ## Stage 3 — isolated endpoint execution
 
 Use an isolated canary Helpdesk environment, or an explicitly approved short
-maintenance window. Set:
-
-```
-ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=endpoint
-```
+maintenance window. Keep the Endpoint and Helpdesk settings from Stage 1.
 
 Start exactly one `endpoint.context.diagnostic.collect` request for the
 dedicated ticket. Do not retry manually while it is non-terminal.
@@ -170,19 +169,17 @@ stage is the separately approved real-agent verification.
 
 ## Rollback
 
-1. Block new Endpoint diagnostics.
-2. Return `ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=legacy` through the approved
-   Helpdesk deployment process.
-3. Keep the reconciler in read-only completion mode for existing remote
-   operations until each reaches a terminal state.
-4. Do not create legacy duplicates for any existing Endpoint operation.
-5. Verify that no new `EndpointOperationLink` rows are created.
-6. If needed, return `ENDPOINT_PORT_MODE=unavailable` through the approved
-   deployment process.
-7. Leave the Endpoint API enabled only with a separate decision; otherwise
-   disable its feature flag through the approved Endpoint deployment process.
-8. Do not perform database downgrade.
-9. Preserve the safe canary evidence and record the rollback reason.
+1. Stop submitting new canary operations and allow the external reconciler to
+   finish existing remote operations before changing the port mode.
+2. Set `ENDPOINT_PORT_MODE=unavailable` through the approved Helpdesk deployment
+   process. Keep `ENDPOINT_DIAGNOSTIC_EXECUTION_MODE=endpoint`.
+3. Disable `ENDPOINT_OPERATIONS_API_ENABLED` through the approved Endpoint
+   deployment process unless the Endpoint API is separately required.
+4. Verify that the diagnostic route rejects new requests, the count of
+   `EndpointOperationLink` rows remains stable, and the previous terminal
+   result is still visible.
+5. Do not perform database downgrade. Preserve the safe canary evidence
+   and record the rollback reason.
 
 ## Immediate stop conditions
 

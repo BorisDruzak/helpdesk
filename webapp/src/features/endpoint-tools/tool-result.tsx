@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import type { EndpointContextSnapshot } from "../admin/endpoint-context-types";
 import type { EndpointDiagnosticDeliveryV1, EndpointPrimitiveResult } from "./endpoint-module-types.generated";
 import { fixedValue } from "./tool-inputs";
-import { STATUS_LABELS,activeStatus,reasonText,type ToolRun } from "./types";
+import { ObservationAge } from "./observation-age";
+import { STATUS_LABELS,activeStatus,processSearchIncomplete,reasonText,type ToolRun } from "./types";
 type Fact=readonly [string,ReactNode];
 const state=(value:string|null|undefined)=>({running:"Работает",stopped:"Остановлено",paused:"Приостановлено",failed:"Ошибка",not_found:"Не найдено",unknown:"Неизвестно",up:"Подключён",down:"Отключён",automatic:"Автоматически",manual:"Вручную",disabled:"Отключено",ready:"Готов",offline:"Не в сети",error:"Ошибка",missing:"Отсутствует"} as Record<string,string>)[value??""]??value??"Нет данных";
 const yes=(value:boolean)=>value?"Да":"Нет";
@@ -38,6 +39,13 @@ const resultReasons: Readonly<Record<string, string>> = {
   http_failed: "Ошибка HTTP",
   dependency_failed: "Предыдущий этап завершился сбоем",
   resource_series_unavailable: "Замеры ресурсов недоступны",
+  process_find_failed: "Ошибка поиска процессов",
+  process_find_access_denied: "Доступ к списку процессов запрещён",
+  process_find_timed_out: "Истекло время поиска процессов",
+  process_find_name_unavailable: "Не удалось прочитать имя одного или нескольких процессов",
+  process_find_metrics_unavailable: "Часть метрик процессов недоступна",
+  process_find_metrics_access_denied: "Доступ к метрикам процесса запрещён",
+  process_find_metrics_timed_out: "Истекло время сбора метрик процессов",
   print_service_unavailable: "Служба печати недоступна",
   printer_queue_unsupported: "Очередь печати не поддерживается",
   printer_queue_access_denied: "Доступ к очереди печати запрещён",
@@ -59,16 +67,31 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
     case "route_get_result_v1":return [["Адрес",r.target],["Порт",r.port],["IP-адрес",r.resolved_ip],["Исходный адрес",r.source_ip],["Интерфейс",r.interface_name],["Метод","Определение через UDP-сокет"]];
     case "adapter_list_result_v1":return [["Всего / подключено",`${r.adapter_count} / ${r.up_count}`],...(r.adapters??[]).map(a=>[a.name,`${state(a.state)} · ${a.ipv4_addresses?.join(", ")||"Нет IPv4"} · ${a.ipv6_addresses?.join(", ")||"Нет IPv6"} · ${a.speed_mbps} Мбит/с`] as Fact)];
     case "service_status_result_v1":return [["Служба",fixedValue(r.service_key)],["Установлена",yes(r.installed)],["Состояние",state(r.state)],["Запуск",state(r.start_mode)]];
-    case "system_resource_snapshot_result_v1":return [["Время работы, сек",r.uptime_seconds],["CPU, %",r.cpu_percent],["Память всего",bytes(r.memory_total_bytes)],["Память доступна",bytes(r.memory_available_bytes)],["Свободно на системном диске",bytes(r.system_drive_free_bytes)]];
+    case "system_resource_snapshot_result_v1":return [["Давность наблюдения",<ObservationAge key="age" collectedAt={r.collected_at}/>],["Время работы, сек",r.uptime_seconds],["CPU, %",r.cpu_percent],["Память всего",bytes(r.memory_total_bytes)],["Память доступна",bytes(r.memory_available_bytes)],["Свободно на системном диске",bytes(r.system_drive_free_bytes)]];
     case "process_list_result_v1":return [["Процессов",r.process_count],...(r.processes??[]).map(p=>[`${p.name} · PID ${p.pid}`,`${state(p.state)} · CPU ${p.cpu_percent??"Нет данных"}% · ${bytes(p.memory_bytes)}`] as Fact)];
-    case "process_find_result_v1":return [["Найден",yes(r.present)],["Совпадений",r.process_count],...(r.matches??[]).map(p=>[`${p.name} · PID ${p.pid}`,`${state(p.state)} · ${bytes(p.memory_bytes)}`] as Fact)];
+    case "process_find_result_v1": {
+      const incomplete = processSearchIncomplete(r);
+      const count = incomplete
+        ? r.process_count > 0 ? `Не менее ${r.process_count}` : "Не удалось установить"
+        : r.process_count;
+      const coverage = incomplete ? (r.process_count > 0 ? "partial" : "unavailable") : "complete";
+      const facts: Fact[] = [
+        ["Найден", incomplete ? "Не удалось установить" : yes(r.present)],
+        ["Совпадений", count],
+        ["Полнота поиска", completeness(coverage)],
+      ];
+      if (r.error_code) facts.push(["Причина", resultReason(r.error_code)]);
+      return [...facts, ...(r.matches ?? []).map((p): Fact => [
+        `${p.name} · PID ${p.pid}`, `${state(p.state)} · ${bytes(p.memory_bytes)}`,
+      ])];
+    }
     case "service_list_result_v1":return (r.services??[]).length?(r.services??[]).map(s=>[s.display_name,`${state(s.state)} · ${state(s.startup_type)} · Установлена: ${yes(s.installed)}`] as Fact):[["Службы","Список пуст"]];
     case "service_status_v2_result_v1":return r.service?[["Служба",r.service.display_name],["Установлена",yes(r.service.installed)],["Состояние",state(r.service.state)],["Запуск",state(r.service.startup_type)]]:[["Служба","Нет данных"]];
     case "printer_list_result_v1":return (r.printers??[]).length?(r.printers??[]).map(p=>[p.name,`${state(p.state)} · ${p.driver_name??"Нет данных о драйвере"}${p.default?" · По умолчанию":""}`] as Fact):[["Принтеры","Список пуст"]];
     case "printer_status_result_v1":return [["Принтер существует",yes(r.exists)],["Состояние",state(r.state)],["Не в сети",yes(r.offline)],["Приостановлен",yes(r.paused)],["Ошибка",yes(r.error)]];
     case "printer_queue_summary_result_v1":return [["Заданий",r.job_count],["В очереди",r.queued_count],["Печатается",r.printing_count],["Приостановлено",r.paused_count],["С ошибкой",r.error_count],["Самое старое задание, сек",r.oldest_job_age_seconds]];
     case "software_list_result_v1":return (r.software??[]).length?(r.software??[]).map(s=>[s.name,`${s.version??"Нет версии"} · ${s.publisher??"Издатель не указан"}`] as Fact):[["Программы","Список пуст"]];
-    case "software_find_result_v1":return [["Программа найдена",yes(r.present)],...(r.matches??[]).map(s=>[s.name,`${s.version??"Нет версии"} · ${s.publisher??"Издатель не указан"}`] as Fact)];
+    case "software_find_result_v1":return [["Программа найдена",r.status === "failed" ? "Не удалось установить" : yes(r.present)],...(r.matches??[]).map(s=>[s.name,`${s.version??"Нет версии"} · ${s.publisher??"Издатель не указан"}`] as Fact)];
     case "peripheral_summary_result_v1": {
       const label = {
         audio: "Аудиоустройства", camera: "Видеоустройства", display: "Дисплеи",
@@ -99,7 +122,12 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
         ...r.samples.map((sample, index) => {
           const metrics = sample.status === "failed" ? "Данные недоступны"
             : `CPU ${sample.cpu_percent}% · Память доступна ${bytes(sample.memory_available_bytes)} · Свободно на диске ${bytes(sample.system_drive_free_bytes)}`;
-          return [`Замер ${index + 1} · ${date(sample.collected_at)}`, metrics] as Fact;
+          return [`Замер ${index + 1} · ${date(sample.collected_at)}`, <>
+            {metrics}
+            <span className="mt-1 block text-xs text-slate-500">
+              Давность наблюдения · <ObservationAge collectedAt={sample.collected_at} />
+            </span>
+          </>] as Fact;
         }),
       ];
     case "eventlog_metadata_result_v1":
@@ -125,7 +153,7 @@ function contextFacts(snapshot:EndpointContextSnapshot):Fact[] {
   switch(snapshot.profile) {
     case "baseline_v1": {const v=snapshot.sections;return [["ОС",v.system.distribution],["Модель",v.hardware.model],["CPU",v.hardware.cpu_model],["Память",bytes(v.hardware.memory_bytes)],["Диски",v.storage.map(d=>`${d.model} · ${bytes(d.size_bytes)}`).join("\n")||"Список пуст"],["Программы",v.software.map(x=>`${x.name} ${x.version}`).join("\n")||"Список пуст"]];}
     case "inventory_v1": {const v=snapshot.sections;return [["Устройство",v.system.hostname],["ОС",[v.system.os_name,v.system.os_version].filter(Boolean).join(" ")],["Модель",v.hardware.model],["CPU",v.hardware.cpu_model],["Память",bytes(v.memory.total_bytes)],["Сетевые интерфейсы",v.interfaces.map(x=>`${x.name} · ${[...x.ipv4,...x.ipv6].join(", ")}`).join("\n")||"Список пуст"]];}
-    case "health_v1": {const v=snapshot.sections;return [["Время работы, сек",v.resources.uptime_seconds],["Нагрузка за минуту",v.resources.load_1m],["Свободно на диске",bytes(v.resources.free_bytes)],...v.services.map(x=>[x.name,state(x.status)] as Fact)];}
+    case "health_v1": {const v=snapshot.sections;return [["Давность наблюдения",<ObservationAge key="age" collectedAt={snapshot.collected_at}/>],["Время работы, сек",v.resources.uptime_seconds],["Нагрузка за минуту",v.resources.load_1m],["Свободно на диске",bytes(v.resources.free_bytes)],...v.services.map(x=>[x.name,state(x.status)] as Fact)];}
     case "network_v1": {const v=snapshot.sections;return [["Маршрут по умолчанию",v.default_route.gateway],["Интерфейс маршрута",v.default_route.interface],["Интерфейсы",v.interfaces.map(x=>`${x.name} · ${x.addresses.join(", ")}`).join("\n")||"Список пуст"]];}
     case "session_v1":return [["Пользователь",snapshot.sections.current_user_login],["Интерактивный сеанс",yes(snapshot.sections.interactive_session_present)]];
     default:void s;return [];
@@ -141,6 +169,19 @@ const deliverySource = {
   endpoint_agent: "Агент Endpoint", windows_event_log: "Журнал Windows", systemd_journal: "Журнал systemd",
   windows_spooler: "Служба печати Windows", cups_ipp: "CUPS",
 } as const;
+
+const incompleteProcessSearchReasons = new Set([
+  "process_find_failed", "process_find_access_denied", "process_find_timed_out", "process_find_name_unavailable",
+]);
+
+function observedDeliveryOutcome(step: EndpointDiagnosticDeliveryV1["steps"][number]) {
+  const observation = step.observation;
+  if (!observation) return null;
+  if (step.capability === "process.find" && incompleteProcessSearchReasons.has(observation.reason ?? "")) {
+    return deliveryOutcome.unknown;
+  }
+  return deliveryOutcome[observation.outcome];
+}
 
 function ModuleDelivery({delivery, runId, historical}: {delivery: EndpointDiagnosticDeliveryV1; runId: string; historical: boolean}) {
   return <section aria-label="Доставка Endpoint" className="min-w-0 space-y-3 rounded-xl border border-border p-3">
@@ -161,7 +202,7 @@ function ModuleDelivery({delivery, runId, historical}: {delivery: EndpointDiagno
         {step.collection_elapsed_ms != null && <p>Сбор на агенте: {step.collection_elapsed_ms} мс</p>}
         {step.reason && <p>{resultReason(step.reason)}</p>}
         {step.evidence_state === "expired" && <p>Срок хранения результата в Endpoint истёк</p>}
-        {step.observation && <p>{deliveryOutcome[step.observation.outcome]} · {deliverySource[step.observation.source]} · {completeness(step.observation.completeness) ?? "Полнота неизвестна"} · {date(step.observation.collected_at)}{step.observation.reason && ` · ${resultReason(step.observation.reason)}`}</p>}
+        {step.observation && <p>{observedDeliveryOutcome(step)} · {deliverySource[step.observation.source]} · {completeness(step.observation.completeness) ?? "Полнота неизвестна"} · {date(step.observation.collected_at)}{step.observation.reason && ` · ${resultReason(step.observation.reason)}`}</p>}
       </li>)}
     </ol>
   </section>;

@@ -206,6 +206,9 @@ class UnavailableEndpointPort:
     async def read_device_context(self, device: EndpointDeviceRef) -> EndpointUnavailable:
         return self._unavailable
 
+    async def read_diagnostic_session(self, device: EndpointDeviceRef, /) -> EndpointUnavailable:
+        return self._unavailable
+
     async def request_context_collection(self, device: EndpointDeviceRef, profile: SafeContextProfile, *, idempotency_key: OpaqueEndpointRef) -> EndpointUnavailable:
         return self._unavailable
 

@@ -1,5 +1,6 @@
 import {expect,test,type Page} from "playwright/test";
 import {installEndpointToolsFixture} from "./fixtures/endpoint-tools";
+import type {ModuleOperationStepV1} from "../src/features/endpoint-tools/endpoint-module-types.generated";
 async function login(page:Page) {
  const ticket = "/app/tickets/ticket-1?advanced=1";
  await page.goto("/app/login?next=" + encodeURIComponent(ticket));
@@ -16,6 +17,169 @@ async function openTools(page:Page) {
  const inspector=page.getByTestId("support-inspector-panel");if(!await inspector.isVisible())await page.getByRole("button",{name:"Inspector",exact:true}).click();
  await page.getByRole("button",{name:"Инструменты",exact:true}).click();await page.getByRole("tab",{name:"Диагностика",exact:true}).click();await expect(page.getByRole("heading",{name:"Инструменты Endpoint"})).toBeVisible();
 }
+test("operator can reopen application timing from the ticket history", async ({ page }) => {
+  const {catalog, runs} = await installEndpointToolsFixture(page);
+  const collected = "2026-12-04T10:10:00Z";
+  const common = {
+    schema_version: "endpoint_tool_run_v1", ticket_id: "ticket-1", device_ref: catalog.device_ref!,
+    kind: "module", version: "1.0.1", profile: null, inputs: {}, status: "succeeded", remote_ref: null,
+    created_at: collected, error_code: null, safe_result: null, batch_id: "application-timing",
+  } as const;
+  const process = {...common, run_id: "process", module_key: "process.presence.check", inputs: {name: "example.exe"}};
+  const application = {...common, run_id: "application", module_key: "diagnostics.application.events"};
+  const record = (run: typeof process | typeof application, step: ModuleOperationStepV1) => {
+    runs.set(run.run_id, {...run, safe_result: {
+      schema_version: "endpoint_module_operation_v1", operation_id: run.run_id, device_id: run.device_ref,
+      module_key: run.module_key, version: run.version, status: "succeeded", created_at: collected,
+      deadline_at: collected, expected_step_count: 1, steps: [step],
+    }});
+  };
+  record(process, {sequence: 0, capability: "process.find", status: "succeeded", safe_result: {
+    schema_version: "process_find_result_v1", status: "succeeded", collected_at: collected,
+    present: false, process_count: 0, matches: [],
+  }});
+  record(application, {sequence: 0, capability: "eventlog.metadata", status: "succeeded", safe_result: {
+    schema_version: "eventlog_metadata_result_v1", status: "succeeded", collected_at: collected,
+    source: "windows_event_log", profile: "application", completeness: "complete", event_count: 1,
+    events: [{provider: "Application Error", event_id: 1000, timestamp: "2026-12-04T10:00:00Z",
+      severity: "error", message_code: "event_1000"}],
+  }});
+  await page.route("**/endpoint-tools/module-batches/application-timing", route => route.fulfill({json: {
+    status: "success",
+    data: {schema_version: "endpoint_tool_module_batch_v1", ticket_id: "ticket-1", batch_id: "application-timing",
+      status: "succeeded", runs: [process, application]},
+  }}));
+  const verifyTiming = async () => {
+    await openTools(page);
+    await page.getByText("История запусков", {exact: true}).click();
+    await page.getByRole("button", {name: /^process\.presence\.check/}).click();
+    const comparison = page.getByRole("region", {name: "Сопоставление по времени"});
+    await expect(comparison.getByText(/Заявка зарегистрирована/)).toBeVisible();
+    await expect(comparison.getByText("За 10 мин до поиска процесса · example.exe")).toBeVisible();
+    await expect(comparison.getByText(/Причина сбоя требует отдельной проверки/)).toBeVisible();
+  };
+  await login(page);
+  await verifyTiming();
+  await page.reload();
+  await verifyTiming();
+});
+
+test("operator can read the original age of each resource sample after reload", async ({ page }) => {
+  const {catalog, runs} = await installEndpointToolsFixture(page);
+  const older = new Date(Date.now() - 430_000).toISOString();
+  const newer = new Date(Date.now() - 190_000).toISOString();
+  const sample = {
+    schema_version: "system_resource_snapshot_result_v1", status: "succeeded", collected_at: older,
+    cpu_percent: 8, memory_available_bytes: 4096, system_drive_free_bytes: 8192,
+  } as const;
+  const recipe = "diagnostics.resources.series";
+  runs.set("resources", {
+    schema_version: "endpoint_tool_run_v1", run_id: "resources", ticket_id: "ticket-1",
+    device_ref: catalog.device_ref!, kind: "module", module_key: recipe, version: "1.0.0", profile: null,
+    inputs: {}, status: "succeeded", remote_ref: "operation", created_at: older, batch_id: null, error_code: null,
+    safe_result: {
+      schema_version: "endpoint_module_operation_v1", operation_id: "operation", device_id: catalog.device_ref!,
+      module_key: recipe, version: "1.0.0", status: "succeeded", created_at: older, deadline_at: newer,
+      expected_step_count: 1, steps: [{sequence: 0, capability: "system.resource_series", status: "succeeded",
+        safe_result: {schema_version: "system_resource_series_result_v1", status: "succeeded", completeness: "complete",
+          collected_at: newer, samples: [sample, {...sample, collected_at: newer}]}}],
+    },
+  });
+  const verifyAges = async () => {
+    await openTools(page);
+    await page.getByText("История запусков", {exact: true}).click();
+    await page.getByRole("button", {name: /^diagnostics\.resources\.series/}).click();
+    const result = page.getByRole("region", {name: "Выбранный результат"});
+    await expect(result.getByText("7 минут назад", {exact: true})).toBeVisible();
+    await expect(result.getByText("3 минуты назад", {exact: true})).toBeVisible();
+  };
+  await login(page);
+  await verifyAges();
+  await page.reload();
+  await verifyAges();
+});
+
+test("operator can distinguish an incomplete process scan after a reload", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("response", response => {
+    const path = new URL(response.url()).pathname;
+    if (response.status() >= 400 && path.includes("/endpoint-tools")) errors.push(`${response.status()} ${path}`);
+  });
+  const fixture = await installEndpointToolsFixture(page);
+  const collectedAt = "2026-12-03T10:00:00Z";
+  const moduleKey = "process.presence.check";
+  const deviceId = fixture.catalog.device_ref!;
+  fixture.runs.set("process-check", {
+    schema_version: "endpoint_tool_run_v1", run_id: "process-check", ticket_id: "ticket-1",
+    device_ref: deviceId, kind: "module", module_key: moduleKey, version: "1.0.0", profile: null,
+    inputs: { name: "example.exe" }, status: "failed", remote_ref: "process-operation", error_code: null,
+    created_at: collectedAt, batch_id: null, attached_steps: [],
+    safe_result: {
+      schema_version: "endpoint_module_operation_v1", operation_id: "process-operation", device_id: deviceId,
+      module_key: moduleKey, version: "1.0.0", status: "failed", created_at: collectedAt,
+      deadline_at: collectedAt, expected_step_count: 1, steps: [{
+        sequence: 0, capability: "process.find", status: "failed", safe_result: {
+          schema_version: "process_find_result_v1", status: "failed", present: true, process_count: 1,
+          error_code: "process_find_timed_out", collected_at: collectedAt,
+          matches: [{ pid: 123, name: "example.exe", state: "running" }],
+        },
+      }],
+    },
+  });
+  await login(page);
+  await openTools(page);
+  const inspectResult = async () => {
+    await page.getByText("История запусков", { exact: true }).click();
+    await page.getByRole("button", { name: /process\.presence\.check/ }).click();
+    const details = page.getByRole("region", { name: "Выбранный результат" });
+    await expect(details.getByText("Не удалось установить", { exact: true })).toBeVisible();
+    await expect(details.getByText("Не менее 1", { exact: true })).toBeVisible();
+    await expect(details.getByText("Истекло время поиска процессов", { exact: true })).toBeVisible();
+    await expect(details.getByText(/Собрано:/)).toBeVisible();
+  };
+  await inspectResult();
+  await page.reload();
+  await openTools(page);
+  await inspectResult();
+  expect(errors).toEqual([]);
+});
+
+test("an independent recipe failure preserves successful evidence in the group", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const fixture = await installEndpointToolsFixture(page);
+  await login(page);
+  await openTools(page);
+  await page.getByRole("combobox", { name: "Инструмент Endpoint" }).selectOption("helpdesk.dns:1.0.0");
+  const target = page.getByLabel(/Адрес или имя/);
+  const group = page.getByRole("region", { name: "Группа проверок" });
+  await target.fill("group-fails.example.test");
+  await page.getByRole("button", { name: "Добавить в группу" }).click();
+  await expect(group.getByRole("button", { name: "Запустить группу (1)" })).toBeDisabled();
+  await target.fill("group-succeeds.example.test");
+  await page.getByRole("button", { name: "Добавить в группу" }).click();
+  await group.getByRole("button", { name: "Запустить группу (2)" }).click();
+  await expect(group.getByRole("status")).toHaveText("Частичный результат");
+  await expect(group.getByRole("button", { name: /group-fails\.example\.test.*Ошибка/ })).toBeVisible();
+  expect(fixture.receipts[0].recipes).toEqual([
+    { module_key: "helpdesk.dns", version: "1.0.0", inputs: { target: "group-fails.example.test" } },
+    { module_key: "helpdesk.dns", version: "1.0.0", inputs: { target: "group-succeeds.example.test" } },
+  ]);
+  const successfulChild = group.getByRole("button", { name: /group-succeeds\.example\.test/ });
+  await successfulChild.click();
+  const result = page.getByRole("region", { name: "Выбранный результат" });
+  await expect(result.getByText(/203\.0\.113\.7/)).toBeVisible();
+  await result.getByRole("button", { name: "Приложить к паспорту", exact: true }).click();
+  await expect(result.getByRole("button", { name: "В паспорте", exact: true })).toBeDisabled();
+  await page.reload();
+  await openTools(page);
+  await page.getByText("История запусков", { exact: true }).click();
+  await page.getByRole("button", { name: /helpdesk\.dns ·/ }).first().click();
+  await expect(group.getByRole("status")).toHaveText("Частичный результат");
+  await successfulChild.click();
+  await expect(result.getByRole("button", { name: "В паспорте", exact: true })).toBeDisabled();
+});
+
 test("operator can read the automatic display inventory result", async ({ page }, info) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

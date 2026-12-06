@@ -19,6 +19,7 @@ from app.db.models import (
     Ticket,
     TicketApproval,
 )
+from observer.endpoint_delivery import read_endpoint_deliveries
 from observer.redaction import redact_observer_payload
 from observer.service import ObserverOverlayService, TraceOverlayFilters
 
@@ -578,21 +579,28 @@ async def observer_debug_bundle_v2(session: AsyncSession, filters: ObserverDebug
     )
     ticket_context = await _load_ticket_context(session, ticket_id) if ticket_id else None
     device_context = await _load_device_context(session, device_id) if device_id else None
+    endpoint_deliveries = await read_endpoint_deliveries(
+        session, ticket_id=filters.ticket_id, trace_id=filters.trace_id,
+        operation_id=filters.operation_id, device_id=filters.device_id, limit=limit,
+    )
+    has_delivery_links = bool(endpoint_deliveries and endpoint_deliveries["items"])
     error_occurrences = primary_detail.get("error_occurrences", []) if primary_detail else []
-    status = "ok" if primary_detail else ("partial" if related_traces or locator else "error")
+    status = "ok" if primary_detail else ("partial" if related_traces or locator or has_delivery_links else "error")
     if status == "error":
         primary_diagnosis = "No observer trace context found for the provided filters."
     elif error_occurrences:
         primary_diagnosis = "Primary trace contains error occurrences; inspect matching signatures before retry."
     elif related_traces:
         primary_diagnosis = "Observer traces found; inspect primary trace and related traces."
+    elif has_delivery_links:
+        primary_diagnosis = "Helpdesk run links found; inspect retained Endpoint delivery observations."
     else:
         primary_diagnosis = "Context is partial; use locator matches and DB evidence."
     payload = {
         "status": status,
         "query": filters.q,
         "filters": {key: value for key, value in asdict(filters).items() if value not in (None, False)},
-        "confidence": "fresh" if primary_detail else ("partial" if related_traces or locator else "unknown"),
+        "confidence": "fresh" if primary_detail else ("partial" if status == "partial" else "unknown"),
         "primary_diagnosis": primary_diagnosis,
         "runtime_snapshot": runtime,
         "presence_snapshot": presence,
@@ -606,6 +614,7 @@ async def observer_debug_bundle_v2(session: AsyncSession, filters: ObserverDebug
         "degradations": degradations,
         "ticket": ticket_context,
         "device": device_context,
+        "endpoint_deliveries": endpoint_deliveries,
         "agent_audit": [],
         "recent_logs": [
             {

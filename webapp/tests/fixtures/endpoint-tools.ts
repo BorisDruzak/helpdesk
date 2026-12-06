@@ -1,5 +1,5 @@
 import type {Page} from "playwright/test";
-import type {ToolBatch,ToolCatalog,ToolItem,ToolRun} from "../../src/features/endpoint-tools/types";
+import type {ModuleBatch,ModuleRecipeSelection,ToolBatch,ToolCatalog,ToolItem,ToolRun} from "../../src/features/endpoint-tools/types";
 import type {EndpointContextSnapshot} from "../../src/features/admin/endpoint-context-types";
 import {endpointDeviceId} from "./endpoint-context";
 const now="2026-10-12T10:00:00Z";
@@ -24,6 +24,7 @@ function completed(r:ToolRun):ToolRun {
 }
 export async function installEndpointToolsFixture(page:Page) {
  const runs=new Map<string,ToolRun>(); const pollCounts=new Map<string,number>(); const receipts:Array<Record<string,unknown>>=[];const attached=new Set<string>();let batch:ToolBatch|null=null;let batchReads=0;
+ const moduleBatches = new Map<string, {batch: ModuleBatch; reads: number}>();
  await page.route("**/api/web/notifications/unread_count",route=>route.fulfill({json:{status:"ok",unread_count:0}}));
  await page.route("**/api/web/support/tickets/*/timeline?*",route=>route.fulfill({json:{status:"success",data:{ticket_id:"ticket-1",filter:"all",items:[]}}}));
  await page.route("**/api/web/support/tickets/*/read",route=>route.fulfill({json:{status:"success",data:{ticket_id:"ticket-1",last_read_event_id:1}}}));
@@ -43,6 +44,33 @@ export async function installEndpointToolsFixture(page:Page) {
   else if(path.includes("/runs/")){
    const id=path.split("/").at(-1)!;const current=runs.get(id)!;const count=(pollCounts.get(id)??0)+1;pollCounts.set(id,count);
    data=current.status==="queued"&&count>1?completed(current):current;if(count>1)runs.set(id,data as ToolRun);
+  } else if (path.endsWith("/module-batches") && request.method() === "POST") {
+   const body = request.postDataJSON();
+   receipts.push(body);
+   const id = crypto.randomUUID();
+   const children = (body.recipes as ModuleRecipeSelection[]).map(recipe => {
+    const child = {...run(crypto.randomUUID(), {...recipe.inputs}, recipe.module_key), version: recipe.version, batch_id: id};
+    runs.set(child.run_id, child);
+    return child;
+   });
+   const created: ModuleBatch = {schema_version: "endpoint_tool_module_batch_v1", batch_id: id,
+    ticket_id: "ticket-1", status: "running", runs: children};
+   moduleBatches.set(id, {batch: created, reads: 0});
+   data = created;
+  } else if (path.includes("/module-batches/")) {
+   const stored = moduleBatches.get(path.split("/").at(-1)!);
+   if (!stored) {
+    await route.fulfill({status: 404, json: {status: "error", error_code: "endpoint_batch_not_found"}});
+    return;
+   }
+   if (++stored.reads === 2) {
+    const results = stored.batch.runs.map((child, index) => index > 0 ? completed(child)
+      : {...child, status: "failed" as const, error_code: "endpoint_result_expired"});
+    for (const result of results) runs.set(result.run_id, result);
+    stored.batch = {...stored.batch, status: "partial",
+     runs: results.map(child => ({...child, safe_result: null, delivery_snapshot: null}))};
+   }
+   data = stored.batch;
   } else if(path.endsWith("/collections")&&request.method()==="POST"){
    const id=crypto.randomUUID();batch={schema_version:"endpoint_tool_batch_v1",batch_id:id,ticket_id:"ticket-1",status:"running",runs:catalog.profiles.map((profile,i)=>({...run(crypto.randomUUID(),{}),kind:i===5?"diagnostic":"context_collection",module_key:null,version:null,profile:i===5?null:profile,batch_id:id,status:"queued"}))};data=batch;
   } else if(path.includes("/collections/")){

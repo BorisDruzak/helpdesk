@@ -1,11 +1,39 @@
-import { render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import type { PeripheralSummaryResultV1 } from "./endpoint-module-types.generated";
 import { EndpointToolResult, primitiveFacts } from "./tool-result";
 import type { ToolRun } from "./types";
 
 const collectedAt = "2026-12-04T08:00:00Z";
+
+it("keeps a failed process scan distinct from a confirmed absence", () => {
+  const observation = {
+    schema_version: "process_find_result_v1",
+    present: false,
+    process_count: 0,
+    collected_at: collectedAt,
+  } as const;
+
+  expect(primitiveFacts({ ...observation, status: "failed", error_code: "process_find_timed_out" }))
+    .toContainEqual(["Найден", "Не удалось установить"]);
+  expect(primitiveFacts({ ...observation, status: "succeeded" }))
+    .toContainEqual(["Найден", "Нет"]);
+});
+
+it("shows the observations retained by an incomplete process scan", () => {
+  const facts = primitiveFacts({
+    schema_version: "process_find_result_v1", status: "failed", present: true, process_count: 2,
+    error_code: "process_find_timed_out", collected_at: collectedAt,
+    matches: [{pid: 123, name: "example.exe", state: "running"}],
+  });
+
+  expect(facts).toContainEqual(["Найден", "Не удалось установить"]);
+  expect(facts).toContainEqual(["Совпадений", "Не менее 2"]);
+  expect(facts).toContainEqual(["Полнота поиска", "Частичные данные"]);
+  expect(facts).toContainEqual(["Причина", "Истекло время поиска процессов"]);
+  expect(facts.some(([label]) => label === "example.exe · PID 123")).toBe(true);
+});
 
 it("shows the verified TLS handshake and the observed HTTP response", () => {
   expect(primitiveFacts({
@@ -82,6 +110,39 @@ const run: ToolRun = {
     }],
   },
 };
+
+it("updates the age of each resource observation from its own collection time", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-04T08:06:00Z"));
+  try {
+    const snapshot = {
+      schema_version: "system_resource_snapshot_result_v1", status: "succeeded", collected_at: collectedAt,
+      cpu_percent: 5, memory_available_bytes: 4096, system_drive_free_bytes: 8192,
+    } as const;
+    render(<EndpointToolResult run={{
+      ...run, module_key: "diagnostics.resources.series", delivery_snapshot: null,
+      safe_result: {
+        schema_version: "endpoint_module_operation_v1", operation_id: "operation", device_id: "device",
+        module_key: "diagnostics.resources.series", version: "1.0.0", status: "succeeded",
+        created_at: collectedAt, deadline_at: now, expected_step_count: 1,
+        steps: [{sequence: 0, capability: "system.resource_series", status: "succeeded", safe_result: {
+          schema_version: "system_resource_series_result_v1", status: "succeeded", completeness: "complete",
+          collected_at: "2026-12-04T08:05:00Z",
+          samples: [snapshot, {...snapshot, collected_at: "2026-12-04T08:05:00Z"}],
+        }}],
+      },
+    }}/>);
+    expect(screen.getByText("6 минут назад")).toBeVisible();
+    expect(screen.getByText("1 минуту назад")).toBeVisible();
+
+    act(() => vi.advanceTimersByTime(60_000));
+
+    expect(screen.getByText("7 минут назад")).toBeVisible();
+    expect(screen.getByText("2 минуты назад")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("shows the received delivery timings and the observed failure independently", () => {
   render(<EndpointToolResult run={run}/>);

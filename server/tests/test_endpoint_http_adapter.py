@@ -173,6 +173,10 @@ async def test_presence_scope_denial_without_correlation_echo_is_forbidden():
     [
         (),
         (("dns.resolve", "dns_resolve_parameters_v1"),),
+        (("network.service_path", "network_service_path_parameters_v1"),),
+        (("system.resource_series", "system_resource_series_parameters_v1"),),
+        (("printer.queue.inspect", "printer_queue_inspect_parameters_v1"),),
+        (("eventlog.metadata", "eventlog_metadata_parameters_v1"),),
         (
             ("network.service_path", "network_service_path_parameters_v1"),
             ("system.resource_series", "system_resource_series_parameters_v1"),
@@ -180,7 +184,7 @@ async def test_presence_scope_denial_without_correlation_echo_is_forbidden():
             ("eventlog.metadata", "eventlog_metadata_parameters_v1"),
         ),
     ],
-    ids=("diagnostic-only", "dns", "windows-native"),
+    ids=("diagnostic-only", "dns", "service-path", "resource-series", "printer-queue", "event-metadata", "windows-native"),
 )
 @pytest.mark.parametrize("invalid_field", [None, "capability", "risk", "parameter_schema_version", "consent_required", "transport", "unexpected"])
 async def test_adapter_reads_exact_capabilities_projection(

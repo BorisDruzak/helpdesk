@@ -988,8 +988,10 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   tickets; unknown provider state never falls back to Helpdesk transport presence.
   The HTTP adapter projects only `context.diagnostic.collect`
   into Helpdesk; its read-only risk, consent and parameter schema remain exact.
-  Published Windows native capability descriptors are validated in the same
-  response and never authorize additional Helpdesk operations.
+  Published Windows native capability descriptors, including network path,
+  resource series, printer queue inspection and event metadata, are validated
+  alongside the collection capability. Other published descriptors never
+  authorize additional Helpdesk operations.
 - `server/app/repos/` persists ticket, operation and Endpoint facade state.
 - `server/tests/test_endpoint_operation_persistence.py` checks PostgreSQL
   rollback before remote dispatch and persisted-key replay after a simulated
@@ -1148,7 +1150,8 @@ is absent from these current device-navigation descriptions.
 # Ticket UI and profile/SLA projections
 
 Endpoint tools: `app/services/endpoint_tool_run_service.py` admits fresh published
-recipes and atomically persists six-profile batches. `endpoint_tool_reconciler.py`
+recipes and persists independent module groups beside six-profile batches.
+`endpoint_tool_reconciler.py`
 resumes owned runs in short claim/commit transactions, separate from the legacy
 diagnostic worker. Both runners are composed/stopped in `server.py`; the UI flag
 does not interrupt active intents. See `ENDPOINT_TOOLS_WORKSPACE.md`.
@@ -1160,6 +1163,19 @@ Endpoint. The generated DTOs and `endpoint-tools/tool-result.tsx` preserve TLS,
 HTTP status, device class and counts through the ticket result view.
 The same ticket flow accepts fixed service-path destinations, resource samples,
 printer queue facts and event metadata from the linked Endpoint contract.
+Resource cards show observation age from the saved collection time. Each
+sample in a series retains its own timestamp, and the age refreshes in the
+open card without requesting another collection.
+For a completed group with process and application-event checks,
+`endpoint-tools/application-timing.tsx` reads the existing authorized run
+details and compares event times with ticket registration and process
+collection. The panel preserves an incomplete search as unknown and treats
+the time difference as an observation.
+`endpoint_adapter/context_http.py` reads Gateway presence and session facts for
+the confirmed device. The device/agent panel shows service, interactive session
+and Browser Sensor observations with their own sources and collection times.
+`observer/endpoint_delivery.py` correlates exact ticket or trace locators with
+owned Helpdesk runs, Endpoint operations and commands in retained safe snapshots.
 The reconciler saves the latest matching Endpoint delivery snapshot and
 exposes it in the authorized run detail and selected passport evidence.
 `webapp/tests/endpoint-tools.spec.ts` covers fixture browser races, partial batches,

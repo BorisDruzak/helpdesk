@@ -1,4 +1,5 @@
 import type { EndpointDeviceContext, RegistryDeviceOverlay } from "../admin/endpoint-context-types";
+import type { EndpointDiagnosticSessionV1 } from "../endpoint-tools/endpoint-module-types.generated";
 import { clearEndpointRunKey, pendingEndpointRunKey } from "../diagnostics/endpoint-run-intent";
 
 export type SupportBootstrapPayload = {
@@ -1097,6 +1098,7 @@ export type SupportTicketInventoryContext = {
   error_code: string | null;
   context: EndpointDeviceContext | null;
   registry: RegistryDeviceOverlay | null;
+  diagnostic_session?: EndpointDiagnosticSessionV1 | null;
 };
 
 export type SupportTicketWorkspacePayload = {

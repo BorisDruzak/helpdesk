@@ -1,8 +1,9 @@
 import { ENDPOINT_CONSOLE_URL } from "../../../features/admin/endpoint-console";
+import { EndpointAgentContext } from "../../../features/endpoint-tools/ticket-context-panel";
 import { OperatorInventoryDevices } from "../../../features/inventory/operator-inventory-devices";
 import type { SupportTicketDetailPayload, SupportTicketInventoryContext } from "../../../features/queues/api";
 import type { SupportWorkspaceContext } from "../../../features/queues/support-workspace-model";
-import { RegistryContext, contextDate } from "../../../features/admin/endpoint-context-view";
+import { RegistryContext } from "../../../features/admin/endpoint-context-view";
 import { ContextSnapshotContent } from "../../../features/admin/endpoint-profile-content";
 
 type TicketDeviceAgentPanelProps = {
@@ -16,21 +17,19 @@ export function TicketDeviceAgentPanel({ ticketId, inventoryContext, deviceConte
   const context = inventoryContext?.context;
   const inventory = context?.snapshots.find((snapshot) => snapshot.profile === "inventory_v1");
   const device = context?.device;
-  const hasDevice = Boolean(device || deviceSnapshot?.device_id || deviceContext?.id);
-  const connection = device ? (device.retired_at ? "Устройство выведено из эксплуатации" : device.online ? "В сети" : "Не в сети")
-    : deviceSnapshot?.connection_state === "unknown" || !hasDevice ? "Неизвестно" : (deviceSnapshot?.online ?? deviceContext?.online) ? "В сети" : "Не в сети";
+  const displayName = device?.display_name ?? deviceSnapshot?.hostname ?? deviceContext?.hostname;
+  const diagnostic = inventoryContext?.diagnostic_session;
+  const historicalVersion = device && device.id === deviceSnapshot?.device_id && deviceSnapshot.agent_version && deviceSnapshot.last_seen_at
+    ? { version: deviceSnapshot.agent_version, observedAt: deviceSnapshot.last_seen_at } : null;
+  const hasDevice = Boolean(device || deviceSnapshot?.device_id || deviceContext?.id || diagnostic);
   const missingContext = inventoryContext?.status === "unmapped" ? "Нет подтверждённой привязки Endpoint"
     : inventoryContext?.status === "unavailable" ? "Контекст устройства временно недоступен"
     : !hasDevice ? "Устройство не указано. Обращение можно обработать без агента." : "Подробный контекст устройства пока не получен";
   return <section className="rounded-xl border border-white/10 p-4">
     <h3 className="text-base font-semibold">Устройство и агент</h3>
-    {hasDevice ? <p className="mt-2 font-semibold">{device?.display_name ?? deviceSnapshot?.hostname ?? deviceContext?.hostname}</p> : null}
-    <dl className="mt-3 grid gap-2 text-sm">
-      <div><dt className="text-xs text-slate-500">Соединение</dt><dd>{connection}</dd></div>
-      <div><dt className="text-xs text-slate-500">Последняя связь</dt><dd>{contextDate(device?.last_seen_at ?? deviceSnapshot?.last_seen_at)}</dd></div>
-      <div><dt className="text-xs text-slate-500">Версия агента</dt><dd>{deviceSnapshot?.agent_version || "Нет данных"}</dd></div>
-      <div><dt className="text-xs text-slate-500">Версия загрузчика</dt><dd>Нет данных</dd></div>
-    </dl>
+    {displayName ? <p className="mt-2 font-semibold">{displayName}</p> : null}
+    {device?.retired_at ? <p className="mt-2 text-sm">Устройство выведено из эксплуатации</p> : null}
+    <EndpointAgentContext diagnostic={diagnostic} contextLastSeen={device?.last_seen_at} historicalVersion={historicalVersion} />
     {deviceContext?.assetId ? <details className="mt-3 text-sm"><summary className="cursor-pointer">Привязка устройства</summary><p>{deviceContext.assetTypeLabel}</p><p>{deviceContext.assetId}</p></details> : null}
     {context ? <>
       {inventory ? <details className="mt-3"><summary className="cursor-pointer text-sm font-semibold">Характеристики устройства</summary><ContextSnapshotContent snapshot={inventory} /></details> : <p className="mt-3 text-sm text-slate-500">Характеристики устройства пока не получены.</p>}

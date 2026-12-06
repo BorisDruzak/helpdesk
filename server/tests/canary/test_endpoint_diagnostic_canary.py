@@ -486,6 +486,29 @@ def test_preflight_requires_matching_windows_agent_proof() -> None:
         )
 
 
+@pytest.mark.no_db
+def test_windows_ota_preflight_keeps_core_and_msi_versions_separate() -> None:
+    manifest = _windows_manifest()
+    manifest["schema_version"] = "endpoint_diagnostic_canary_v3"
+    manifest["agent"]["package_version"] = "3.2.16"
+    manifest["agent"]["version"] = "3.2.17"
+    proof = _windows_preflight_proof()
+    proof["agent"]["version"] = "3.2.17"
+    proof["runtime"]["selector_version"] = "3.2.17"
+
+    assert validate_manifest(
+        manifest, environment="staging", apply=True, env=_apply_environment(),
+        staging_proof=_staging_proof(),
+    )["apply"] is True
+    assert run_command(
+        "preflight", manifest=manifest, apply=False, env={}, windows_preflight=proof,
+    )["windows_preflight"] == "READY"
+
+    proof["msi"]["version"] = "3.2.17"
+    with pytest.raises(CanaryManifestError, match="MSI identity"):
+        run_command("preflight", manifest=manifest, apply=False, env={}, windows_preflight=proof)
+
+
 def test_observe_returns_only_safe_summary_and_verify_requires_exactly_once_terminal_projection() -> None:
     manifest = _windows_manifest()
     calls: list[dict[str, object]] = []

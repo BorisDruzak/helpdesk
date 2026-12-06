@@ -22,7 +22,7 @@ static test profiles reset it alongside operation links. The physical migrated
 schema audit must pass before a release can proceed.
 
 The `web_api/endpoint_tool_handlers.py` BFF provides ticket-scoped catalog, run
-history/detail and six-step collection routes under
+history/detail, module batch and six-profile collection routes under
 `/api/web/support/tickets/{ticket_id}/endpoint-tools`. Existing authenticated
 ticket/queue access and permissions apply, with read access for auditors and
 execution for support/admin. Cookie mutations retain the shared same-origin CSRF
@@ -36,7 +36,11 @@ mutations bypass both caches and validate the exact published version afresh.
 Create requests require `expected_device_ref` from the displayed catalog as a
 freshness precondition. It is compared with the verified mapping before provider
 admission, and the authoritative device is checked again under the ticket lock.
-It cannot select or override a target. Forms carry intersected numeric/enum and
+The worker checks the confirmed binding again before creating a remote operation.
+Run detail, history and group status can be read using the ticket when the
+Endpoint catalog is unavailable. A retry of an already stored browser intent
+uses the original key, device, recipe versions and inputs.
+Forms carry intersected numeric/enum and
 semantic restrictions for every bound step, including plain-text software names.
 Batch session finalization locks the shared parent before aggregating child states,
 so concurrent final children cannot leave the persisted session unfinished.
@@ -71,6 +75,11 @@ command identifiers, timestamps and stage outcomes even after the result expires
 Browser intent keys survive an uncertain response
 and must be saved before dispatch; storage failure prevents the launch.
 
+An incomplete process-name scan displays an unknown outcome and a lower bound
+when matches were observed. A complete scan can confirm absence even when the
+result list has no entries. Collection time and a stable reason accompany the
+persisted observation. Unavailable process metrics leave the name scan intact.
+
 The general collection shows six independent child statuses and a partial outcome
 when only some succeed. It polls active runs every two seconds and stops on
 terminal state, logout, hidden page or unmount. Passport mutations capture the
@@ -79,10 +88,22 @@ Persisted `attached_steps` restores “В паспорте” after reload. Capt
 evidence requires `ticket.passport.manage` and remains possible when new-run
 admission is disabled; that action issues no Endpoint command.
 
+`POST .../module-batches` persists two to six individually admitted published
+recipes with exact inputs and a shared batch ID. `GET .../module-batches/{batch_id}`
+reads their stored statuses. The operator can reopen the batch from a child
+in run history and select a child to view its collection and passport evidence.
+A terminal failure in one child leaves successful sibling results available.
+
 Ticket context composition orders the requester/account projection, canonical
 Endpoint computer context, agent connection facts and collapsed Observer details.
-The Observer error summary remains visible; absent provider agent/launcher
-versions remain “Нет данных”. Registry asset identity stays a business fact and
+For a confirmed device, Helpdesk reads the closed diagnostic-session projection
+separately from inventory. Gateway presence includes last contact, observed time,
+agent version and current-session capabilities. User-session and per-browser facts
+show their own sources, observation times and stale or unavailable states.
+The provider credential requires `devices.read` and `context.read` for this read.
+During a diagnostic-session outage, dated facts from the device context and
+a matching ticket snapshot stay visible with their source labels.
+The Observer error summary remains visible. Registry asset identity stays a business fact and
 is not used to infer Endpoint technical facts. Navigation and ticket-list collapse
 are independent account/workspace preferences; hidden list controls unmount and
 selection/search remain intact. The list remains visible without a selected

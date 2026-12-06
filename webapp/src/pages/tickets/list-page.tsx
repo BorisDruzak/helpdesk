@@ -2703,7 +2703,7 @@ export function TicketListPage() {
                       ))}
                     </div>
                     {toolsWorkspaceTab === "diagnostics" ? (
-                      <DiagnosticCenterPanel ticketId={selectedTicket.id} />
+                      <DiagnosticCenterPanel ticketId={selectedTicket.id} ticketCreatedAt={workspaceQuery.data?.detail.ticket.created_at} />
                     ) : null}
                     {toolsWorkspaceTab === "quick" ? (
                       <div className="grid gap-2 md:grid-cols-2">

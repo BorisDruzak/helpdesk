@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo, TERMINAL, ToolRunProjection, remote_tool_key
+from app.services.endpoint_device_reference_service import EndpointDeviceReferenceService
 from diagnostics.catalog_endpoint_evidence import project_automatic_tool_evidence
 from playbooks.catalog_diagnostics import ACTOR_ID as CATALOG_DIAGNOSTIC_ACTOR
 from domain_ports.endpoint import (
@@ -75,12 +76,17 @@ class EndpointToolReconciler:
                      and item.collected_at <= collection.completed_at), None)
 
     async def project(self, run):
-        if getattr(run, "actor_id", None) == CATALOG_DIAGNOSTIC_ACTOR and not run.remote_ref:
-            from diagnostics.providers.catalog_diagnostics import automatic_tool_target_error
+        if not run.remote_ref:
+            if getattr(run, "actor_id", None) == CATALOG_DIAGNOSTIC_ACTOR:
+                from diagnostics.providers.catalog_diagnostics import automatic_tool_target_error
 
-            target_error = await automatic_tool_target_error(run, self.sessions)
-            if target_error:
-                return ToolRunProjection("failed", error_code=target_error)
+                target_error = await automatic_tool_target_error(run, self.sessions)
+                if target_error:
+                    return ToolRunProjection("failed", error_code=target_error)
+            else:
+                mapping = await EndpointDeviceReferenceService(self.endpoint, self.sessions).resolve_ticket(run.ticket_id)
+                if mapping.status != "resolved" or mapping.device_ref != run.device_ref:
+                    return ToolRunProjection("failed", error_code="endpoint_device_changed")
         device = EndpointDeviceRef(external_id=run.device_ref)
         request = run.request
         key = remote_tool_key(request.kind, run.run_id)
