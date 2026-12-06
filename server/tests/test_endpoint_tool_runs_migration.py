@@ -1,6 +1,10 @@
 import importlib.util
+from io import StringIO
 from pathlib import Path
+
 import pytest
+from alembic import command
+from alembic.config import Config
 
 
 @pytest.mark.no_db
@@ -27,10 +31,33 @@ def test_tool_run_upgrade_reuses_module_columns_and_preserves_existing_rows():
 
 
 @pytest.mark.no_db
+@pytest.mark.parametrize(
+    ("starting_revision", "column_additions"),
+    [("167_endpoint_tool_delivery", 0), ("170", 1), ("171_endpoint_tool_delivery", 0)],
+)
+def test_delivery_snapshot_upgrade_from_each_deployed_revision(
+    starting_revision, column_additions, monkeypatch,
+):
+    server = Path(__file__).parents[1]
+    output = StringIO()
+    config = Config(str(server / "alembic.ini"), output_buffer=output)
+    config.set_main_option("script_location", str(server / "app/db/migrations"))
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://localhost/unused_offline")
+
+    command.upgrade(config, f"{starting_revision}:head", sql=True)
+
+    sql = output.getvalue()
+    assert sql.count("ALTER TABLE endpoint_tool_runs ADD COLUMN delivery_snapshot_json") == column_additions
+    assert "DROP COLUMN delivery_snapshot_json" not in sql
+    if starting_revision != "171_endpoint_tool_delivery":
+        assert "'171_endpoint_tool_delivery'" in sql
+
+
+@pytest.mark.no_db
 def test_delivery_snapshot_migration_adds_one_nullable_column(monkeypatch):
     from unittest.mock import Mock
 
-    path = Path(__file__).parents[1] / "app/db/migrations/versions/20261205_171_endpoint_tool_delivery.py"
+    path = Path(__file__).parents[1] / "app/db/migrations/versions/20261204_167_endpoint_tool_delivery.py"
     spec = importlib.util.spec_from_file_location("delivery_snapshot_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -38,7 +65,7 @@ def test_delivery_snapshot_migration_adds_one_nullable_column(monkeypatch):
     monkeypatch.setattr(module, "op", recorder)
     module.upgrade()
     table, column = recorder.add_column.call_args.args
-    assert module.down_revision == "170"
+    assert (module.revision, module.down_revision) == ("167_endpoint_tool_delivery", "166")
     assert (table, column.name, column.nullable) == ("endpoint_tool_runs", "delivery_snapshot_json", True)
     module.downgrade()
     recorder.drop_column.assert_called_once_with("endpoint_tool_runs", "delivery_snapshot_json")
