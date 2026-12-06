@@ -58,6 +58,42 @@ async def test_context_forbidden_remains_typed_failure():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["valid", "foreign", "bad_correlation", "duplicate_browser", "extra_field"])
+async def test_diagnostic_session_requires_correlated_closed_facts_for_one_device(variant):
+    value = uuid4()
+    now = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "device_id": str(value), "observed_at": now,
+        "service_presence": {"device_id": str(uuid4() if variant == "foreign" else value), "observed_at": now,
+                             "last_seen_at": now, "state": "current", "agent_version": "3.2.298",
+                             "effective_capabilities": ["network.service_path"]},
+        "interactive": {"state": "absent", "observed_at": now},
+        "browsers": [
+            {"browser_family": family, "state": "unknown", "observed_at": None, "extension_seen_at": None}
+            for family in ("chrome", "chrome" if variant == "duplicate_browser" else "yandex")
+        ],
+    }
+    if variant == "extra_field":
+        payload["interactive"]["current_user_login"] = "excluded fixture field"
+
+    async def handler(request):
+        assert request.path == f"/api/v1/devices/{value}/diagnostic-session"
+        correlation = "mismatch" if variant == "bad_correlation" else request.headers["X-Correlation-ID"]
+        return web.json_response({"data": payload}, headers={"X-Correlation-ID": correlation})
+
+    server, adapter = await adapter_for(handler)
+    try:
+        result = await adapter.read_diagnostic_session(EndpointDeviceRef(external_id=str(value)))
+    finally:
+        await server.close()
+    if variant == "valid":
+        assert result.service_presence.agent_version == "3.2.298"
+        assert result.interactive.state == "absent"
+    else:
+        assert isinstance(result, EndpointInvalidProjection)
+
+
+@pytest.mark.asyncio
 async def test_collection_history_and_compare_use_safe_contracts():
     value, collection_id, snapshot_id, after_id = uuid4(), uuid4(), uuid4(), uuid4()
     now = datetime.now(timezone.utc).isoformat()

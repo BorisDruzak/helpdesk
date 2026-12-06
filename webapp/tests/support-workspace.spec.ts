@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "playwright/test";
-import { endpointContext, registryContext } from "./fixtures/endpoint-context";
+import { endpointContext, endpointDeviceId, registryContext } from "./fixtures/endpoint-context";
+import type { EndpointDiagnosticSessionV1 } from "../src/features/endpoint-tools/endpoint-module-types.generated";
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -17,45 +18,63 @@ async function loginSupport(page: Page) {
   await page.getByRole("button", { name: "Войти" }).click();
 }
 
-test("operator shows Endpoint presence and preserves unknown on provider outage", async ({ page }, testInfo) => {
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
-  await page.route("**/api/web/notifications/unread_count", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "ok", unread_count: 0 }) }));
-  let online = true;
-  await page.route("**/api/web/support/tickets/ticket-1/workspace*", async route => {
-    const response = await route.fetch();
-    const payload = await response.json();
-    payload.data.detail.snapshot.device.online = online;
-    payload.data.detail.snapshot.device.connection_state = online ? "online" : "unknown";
-    payload.data.detail.snapshot.device.agent_version = null;
-    payload.data.detail.snapshot.device.last_seen_at = null;
-    payload.data.inventory_context = online
-      ? { status: "available", error_code: null, context: endpointContext, registry: registryContext }
-      : { status: "unavailable", error_code: "unavailable", context: null, registry: null };
-    await route.fulfill({ response, json: payload });
+for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+  test(`operator sees Endpoint session observations and unknown on provider outage at ${viewport.width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    page.on("response", response => {
+      if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+    });
+    await page.addInitScript(() => localStorage.setItem("helpdesk-notification-intro-v1:support", "1"));
+    let healthy = true;
+    const observed = "2026-12-04T10:00:00Z";
+    const earlier = "2026-12-04T09:30:00Z";
+    const diagnostic: EndpointDiagnosticSessionV1 = {
+      device_id: endpointDeviceId, observed_at: observed,
+      service_presence: { device_id: endpointDeviceId, observed_at: observed, last_seen_at: observed,
+        state: "current", agent_version: "3.2.298", effective_capabilities: ["network.service_path"] },
+      interactive: { state: "absent", observed_at: observed },
+      browsers: [
+        { browser_family: "chrome", state: "active", observed_at: observed, extension_seen_at: observed },
+        { browser_family: "yandex", state: "unknown", observed_at: earlier, extension_seen_at: earlier, reason: "stale" },
+      ],
+    };
+    await page.route("**/api/web/support/tickets/ticket-1/workspace*", async route => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      payload.data.inventory_context = healthy
+        ? { status: "available", error_code: null, context: endpointContext, registry: registryContext, diagnostic_session: diagnostic }
+        : { status: "unavailable", error_code: "unavailable", context: null, registry: null, diagnostic_session: null };
+      await route.fulfill({ response, json: payload });
+    });
+    await loginSupport(page);
+    await page.goto("/app/tickets/ticket-1");
+    const panel = page.getByRole("heading", { name: "Устройство и агент", exact: true }).locator("..");
+    await expect(page.getByRole("button", { name: "Взять в работу", exact: true })).toBeInViewport();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText("Windows fixture", { exact: true })).toBeVisible();
+    await expect(panel.getByRole("link", { name: "Открыть Endpoint Console", exact: true })).toHaveAttribute("href", "https://endpoint.sosnadmin.local/admin");
+    await expect(panel.getByText(/Подключён · Gateway/)).toBeVisible();
+    await expect(panel.getByText("3.2.298", { exact: true })).toBeVisible();
+    await panel.getByText("Доступно 1", { exact: true }).click();
+    await expect(panel.getByText("network.service_path", { exact: true })).toBeVisible();
+    await expect(panel.getByText(/Сеанс отсутствует · session_v1/)).toBeVisible();
+    await expect(panel.getByText(/Активен · Browser Sensor/)).toBeVisible();
+    await expect(panel.getByText(/Неизвестно · Browser Sensor.*Данные устарели/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(2);
+    await page.screenshot({ path: testInfo.outputPath("operator-endpoint-session.png"), fullPage: true });
+    healthy = false;
+    await page.reload();
+    await expect(panel.getByText("Контекст устройства временно недоступен", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Неизвестно", { exact: true })).toHaveCount(2);
+    await expect(panel.getByText(/Подключён · Gateway/)).toHaveCount(0);
+    await expect(panel.getByText("3.2.298", { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("operator-endpoint-unknown.png"), fullPage: true });
+    expect(errors).toEqual([]);
   });
-  await loginSupport(page);
-  await page.goto("/app/tickets/ticket-1?advanced=1");
-  const panel = page.getByRole("heading", { name: "Устройство и агент", exact: true }).locator("..");
-  await expect(panel).toBeVisible();
-  await expect(panel.getByText("Windows fixture", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "Открыть Endpoint Console", exact: true })).toHaveAttribute("href", "https://endpoint.sosnadmin.local/admin");
-  await expect(panel.getByText("В сети", {exact:true})).toBeVisible();
-  await expect(panel.getByText("Версия агента", {exact:true})).toBeVisible();
-  await expect(panel.getByText("Версия загрузчика", {exact:true})).toBeVisible();
-  await panel.screenshot({ path: testInfo.outputPath("operator-endpoint-online-card.png") });
-  await page.screenshot({ path: testInfo.outputPath("operator-endpoint-online.png"), fullPage: true });
-  online = false;
-  await page.reload();
-  await expect(panel.getByText("Контекст устройства временно недоступен", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Неизвестно", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "Открыть Endpoint Console", exact: true })).toHaveAttribute("href", "https://endpoint.sosnadmin.local/admin");
-  await expect(panel.getByText("Не в сети", {exact:true})).toHaveCount(0);
-  await expect(panel.getByText("Нет данных", {exact:true})).toHaveCount(3);
-  await panel.screenshot({ path: testInfo.outputPath("operator-endpoint-unknown-card.png") });
-  await page.screenshot({ path: testInfo.outputPath("operator-endpoint-unknown.png"), fullPage: true });
-  expect(pageErrors).toEqual([]);
-});
+}
 
 test("operator sees unavailable reads instead of an empty healthy workspace", async ({ page }, testInfo) => {
   const pageErrors: string[] = [];

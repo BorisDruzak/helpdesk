@@ -2,6 +2,7 @@ from tickets.timer_projection import project_ticket_timer
 from tickets.queue_mode import unified_queue_enabled, UNIFIED_QUEUE_NAME
 
 import ast
+import asyncio
 from dataclasses import dataclass
 import json
 import re
@@ -4820,28 +4821,48 @@ async def _build_support_inventory_context(
     session: Any, ticket: Ticket, detail: SupportTicketDetailPayload,
     *, endpoint_port=None,
 ) -> SupportTicketInventoryContext:
+    from app.services.endpoint_device_reference_service import EndpointDeviceReferenceService
     from domain_ports.endpoint import EndpointDeviceRef
     from domain_ports.endpoint_context import EndpointDeviceContext
+    from domain_ports.endpoint_module_contracts_generated import EndpointDiagnosticSessionV1
     from registry.endpoint_device_overlay import read_registry_device_overlays
 
     external_id = getattr(ticket, "endpoint_device_ref", None)
     if not external_id:
         return SupportTicketInventoryContext(status="unmapped", error_code="ENDPOINT_DEVICE_MAPPING_MISSING")
+    diagnostic_session = None
     try:
         ref = EndpointDeviceRef(external_id=external_id)
         port = endpoint_port if endpoint_port is not None else DomainPortContainer.from_config().endpoint
-        outcome = await port.read_device_context(ref)
+        if EndpointDeviceReferenceService._validated_existing(ticket).status == "resolved":
+            async def read_diagnostic():
+                return await port.read_diagnostic_session(ref)
+
+            outcome, diagnostic = await asyncio.gather(
+                port.read_device_context(ref), read_diagnostic(), return_exceptions=True,
+            )
+            if (
+                isinstance(diagnostic, EndpointDiagnosticSessionV1)
+                and str(diagnostic.device_id) == ref.external_id
+                and diagnostic.service_presence.device_id == diagnostic.device_id
+            ):
+                diagnostic_session = diagnostic
+        else:
+            outcome = await port.read_device_context(ref)
     except Exception:
         return SupportTicketInventoryContext(status="unavailable", error_code="unavailable")
     if not isinstance(outcome, EndpointDeviceContext) or str(outcome.device.id) != ref.external_id:
-        return SupportTicketInventoryContext(status="unavailable", error_code=getattr(outcome, "code", "invalid_projection"))
+        code = "unavailable" if isinstance(outcome, Exception) else getattr(outcome, "code", "invalid_projection")
+        return SupportTicketInventoryContext(status="unavailable", error_code=code, diagnostic_session=diagnostic_session)
     try:
         overlays = await read_registry_device_overlays(session, (outcome.device.id,))
         business = overlays[outcome.device.id]
     except SQLAlchemyError:
         from registry.endpoint_device_overlay import RegistryDeviceOverlay
         business = RegistryDeviceOverlay(status="unavailable")
-    return SupportTicketInventoryContext(status="available", context=outcome, registry=business)
+    return SupportTicketInventoryContext(
+        status="available", context=outcome, registry=business, diagnostic_session=diagnostic_session,
+    )
 
 
 @require_auth("admin", "support", "manager")

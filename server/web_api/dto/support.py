@@ -1,4 +1,5 @@
 from domain_ports.endpoint_context import EndpointDeviceContext
+from domain_ports.endpoint_module_contracts_generated import EndpointDiagnosticSessionV1
 from registry.endpoint_device_overlay import RegistryDeviceOverlay
 from typing import Any, Literal
 
@@ -1486,6 +1487,7 @@ class SupportTicketInventoryContext(BaseModel):
     error_code: str | None = None
     context: EndpointDeviceContext | None = None
     registry: RegistryDeviceOverlay | None = None
+    diagnostic_session: EndpointDiagnosticSessionV1 | None = None
 
 
 class SupportTicketWorkspacePayload(BaseModel):

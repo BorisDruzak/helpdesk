@@ -13,6 +13,7 @@ try:
         EndpointCollectionDetails, EndpointContextHistory, EndpointContextComparison,
         SAFE_CONTEXT_PROFILES, SafeContextProfile, HistoryContextProfile,
     )
+    from domain_ports.endpoint_module_contracts_generated import EndpointDiagnosticSessionV1
 except ModuleNotFoundError as exc:
     if exc.name not in {"domain_ports", "domain_ports.endpoint", "domain_ports.endpoint_context"}:
         raise
@@ -22,6 +23,7 @@ except ModuleNotFoundError as exc:
         EndpointCollectionDetails, EndpointContextHistory, EndpointContextComparison,
         SAFE_CONTEXT_PROFILES, SafeContextProfile, HistoryContextProfile,
     )
+    from server.domain_ports.endpoint_module_contracts_generated import EndpointDiagnosticSessionV1
 
 from .wire import (DeviceFleetWireV1, DeviceContextWireV1, ContextCollectionWireV1,
     CollectionDetailsWireV1, ContextHistoryWireV1, ContextComparisonWireV1)
@@ -32,9 +34,10 @@ _ContextProjection = TypeVar("_ContextProjection", bound=BaseModel)
 class EndpointContextHttpMixin:
     async def _context_projection(self, method: str, path: str, model: type[_ContextProjection],
         *, body: Mapping[str, object] | None = None,
-        extra_headers: Mapping[str, str] | None = None) -> _ContextProjection | EndpointFailureOutcome:
+        extra_headers: Mapping[str, str] | None = None,
+        require_correlation: bool = False) -> _ContextProjection | EndpointFailureOutcome:
         payload = await self._request(method, path, expected_statuses=frozenset({200, 201} if method == "POST" else {200}),
-            context_contract=True, body=body, extra_headers=extra_headers)
+            context_contract=not require_correlation, bounded_response=require_correlation, body=body, extra_headers=extra_headers)
         if not isinstance(payload, Mapping):
             return payload
         try:
@@ -57,6 +60,18 @@ class EndpointContextHttpMixin:
     async def read_device_context(self, device: EndpointDeviceRef) -> EndpointDeviceContext | EndpointFailureOutcome:
         result = await self._context_projection("GET", f"/api/v1/devices/{quote(device.external_id, safe='')}/context", DeviceContextWireV1)
         if isinstance(result, EndpointDeviceContext) and str(result.device.id) != device.external_id:
+            return EndpointInvalidProjection()
+        return result
+
+    async def read_diagnostic_session(self, device: EndpointDeviceRef, /) -> EndpointDiagnosticSessionV1 | EndpointFailureOutcome:
+        result = await self._context_projection(
+            "GET", f"/api/v1/devices/{quote(device.external_id, safe='')}/diagnostic-session",
+            EndpointDiagnosticSessionV1, require_correlation=True,
+        )
+        if isinstance(result, EndpointDiagnosticSessionV1) and (
+            str(result.device_id) != device.external_id or result.service_presence.device_id != result.device_id
+            or len({browser.browser_family for browser in result.browsers}) != len(result.browsers)
+        ):
             return EndpointInvalidProjection()
         return result
 
