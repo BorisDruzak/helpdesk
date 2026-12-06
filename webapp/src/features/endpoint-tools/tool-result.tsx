@@ -38,6 +38,13 @@ const resultReasons: Readonly<Record<string, string>> = {
   http_failed: "Ошибка HTTP",
   dependency_failed: "Предыдущий этап завершился сбоем",
   resource_series_unavailable: "Замеры ресурсов недоступны",
+  process_find_failed: "Ошибка поиска процессов",
+  process_find_access_denied: "Доступ к списку процессов запрещён",
+  process_find_timed_out: "Истекло время поиска процессов",
+  process_find_name_unavailable: "Не удалось прочитать имя одного или нескольких процессов",
+  process_find_metrics_unavailable: "Часть метрик процессов недоступна",
+  process_find_metrics_access_denied: "Доступ к метрикам процесса запрещён",
+  process_find_metrics_timed_out: "Истекло время сбора метрик процессов",
   print_service_unavailable: "Служба печати недоступна",
   printer_queue_unsupported: "Очередь печати не поддерживается",
   printer_queue_access_denied: "Доступ к очереди печати запрещён",
@@ -61,14 +68,29 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
     case "service_status_result_v1":return [["Служба",fixedValue(r.service_key)],["Установлена",yes(r.installed)],["Состояние",state(r.state)],["Запуск",state(r.start_mode)]];
     case "system_resource_snapshot_result_v1":return [["Время работы, сек",r.uptime_seconds],["CPU, %",r.cpu_percent],["Память всего",bytes(r.memory_total_bytes)],["Память доступна",bytes(r.memory_available_bytes)],["Свободно на системном диске",bytes(r.system_drive_free_bytes)]];
     case "process_list_result_v1":return [["Процессов",r.process_count],...(r.processes??[]).map(p=>[`${p.name} · PID ${p.pid}`,`${state(p.state)} · CPU ${p.cpu_percent??"Нет данных"}% · ${bytes(p.memory_bytes)}`] as Fact)];
-    case "process_find_result_v1":return [["Найден",yes(r.present)],["Совпадений",r.process_count],...(r.matches??[]).map(p=>[`${p.name} · PID ${p.pid}`,`${state(p.state)} · ${bytes(p.memory_bytes)}`] as Fact)];
+    case "process_find_result_v1": {
+      const incomplete = r.status === "failed" || r.error_code === "process_find_name_unavailable";
+      const count = incomplete
+        ? r.process_count > 0 ? `Не менее ${r.process_count}` : "Не удалось установить"
+        : r.process_count;
+      const coverage = incomplete ? (r.process_count > 0 ? "partial" : "unavailable") : "complete";
+      const facts: Fact[] = [
+        ["Найден", incomplete ? "Не удалось установить" : yes(r.present)],
+        ["Совпадений", count],
+        ["Полнота поиска", completeness(coverage)],
+      ];
+      if (r.error_code) facts.push(["Причина", resultReason(r.error_code)]);
+      return [...facts, ...(r.matches ?? []).map((p): Fact => [
+        `${p.name} · PID ${p.pid}`, `${state(p.state)} · ${bytes(p.memory_bytes)}`,
+      ])];
+    }
     case "service_list_result_v1":return (r.services??[]).length?(r.services??[]).map(s=>[s.display_name,`${state(s.state)} · ${state(s.startup_type)} · Установлена: ${yes(s.installed)}`] as Fact):[["Службы","Список пуст"]];
     case "service_status_v2_result_v1":return r.service?[["Служба",r.service.display_name],["Установлена",yes(r.service.installed)],["Состояние",state(r.service.state)],["Запуск",state(r.service.startup_type)]]:[["Служба","Нет данных"]];
     case "printer_list_result_v1":return (r.printers??[]).length?(r.printers??[]).map(p=>[p.name,`${state(p.state)} · ${p.driver_name??"Нет данных о драйвере"}${p.default?" · По умолчанию":""}`] as Fact):[["Принтеры","Список пуст"]];
     case "printer_status_result_v1":return [["Принтер существует",yes(r.exists)],["Состояние",state(r.state)],["Не в сети",yes(r.offline)],["Приостановлен",yes(r.paused)],["Ошибка",yes(r.error)]];
     case "printer_queue_summary_result_v1":return [["Заданий",r.job_count],["В очереди",r.queued_count],["Печатается",r.printing_count],["Приостановлено",r.paused_count],["С ошибкой",r.error_count],["Самое старое задание, сек",r.oldest_job_age_seconds]];
     case "software_list_result_v1":return (r.software??[]).length?(r.software??[]).map(s=>[s.name,`${s.version??"Нет версии"} · ${s.publisher??"Издатель не указан"}`] as Fact):[["Программы","Список пуст"]];
-    case "software_find_result_v1":return [["Программа найдена",yes(r.present)],...(r.matches??[]).map(s=>[s.name,`${s.version??"Нет версии"} · ${s.publisher??"Издатель не указан"}`] as Fact)];
+    case "software_find_result_v1":return [["Программа найдена",r.status === "failed" ? "Не удалось установить" : yes(r.present)],...(r.matches??[]).map(s=>[s.name,`${s.version??"Нет версии"} · ${s.publisher??"Издатель не указан"}`] as Fact)];
     case "peripheral_summary_result_v1": {
       const label = {
         audio: "Аудиоустройства", camera: "Видеоустройства", display: "Дисплеи",
@@ -142,6 +164,19 @@ const deliverySource = {
   windows_spooler: "Служба печати Windows", cups_ipp: "CUPS",
 } as const;
 
+const incompleteProcessSearchReasons = new Set([
+  "process_find_failed", "process_find_access_denied", "process_find_timed_out", "process_find_name_unavailable",
+]);
+
+function observedDeliveryOutcome(step: EndpointDiagnosticDeliveryV1["steps"][number]) {
+  const observation = step.observation;
+  if (!observation) return null;
+  if (step.capability === "process.find" && incompleteProcessSearchReasons.has(observation.reason ?? "")) {
+    return deliveryOutcome.unknown;
+  }
+  return deliveryOutcome[observation.outcome];
+}
+
 function ModuleDelivery({delivery, runId, historical}: {delivery: EndpointDiagnosticDeliveryV1; runId: string; historical: boolean}) {
   return <section aria-label="Доставка Endpoint" className="min-w-0 space-y-3 rounded-xl border border-border p-3">
     <h4 className="text-sm font-semibold">Доставка Endpoint</h4>
@@ -161,7 +196,7 @@ function ModuleDelivery({delivery, runId, historical}: {delivery: EndpointDiagno
         {step.collection_elapsed_ms != null && <p>Сбор на агенте: {step.collection_elapsed_ms} мс</p>}
         {step.reason && <p>{resultReason(step.reason)}</p>}
         {step.evidence_state === "expired" && <p>Срок хранения результата в Endpoint истёк</p>}
-        {step.observation && <p>{deliveryOutcome[step.observation.outcome]} · {deliverySource[step.observation.source]} · {completeness(step.observation.completeness) ?? "Полнота неизвестна"} · {date(step.observation.collected_at)}{step.observation.reason && ` · ${resultReason(step.observation.reason)}`}</p>}
+        {step.observation && <p>{observedDeliveryOutcome(step)} · {deliverySource[step.observation.source]} · {completeness(step.observation.completeness) ?? "Полнота неизвестна"} · {date(step.observation.collected_at)}{step.observation.reason && ` · ${resultReason(step.observation.reason)}`}</p>}
       </li>)}
     </ol>
   </section>;

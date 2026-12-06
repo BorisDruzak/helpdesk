@@ -7,6 +7,34 @@ import type { ToolRun } from "./types";
 
 const collectedAt = "2026-12-04T08:00:00Z";
 
+it("keeps a failed process scan distinct from a confirmed absence", () => {
+  const observation = {
+    schema_version: "process_find_result_v1",
+    present: false,
+    process_count: 0,
+    collected_at: collectedAt,
+  } as const;
+
+  expect(primitiveFacts({ ...observation, status: "failed", error_code: "process_find_timed_out" }))
+    .toContainEqual(["Найден", "Не удалось установить"]);
+  expect(primitiveFacts({ ...observation, status: "succeeded" }))
+    .toContainEqual(["Найден", "Нет"]);
+});
+
+it("shows the observations retained by an incomplete process scan", () => {
+  const facts = primitiveFacts({
+    schema_version: "process_find_result_v1", status: "failed", present: true, process_count: 2,
+    error_code: "process_find_timed_out", collected_at: collectedAt,
+    matches: [{pid: 123, name: "example.exe", state: "running"}],
+  });
+
+  expect(facts).toContainEqual(["Найден", "Не удалось установить"]);
+  expect(facts).toContainEqual(["Совпадений", "Не менее 2"]);
+  expect(facts).toContainEqual(["Полнота поиска", "Частичные данные"]);
+  expect(facts).toContainEqual(["Причина", "Истекло время поиска процессов"]);
+  expect(facts.some(([label]) => label === "example.exe · PID 123")).toBe(true);
+});
+
 it("shows the verified TLS handshake and the observed HTTP response", () => {
   expect(primitiveFacts({
     schema_version: "https_head_result_v1",
