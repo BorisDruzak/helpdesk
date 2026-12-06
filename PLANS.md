@@ -1,3 +1,28 @@
+# 2026-12-06 — Workstation diagnostics acceptance
+
+- Goal: verify and complete Windows and ALT diagnostics from the confirmed
+  device in a ticket. Keep the existing six-profile collection and the exact
+  published recipes used by the production catalog.
+- Source baselines: Endpoint `ef8ffe6955`, Helpdesk `418a1ee17`; the frozen
+  consumer schemas are checked against the accepted Endpoint OpenAPI.
+- Development: distinguish an incomplete process scan from a confirmed
+  absence. Read Windows process identities from the native snapshot and
+  collect metrics for matches only. Reuse ticket-scoped runs for independent
+  recipes and show Gateway and user-session observations in the ticket.
+- Verification: run the agent and Gateway regressions, generated-contract
+  checks, PostgreSQL replay and partial-result checks, browser tests, and
+  DEV-SCANNER. Retain the six production recipe receipts and the Windows and
+  ALT offline preflight receipts as evidence for those exact artifacts.
+- Live evidence: the confirmed Windows device in synthetic ticket `T-000007`
+  offered the six diagnostic recipes and both application-search recipes.
+  The process and software operations reached the agent. A repeated process
+  request returned the same Helpdesk run and Endpoint operation. The installed
+  process probe could not confirm absence because one process name was
+  unreadable, which the new Windows source-path regression covers.
+- Release: qualify new installed-agent artifacts and rerun the scenarios on
+  both platforms. Record delivery, data freshness, evidence attachment,
+  rollback or cleanup, and the remaining acceptance gaps before promotion.
+
 # 2026-12-03 — Helpdesk administration and management
 
 - The admin homepage shows host measurements and dependency state. Support

@@ -3,6 +3,7 @@ import hashlib
 import time
 from collections import OrderedDict
 from functools import wraps
+from uuid import UUID
 
 from aiohttp import web
 from pydantic import ValidationError
@@ -12,7 +13,7 @@ from access_control.service import can
 from app.db import get_session
 from app.db.engine import get_session_maker
 from app.db.models import Ticket,DiagnosticEvidence,TicketEvidenceItem
-from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo, ToolRunConflict
+from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo, ToolRunConflict, ToolRunDeviceChanged
 from app.services.endpoint_device_reference_service import EndpointDeviceReferenceService
 from app.services.endpoint_tool_run_service import EndpointToolRunService, ToolAdmissionError, require_projection, batch_status
 from auth.middleware import require_auth
@@ -25,6 +26,7 @@ from tickets.handlers import _get_ticket_or_response
 from web_api.dto.endpoint_tools import (
     EndpointToolRunCreateV1, EndpointToolBatchCreateV1, EndpointToolRunPayloadV1,
     EndpointToolBatchPayloadV1, EndpointToolItemV1, EndpointToolCatalogPayloadV1, EndpointToolAttachV1,
+    EndpointToolModuleBatchCreateV1, EndpointToolModuleBatchPayloadV1,
 )
 
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -45,6 +47,7 @@ def _safe(handler):
     async def wrapped(request):
         try: response=await handler(request)
         except ToolAdmissionError as error: return tool_error_response(error)
+        except ToolRunDeviceChanged: return tool_error_response(ToolAdmissionError("endpoint_device_changed",409))
         except ToolRunConflict: return tool_error_response(ToolAdmissionError("endpoint_idempotency_conflict",409))
         except PermissionError: return tool_error_response(ToolAdmissionError("endpoint_permission_denied",403))
         except (ValidationError, ValueError): return tool_error_response(ToolAdmissionError("endpoint_invalid_request",400))
@@ -211,7 +214,8 @@ async def handle_tool_runs_list(request):
 
 
 def _batch_payload(batch_id,ticket_id,runs,attached=None):
-    if len(runs)!=6: raise ToolAdmissionError("endpoint_batch_not_found",404)
+    if len(runs)!=6 or any(run.request.kind == "module" for run in runs):
+        raise ToolAdmissionError("endpoint_batch_not_found",404)
     return EndpointToolBatchPayloadV1(batch_id=batch_id,ticket_id=ticket_id,status=batch_status([r.status for r in runs]),runs=tuple(run_payload(r,attached_steps=(attached or {}).get(r.run_id,())) for r in runs))
 
 
@@ -237,6 +241,44 @@ async def handle_tool_batch_get(request):
         attached=await _attached_steps(session,runs)
     for run in runs: require_run_identity(run,ticket.ticket_id,_device(ticket).external_id)
     return _response(_batch_payload(request.match_info["run_id"],ticket.ticket_id,runs,attached))
+
+
+def _module_batch_payload(batch_id, ticket_id, runs):
+    if not 2 <= len(runs) <= 6 or any(run.request.kind != "module" for run in runs):
+        raise ToolAdmissionError("endpoint_batch_not_found", 404)
+    return EndpointToolModuleBatchPayloadV1(
+        batch_id=batch_id, ticket_id=ticket_id, status=batch_status([run.status for run in runs]),
+        runs=tuple(run_payload(run, summary=True) for run in runs),
+    )
+
+
+@require_auth("admin", "support")
+@_safe
+async def handle_tool_module_batch_create(request):
+    access, error = await _ticket_access(request, mutation=True)
+    if error is not None:
+        return error
+    ticket, actor = access
+    body = EndpointToolModuleBatchCreateV1.model_validate(await request.json())
+    batch_id, runs = await _service(request).create_module_batch(actor, ticket.ticket_id, body)
+    return _response(_module_batch_payload(batch_id, ticket.ticket_id, runs), 202)
+
+
+@require_auth("admin", "support", "auditor")
+@_safe
+async def handle_tool_module_batch_get(request):
+    access, error = await _ticket_access(request)
+    if error is not None:
+        return error
+    ticket, _actor = access
+    batch_id = str(UUID(request.match_info["batch_id"]))
+    async with get_session() as session:
+        runs = await EndpointToolRunsRepo(session).list_module_batch_runs(ticket.ticket_id, batch_id)
+    if runs:
+        device = _device(ticket)
+        for run in runs:
+            require_run_identity(run, ticket.ticket_id, device.external_id)
+    return _response(_module_batch_payload(batch_id, ticket.ticket_id, runs))
 
 
 @require_auth("admin","support")

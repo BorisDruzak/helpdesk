@@ -12,12 +12,15 @@ class _DTO(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class EndpointToolRunCreateV1(_DTO):
-    schema_version: Literal["endpoint_tool_run_create_v1"]
-    expected_device_ref: UUID
+class EndpointToolRecipeSelectionV1(_DTO):
     module_key: str = Field(min_length=3, max_length=128, pattern=r"^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,7}$")
     version: str = Field(max_length=64, pattern=r"^\d+\.\d+\.\d+$")
     inputs: dict[str, StrictStr | StrictInt] = Field(default_factory=dict, max_length=8)
+
+
+class EndpointToolRunCreateV1(EndpointToolRecipeSelectionV1):
+    schema_version: Literal["endpoint_tool_run_create_v1"]
+    expected_device_ref: UUID
     caller_key: str = Field(min_length=1, max_length=128)
 
 
@@ -25,6 +28,13 @@ class EndpointToolBatchCreateV1(_DTO):
     schema_version: Literal["endpoint_tool_batch_create_v1"]
     expected_device_ref: UUID
     caller_key: str = Field(min_length=1, max_length=128)
+
+
+class EndpointToolModuleBatchCreateV1(_DTO):
+    schema_version: Literal["endpoint_tool_module_batch_create_v1"]
+    expected_device_ref: UUID
+    caller_key: str = Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")
+    recipes: tuple[EndpointToolRecipeSelectionV1, ...] = Field(min_length=2, max_length=6)
 
 
 class EndpointToolAttachV1(_DTO):
@@ -81,3 +91,11 @@ class EndpointToolBatchPayloadV1(_DTO):
     ticket_id: str
     status: Literal["running", "succeeded", "partial", "failed"]
     runs: tuple[EndpointToolRunPayloadV1, ...] = Field(min_length=6, max_length=6)
+
+
+class EndpointToolModuleBatchPayloadV1(_DTO):
+    schema_version: Literal["endpoint_tool_module_batch_v1"] = "endpoint_tool_module_batch_v1"
+    batch_id: str
+    ticket_id: str
+    status: Literal["running", "succeeded", "partial", "failed"]
+    runs: tuple[EndpointToolRunPayloadV1, ...] = Field(min_length=2, max_length=6)

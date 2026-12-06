@@ -9,6 +9,28 @@ pytestmark = pytest.mark.no_db
 
 
 @pytest.mark.asyncio
+async def test_pending_manual_module_cannot_dispatch_after_ticket_device_changes(monkeypatch):
+    from app.services.endpoint_device_reference_service import EndpointDeviceReferenceService
+    from app.services.endpoint_tool_reconciler import EndpointToolReconciler
+
+    device = str(uuid4())
+    newer_device = str(uuid4())
+    ticket = str(uuid4())
+    resolve = AsyncMock(return_value=SimpleNamespace(status="resolved", device_ref=newer_device))
+    monkeypatch.setattr(EndpointDeviceReferenceService, "resolve_ticket", resolve)
+    modules = SimpleNamespace(create_module_operation=AsyncMock())
+    worker = EndpointToolReconciler(endpoint_port=None, modules_port=modules, session_factory=None)
+    run = SimpleNamespace(run_id=str(uuid4()), ticket_id=ticket, device_ref=device, actor_id="support",
+        request=SimpleNamespace(kind="module", module_key="test.dns", version="1.0.0", inputs={}), remote_ref=None)
+
+    projection = await worker.project(run)
+
+    resolve.assert_awaited_once_with(ticket)
+    modules.create_module_operation.assert_not_awaited()
+    assert projection.status == "failed" and projection.error_code == "endpoint_device_changed"
+
+
+@pytest.mark.asyncio
 async def test_reconcile_resume_does_not_resubmit_module():
     assert importlib.util.find_spec("app.services.endpoint_tool_reconciler") is not None
     from app.services.endpoint_tool_reconciler import EndpointToolReconciler
@@ -61,31 +83,39 @@ async def test_module_result_for_another_target_is_rejected():
 
 
 @pytest.mark.asyncio
-async def test_terminal_context_without_snapshot_remains_incomplete():
+async def test_terminal_context_without_snapshot_remains_incomplete(monkeypatch):
+    from app.services.endpoint_device_reference_service import EndpointDeviceReferenceService
     from app.services.endpoint_tool_reconciler import EndpointToolReconciler
     from domain_ports.endpoint_context import EndpointContextCollection
     from domain_ports.endpoint_tools import ToolRunRequestV1
     device = uuid4()
+    monkeypatch.setattr(EndpointDeviceReferenceService, "resolve_ticket",
+        AsyncMock(return_value=SimpleNamespace(status="resolved", device_ref=str(device))))
     collection = EndpointContextCollection(id=uuid4(), device_id=device, profile="inventory_v1", status="completed",
         requested_at=datetime.now(timezone.utc), result_received_at=None, completed_at=None, failure_code=None)
     endpoint = SimpleNamespace(request_context_collection=AsyncMock(return_value=collection))
     worker = EndpointToolReconciler(endpoint_port=endpoint, modules_port=None, session_factory=None)
-    run = SimpleNamespace(run_id=str(uuid4()), device_ref=str(device), request=ToolRunRequestV1(kind="context_collection", profile="inventory_v1"), remote_ref=None)
+    run = SimpleNamespace(run_id=str(uuid4()), ticket_id=str(uuid4()), device_ref=str(device),
+        request=ToolRunRequestV1(kind="context_collection", profile="inventory_v1"), remote_ref=None)
     result = await worker.project(run)
     assert result.status == "running" and result.remote_ref == str(collection.id) and result.safe_result is None
 
 
 @pytest.mark.asyncio
-async def test_creation_acceptance_is_not_module_completion():
+async def test_creation_acceptance_is_not_module_completion(monkeypatch):
+    from app.services.endpoint_device_reference_service import EndpointDeviceReferenceService
     from app.services.endpoint_tool_reconciler import EndpointToolReconciler
     from domain_ports.endpoint_module_contracts_generated import ModuleOperationV1
     device = uuid4()
+    monkeypatch.setattr(EndpointDeviceReferenceService, "resolve_ticket",
+        AsyncMock(return_value=SimpleNamespace(status="resolved", device_ref=str(device))))
     now = datetime.now(timezone.utc)
     result = ModuleOperationV1(schema_version="endpoint_module_operation_v1", operation_id=uuid4(), device_id=device,
         module_key="test.dns", version="1.0.0", status="succeeded", created_at=now, deadline_at=now)
     modules = SimpleNamespace(create_module_operation=AsyncMock(return_value=result))
     worker = EndpointToolReconciler(endpoint_port=None, modules_port=modules, session_factory=None)
-    run = SimpleNamespace(run_id=str(uuid4()), device_ref=str(device), request=SimpleNamespace(kind="module", module_key="test.dns", version="1.0.0", inputs={}), remote_ref=None)
+    run = SimpleNamespace(run_id=str(uuid4()), ticket_id=str(uuid4()), device_ref=str(device),
+        request=SimpleNamespace(kind="module", module_key="test.dns", version="1.0.0", inputs={}), remote_ref=None)
     projection = await worker.project(run)
     assert projection.status == "running" and projection.safe_result is None
 

@@ -16,6 +16,87 @@ async function openTools(page:Page) {
  const inspector=page.getByTestId("support-inspector-panel");if(!await inspector.isVisible())await page.getByRole("button",{name:"Inspector",exact:true}).click();
  await page.getByRole("button",{name:"Инструменты",exact:true}).click();await page.getByRole("tab",{name:"Диагностика",exact:true}).click();await expect(page.getByRole("heading",{name:"Инструменты Endpoint"})).toBeVisible();
 }
+test("operator can distinguish an incomplete process scan after a reload", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("response", response => {
+    const path = new URL(response.url()).pathname;
+    if (response.status() >= 400 && path.includes("/endpoint-tools")) errors.push(`${response.status()} ${path}`);
+  });
+  const fixture = await installEndpointToolsFixture(page);
+  const collectedAt = "2026-12-03T10:00:00Z";
+  const moduleKey = "process.presence.check";
+  const deviceId = fixture.catalog.device_ref!;
+  fixture.runs.set("process-check", {
+    schema_version: "endpoint_tool_run_v1", run_id: "process-check", ticket_id: "ticket-1",
+    device_ref: deviceId, kind: "module", module_key: moduleKey, version: "1.0.0", profile: null,
+    inputs: { name: "example.exe" }, status: "failed", remote_ref: "process-operation", error_code: null,
+    created_at: collectedAt, batch_id: null, attached_steps: [],
+    safe_result: {
+      schema_version: "endpoint_module_operation_v1", operation_id: "process-operation", device_id: deviceId,
+      module_key: moduleKey, version: "1.0.0", status: "failed", created_at: collectedAt,
+      deadline_at: collectedAt, expected_step_count: 1, steps: [{
+        sequence: 0, capability: "process.find", status: "failed", safe_result: {
+          schema_version: "process_find_result_v1", status: "failed", present: true, process_count: 1,
+          error_code: "process_find_timed_out", collected_at: collectedAt,
+          matches: [{ pid: 123, name: "example.exe", state: "running" }],
+        },
+      }],
+    },
+  });
+  await login(page);
+  await openTools(page);
+  const inspectResult = async () => {
+    await page.getByText("История запусков", { exact: true }).click();
+    await page.getByRole("button", { name: /process\.presence\.check/ }).click();
+    const details = page.getByRole("region", { name: "Выбранный результат" });
+    await expect(details.getByText("Не удалось установить", { exact: true })).toBeVisible();
+    await expect(details.getByText("Не менее 1", { exact: true })).toBeVisible();
+    await expect(details.getByText("Истекло время поиска процессов", { exact: true })).toBeVisible();
+    await expect(details.getByText(/Собрано:/)).toBeVisible();
+  };
+  await inspectResult();
+  await page.reload();
+  await openTools(page);
+  await inspectResult();
+  expect(errors).toEqual([]);
+});
+
+test("an independent recipe failure preserves successful evidence in the group", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const fixture = await installEndpointToolsFixture(page);
+  await login(page);
+  await openTools(page);
+  await page.getByRole("combobox", { name: "Инструмент Endpoint" }).selectOption("helpdesk.dns:1.0.0");
+  const target = page.getByLabel(/Адрес или имя/);
+  const group = page.getByRole("region", { name: "Группа проверок" });
+  await target.fill("group-fails.example.test");
+  await page.getByRole("button", { name: "Добавить в группу" }).click();
+  await expect(group.getByRole("button", { name: "Запустить группу (1)" })).toBeDisabled();
+  await target.fill("group-succeeds.example.test");
+  await page.getByRole("button", { name: "Добавить в группу" }).click();
+  await group.getByRole("button", { name: "Запустить группу (2)" }).click();
+  await expect(group.getByRole("status")).toHaveText("Частичный результат");
+  await expect(group.getByRole("button", { name: /group-fails\.example\.test.*Ошибка/ })).toBeVisible();
+  expect(fixture.receipts[0].recipes).toEqual([
+    { module_key: "helpdesk.dns", version: "1.0.0", inputs: { target: "group-fails.example.test" } },
+    { module_key: "helpdesk.dns", version: "1.0.0", inputs: { target: "group-succeeds.example.test" } },
+  ]);
+  const successfulChild = group.getByRole("button", { name: /group-succeeds\.example\.test/ });
+  await successfulChild.click();
+  const result = page.getByRole("region", { name: "Выбранный результат" });
+  await expect(result.getByText(/203\.0\.113\.7/)).toBeVisible();
+  await result.getByRole("button", { name: "Приложить к паспорту", exact: true }).click();
+  await expect(result.getByRole("button", { name: "В паспорте", exact: true })).toBeDisabled();
+  await page.reload();
+  await openTools(page);
+  await page.getByText("История запусков", { exact: true }).click();
+  await page.getByRole("button", { name: /helpdesk\.dns ·/ }).first().click();
+  await expect(group.getByRole("status")).toHaveText("Частичный результат");
+  await successfulChild.click();
+  await expect(result.getByRole("button", { name: "В паспорте", exact: true })).toBeDisabled();
+});
+
 test("operator can read the automatic display inventory result", async ({ page }, info) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

@@ -133,7 +133,7 @@ async def test_real_ticket_api_batch_replay_and_foreign_run_denial(test_client_l
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["module", "batch"])
+@pytest.mark.parametrize("kind", ["module", "batch", "module_batch"])
 async def test_stale_panel_device_precondition_rejects_before_durable_intent(test_client_light,test_engine,monkeypatch,kind):
     from datetime import datetime,timezone
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -151,9 +151,18 @@ async def test_stale_panel_device_precondition_rejects_before_durable_intent(tes
     modules=SimpleNamespace(list_device_modules=AsyncMock())
     endpoint=SimpleNamespace(read_device_presence=AsyncMock())
     monkeypatch.setattr(handlers,"_runtime",lambda _:(SimpleNamespace(endpoint=endpoint,endpoint_modules=modules),None))
-    body={"schema_version":"endpoint_tool_run_create_v1" if kind=="module" else "endpoint_tool_batch_create_v1","caller_key":"stale", "expected_device_ref":old}
-    if kind=="module":body.update(module_key="helpdesk.dns",version="1.0.0",inputs={"target":"example.test"})
-    path=f"/api/web/support/tickets/{ticket}/endpoint-tools/"+("runs" if kind=="module" else "collections")
+    suffix, schema = {
+        "module": ("runs", "endpoint_tool_run_create_v1"),
+        "batch": ("collections", "endpoint_tool_batch_create_v1"),
+        "module_batch": ("module-batches", "endpoint_tool_module_batch_create_v1"),
+    }[kind]
+    body = {"schema_version": schema, "caller_key": "stale", "expected_device_ref": old}
+    recipe = {"module_key": "helpdesk.dns", "version": "1.0.0", "inputs": {"target": "example.test"}}
+    if kind == "module":
+        body.update(recipe)
+    if kind == "module_batch":
+        body["recipes"] = [recipe, {**recipe, "inputs": {"target": "second.example.test"}}]
+    path = f"/api/web/support/tickets/{ticket}/endpoint-tools/{suffix}"
     response=await test_client_light.post(path,json=body,headers={"Authorization":"Bearer test-ui-admin-token"})
     assert response.status==409,await response.text()
     assert (await response.json())["error_code"]=="endpoint_device_changed"
@@ -295,6 +304,7 @@ async def test_operator_mcp_selects_device_and_reads_printer_tool_result(
                   "version": module.version, "inputs": {"printer_name": "office"}}
         started = await call("ticket_tool_run", **intent)
         assert started["status"] == "create_pending"
+        modules.list_device_modules.return_value = EndpointUnavailable()
         assert (await call("ticket_tool_run", **intent))["run_id"] == started["run_id"]
         worker = EndpointToolReconciler(endpoint_port=endpoint, modules_port=modules, session_factory=sessions)
         dispatch_at = now + timedelta(seconds=30)

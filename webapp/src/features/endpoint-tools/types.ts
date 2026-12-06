@@ -8,6 +8,12 @@ export type ToolStatus = "create_pending"|"queued"|"delivered"|"acknowledged"|"r
 export type DiagnosticResult = {readonly profile:"diagnostic_v1";readonly collected_at:string;readonly reason:"Диагностика по обращению";readonly warnings:readonly string[];readonly processes:readonly {name:string;state:string}[];readonly log_excerpt:string|null};
 export type ToolRun = { readonly schema_version:"endpoint_tool_run_v1"; readonly run_id:string; readonly ticket_id:string; readonly device_ref:string; readonly kind:"module"|"context_collection"|"diagnostic"; readonly module_key:string|null; readonly version:string|null; readonly profile:string|null; readonly inputs:Readonly<Record<string,string|number>>; readonly status:ToolStatus; readonly remote_ref:string|null; readonly safe_result:ModuleOperationDetailV1|EndpointContextSnapshot|DiagnosticResult|null; readonly error_code:string|null; readonly delivery_snapshot?:EndpointDiagnosticDeliveryV1|null; readonly created_at:string; readonly batch_id:string|null; readonly attached_steps?:readonly number[] };
 export type ToolBatch = {readonly schema_version:"endpoint_tool_batch_v1";readonly batch_id:string;readonly ticket_id:string;readonly status:"running"|"succeeded"|"partial"|"failed";readonly runs:readonly ToolRun[]};
+export type ModuleBatch = Omit<ToolBatch, "schema_version"> & {readonly schema_version: "endpoint_tool_module_batch_v1"};
+export type ModuleRecipeSelection = {
+  readonly module_key: string;
+  readonly version: string;
+  readonly inputs: Readonly<Record<string, string | number>>;
+};
 export type RunSelection = {readonly run_id:string;readonly module_key:string|null;readonly version:string|null;readonly profile:string|null};
 export const STATUS_LABELS:Record<ToolStatus,string> = {create_pending:"Ожидает отправки",queued:"В очереди Endpoint",delivered:"Доставлено агенту",acknowledged:"Принято агентом",running:"Выполняется",succeeded:"Завершено",failed:"Ошибка проверки",canceled:"Отменено",expired:"Время ожидания истекло"};
 export function activeStatus(status:ToolStatus|undefined) { return status!=null && !["succeeded","failed","canceled","expired"].includes(status); }

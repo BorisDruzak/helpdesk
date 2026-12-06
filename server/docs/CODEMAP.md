@@ -1144,7 +1144,8 @@ is absent from these current device-navigation descriptions.
 # Ticket UI and profile/SLA projections
 
 Endpoint tools: `app/services/endpoint_tool_run_service.py` admits fresh published
-recipes and atomically persists six-profile batches. `endpoint_tool_reconciler.py`
+recipes and persists independent module groups beside six-profile batches.
+`endpoint_tool_reconciler.py`
 resumes owned runs in short claim/commit transactions, separate from the legacy
 diagnostic worker. Both runners are composed/stopped in `server.py`; the UI flag
 does not interrupt active intents. See `ENDPOINT_TOOLS_WORKSPACE.md`.
@@ -1156,6 +1157,11 @@ Endpoint. The generated DTOs and `endpoint-tools/tool-result.tsx` preserve TLS,
 HTTP status, device class and counts through the ticket result view.
 The same ticket flow accepts fixed service-path destinations, resource samples,
 printer queue facts and event metadata from the linked Endpoint contract.
+`endpoint_adapter/context_http.py` reads Gateway presence and session facts for
+the confirmed device. The device/agent panel shows service, interactive session
+and Browser Sensor observations with their own sources and collection times.
+`observer/endpoint_delivery.py` correlates exact ticket or trace locators with
+owned Helpdesk runs, Endpoint operations and commands in retained safe snapshots.
 The reconciler saves the latest matching Endpoint delivery snapshot and
 exposes it in the authorized run detail and selected passport evidence.
 `webapp/tests/endpoint-tools.spec.ts` covers fixture browser races, partial batches,

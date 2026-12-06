@@ -45,3 +45,109 @@ it("keeps selected run B when an older response for A arrives",async()=>{
   await waitFor(()=>expect(screen.queryByText("a.example.test")).not.toBeInTheDocument());
   expect(screen.getByText("b.example.test")).toBeInTheDocument();
 });
+
+it("opens a persisted run while the catalog is unavailable on first load", async () => {
+  const {EndpointToolsPanel} = await import("./endpoint-tools-panel");
+  const now = "2026-12-04T10:00:00Z";
+  const run = {
+    schema_version: "endpoint_tool_run_v1", run_id: "saved", ticket_id: "ticket", device_ref: "device", kind: "module",
+    module_key: item.module_key, version: item.version, profile: null, inputs: {target: "stored.example.test"}, status: "succeeded",
+    remote_ref: "remote", error_code: null, created_at: now, batch_id: null,
+  };
+  let catalogStatus = 503;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/runs")) return response({schema_version: "endpoint_tool_run_history_v1", items: [run]});
+    if (url.endsWith("/runs/saved")) return response({...run, safe_result: null});
+    return new Response(null, {status: catalogStatus});
+  }));
+  const query = new QueryClient();
+  render(<QueryClientProvider client={query}><EndpointToolsPanel ticketId="ticket"/></QueryClientProvider>);
+  await screen.findByText(/Не удалось получить инструменты Endpoint/, {}, {timeout: 3000});
+  fireEvent.click(screen.getByText("История запусков"));
+  fireEvent.click(await screen.findByRole("button", {name: /helpdesk\.dns/}, {timeout: 3000}));
+  expect(await screen.findByText(/stored\.example\.test/, {}, {timeout: 3000})).toBeVisible();
+  expect(screen.queryByRole("button", {name: "Запустить проверку"})).not.toBeInTheDocument();
+
+  catalogStatus = 403;
+  fireEvent.click(screen.getByRole("button", {name: "Обновить"}));
+  await screen.findByText("История временно недоступна", {}, {timeout: 3000});
+  expect(screen.queryByText(/stored\.example\.test/)).not.toBeInTheDocument();
+});
+
+it("replays only the previously submitted group when catalog refresh fails", async () => {
+  const {EndpointToolsPanel} = await import("./endpoint-tools-panel");
+  const observed = "2026-12-04T10:00:00Z";
+  const requests: string[] = [];
+  let offline = false;
+  const modules = {schema_version: "endpoint_tool_catalog_v1", ticket_id: "ticket", device_ref: "device",
+    enabled: true, can_run: true, observed_at: observed, items: [item], next_cursor: null, profiles: []};
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/runs")) return response({schema_version: "endpoint_tool_run_history_v1", items: []});
+    if (url.endsWith("/module-batches") && init?.method === "POST") {
+      requests.push(String(init.body));
+      return new Response(null, {status: 503});
+    }
+    return offline ? new Response(null, {status: 503}) : response(modules);
+  }));
+  const query = new QueryClient();
+  render(<QueryClientProvider client={query}><EndpointToolsPanel ticketId="ticket"/></QueryClientProvider>);
+  fireEvent.change(await screen.findByRole("combobox", {name: "Инструмент Endpoint"}), {target: {value: "helpdesk.dns:1.0.0"}});
+  const target = screen.getByRole("textbox", {name: /Адрес или имя/});
+  const add = screen.getByRole("button", {name: "Добавить в группу"});
+  for (const host of ["first.example.test", "second.example.test"]) {
+    fireEvent.change(target, {target: {value: host}});
+    fireEvent.click(add);
+  }
+
+  const refresh = screen.getByRole("button", {name: "Обновить"});
+  offline = true;
+  fireEvent.click(refresh);
+  await screen.findByText(/Не удалось получить инструменты Endpoint/);
+  const launch = () => screen.getByRole("button", {name: "Запустить группу (2)"});
+  expect(launch()).toBeDisabled();
+  expect(add).toBeDisabled();
+  expect(screen.getByRole("button", {name: "Собрать общий контекст"})).toBeDisabled();
+  expect(requests).toHaveLength(0);
+
+  offline = false;
+  fireEvent.click(refresh);
+  await waitFor(() => expect(launch()).toBeEnabled());
+  fireEvent.click(launch());
+  await screen.findByText("Не удалось связаться с Endpoint");
+  offline = true;
+  fireEvent.click(refresh);
+  await screen.findByText(/Не удалось получить инструменты Endpoint/);
+  expect(launch()).toBeEnabled();
+  expect(screen.getByRole("button", {name: "Запустить проверку"})).toBeDisabled();
+  fireEvent.click(launch());
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]).toBe(requests[0]);
+});
+
+it("keeps distinct inputs for runs of one recipe in the same draft group", async () => {
+  const {EndpointToolsPanel} = await import("./endpoint-tools-panel");
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith("/runs")
+    ? response({schema_version: "endpoint_tool_run_history_v1", items: []})
+    : response({schema_version: "endpoint_tool_catalog_v1", ticket_id: "ticket", device_ref: "device", enabled: true,
+        can_run: true, observed_at: "2026-12-04T10:00:00Z", items: [item], next_cursor: null, profiles: []}));
+  vi.stubGlobal("fetch", fetcher);
+  const query = new QueryClient();
+  render(<QueryClientProvider client={query}><EndpointToolsPanel ticketId="ticket"/></QueryClientProvider>);
+  fireEvent.change(await screen.findByRole("combobox", {name: "Инструмент Endpoint"}), {target: {value: "helpdesk.dns:1.0.0"}});
+  const target = screen.getByRole("textbox", {name: /Адрес или имя/});
+  const add = screen.getByRole("button", {name: "Добавить в группу"});
+  fireEvent.change(target, {target: {value: "first.example.test"}});
+  fireEvent.click(add);
+  fireEvent.click(add);
+  expect(screen.getByRole("button", {name: "Запустить группу (1)"})).toBeDisabled();
+  fireEvent.change(target, {target: {value: "second.example.test"}});
+  fireEvent.click(add);
+  expect(screen.getByRole("button", {name: "Запустить группу (2)"})).toBeEnabled();
+  expect(screen.getByText("target: first.example.test")).toBeVisible();
+  expect(screen.getByText("target: second.example.test")).toBeVisible();
+  fireEvent.click(screen.getAllByRole("button", {name: "Убрать из группы: Проверка DNS"})[0]);
+  expect(screen.queryByText("target: first.example.test")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", {name: "Запустить группу (1)"})).toBeDisabled();
+});
