@@ -168,9 +168,16 @@ async def test_presence_scope_denial_without_correlation_echo_is_forbidden():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("include_other_capability", [False, True])
+@pytest.mark.parametrize("other_capability", [
+    None,
+    ("dns.resolve", "dns_resolve_parameters_v1"),
+    ("network.service_path", "network_service_path_parameters_v1"),
+    ("system.resource_series", "system_resource_series_parameters_v1"),
+    ("printer.queue.inspect", "printer_queue_inspect_parameters_v1"),
+    ("eventlog.metadata", "eventlog_metadata_parameters_v1"),
+])
 @pytest.mark.parametrize("invalid_field", [None, "capability", "risk", "parameter_schema_version", "consent_required", "transport", "unexpected"])
-async def test_adapter_reads_exact_capabilities_projection(include_other_capability: bool, invalid_field: str | None) -> None:
+async def test_adapter_reads_exact_capabilities_projection(other_capability: tuple[str, str] | None, invalid_field: str | None) -> None:
     async def capabilities(_request: web.Request) -> web.Response:
         payload = {"schema_version": "endpoint_device_capabilities_v1", "device_id": DEVICE_ID, "capabilities": [
                         {
@@ -182,13 +189,13 @@ async def test_adapter_reads_exact_capabilities_projection(include_other_capabil
                             "parameter_schema_version": "diagnostic_collection_parameters_v1",
                         }
                     ] + ([{
-                        "capability": "dns.resolve",
+                        "capability": other_capability[0],
                         "available": True,
                         "transport": "gateway_wss",
                         "risk": "safe_read",
                         "consent_required": False,
-                        "parameter_schema_version": "dns_resolve_parameters_v1",
-                    }] if include_other_capability else [])}
+                        "parameter_schema_version": other_capability[1],
+                    }] if other_capability else [])}
         if invalid_field:
             payload["capabilities"][0][invalid_field] = True if invalid_field == "consent_required" else "invalid"
         return _wire_response(payload)
