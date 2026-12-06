@@ -21,6 +21,11 @@ It exposes Observer, the Tech locator, DB health and persisted runtime snapshots
 - `helpdesk_db_health`: checks PostgreSQL reachability through project DB bootstrap with redacted error output.
 - `helpdesk_locate`: locates tickets, devices, operations and traces from DB evidence.
 - `observer_debug_bundle`: returns a bounded observer diagnostics bundle for one locator input.
+  With an exact `ticket_id` or `trace_id`, `endpoint_deliveries` lists up to 20
+  owned Endpoint tool runs. It correlates the Helpdesk run and the Endpoint
+  operation or collection with command IDs from validated delivery snapshots.
+  It reports when a delivery snapshot was unavailable or invalid and excludes
+  command inputs and raw results. Multiple exact filters must match the same run.
 - `observer_trace_list`: lists projected traces using the journal's time, status, flow, correlation and event filters. A failed read returns `OBSERVER_TRACES_UNAVAILABLE`.
 - `observer_trace_detail`: returns trace, spans, span links and error occurrences.
 - `observer_ticket_summary`: returns compact ticket-scoped observer summary.
