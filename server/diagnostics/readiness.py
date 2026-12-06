@@ -4,9 +4,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from diagnostics.capability_models import CapabilityDescriptor, CapabilityReadiness
+from diagnostics.providers.ui_vpn import CAPABILITY_ID as UI_VPN_ROUTE_CAPABILITY_ID, route_configuration
 from domain_ports.endpoint import (
     EndpointAvailability,
     EndpointCapabilitiesProjection,
+    EndpointDevicePresenceProjection,
     EndpointDeviceProjection,
     EndpointDeviceRef,
     EndpointNotFound,
@@ -33,6 +35,7 @@ class ReadinessContext:
     endpoint_execution_mode: Optional[str] = None
     endpoint_port: Any = None
     endpoint_device_ref: Optional[str] = None
+    endpoint_requires_online: bool = False
 
 
 class CapabilityReadinessService:
@@ -136,7 +139,12 @@ class CapabilityReadinessService:
                 [],
                 reason_code="ENDPOINT_TEMPORARILY_UNAVAILABLE",
             )
-        device_outcome = await context.endpoint_port.read_device(device)
+        if context.endpoint_requires_online:
+            device_outcome = await context.endpoint_port.read_device_presence(device)
+            device_projection = EndpointDevicePresenceProjection
+        else:
+            device_outcome = await context.endpoint_port.read_device(device)
+            device_projection = EndpointDeviceProjection
         if isinstance(device_outcome, EndpointUnavailable):
             return self._status(
                 capability,
@@ -145,13 +153,25 @@ class CapabilityReadinessService:
                 [],
                 reason_code="ENDPOINT_TEMPORARILY_UNAVAILABLE",
             )
-        if isinstance(device_outcome, EndpointNotFound) or not isinstance(device_outcome, EndpointDeviceProjection):
+        if isinstance(device_outcome, EndpointNotFound) or not isinstance(device_outcome, device_projection):
             return self._status(
                 capability,
                 "mapping_missing",
                 "Ticket Endpoint device mapping is missing",
                 [],
                 reason_code="ENDPOINT_DEVICE_MAPPING_MISSING",
+            )
+        if context.endpoint_requires_online and (
+            device_outcome.device != device or device_outcome.retired
+        ):
+            return self._status(
+                capability, "mapping_missing", "Проверьте привязку компьютера к заявке.", [],
+                reason_code="ENDPOINT_DEVICE_MAPPING_MISSING",
+            )
+        if isinstance(device_outcome, EndpointDevicePresenceProjection) and not device_outcome.online:
+            return self._status(
+                capability, "agent_offline", "Endpoint Agent на привязанном компьютере не в сети.", [],
+                reason_code="ENDPOINT_AGENT_OFFLINE",
             )
         capabilities = await context.endpoint_port.list_capabilities(device)
         if not isinstance(capabilities, EndpointCapabilitiesProjection):
@@ -226,6 +246,15 @@ class CapabilityReadinessService:
         capability: CapabilityDescriptor,
         context: ReadinessContext,
     ) -> CapabilityReadiness:
+        if capability.id == UI_VPN_ROUTE_CAPABILITY_ID:
+            configuration, error = route_configuration()
+            if configuration:
+                return self._status(capability, "available", None, ["run"])
+            if error == "CREDENTIALS_MISSING":
+                return self._status(capability, "credentials_missing", "Учётные данные UI_VPN недоступны.",
+                                    ["add_credentials"], reason_code=error)
+            return self._status(capability, "integration_not_configured", "Проверка маршрута UI_VPN не настроена.",
+                                ["configure_integration"], reason_code=error)
         integration_key = capability.integration_key
         configs = context.integration_configs or {}
         credentials = context.credential_keys or {}

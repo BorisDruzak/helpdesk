@@ -9,7 +9,7 @@ from tickets.web_push import load_push_config, validate_endpoint
 
 def _actor(request):
     actor = request.get("auth_context")
-    if actor is None or actor.actor_role not in {"user", "support", "admin", "auditor"} or actor.ticket_scope:
+    if actor is None or actor.actor_role not in {"user", "support", "admin", "auditor", "manager"} or actor.ticket_scope:
         raise web.HTTPForbidden()
     return actor
 

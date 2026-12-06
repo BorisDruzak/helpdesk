@@ -8,7 +8,7 @@ class UserAccountUpdate(BaseModel):
 
     user_login: str = Field(min_length=1, max_length=100)
     password: SecretStr | None = None
-    actor_role: Literal["user", "support", "admin", "auditor"]
+    actor_role: Literal["user", "support", "admin", "auditor", "manager"]
     is_active: StrictBool
     queue_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=1000)
     group_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(max_length=1000)

@@ -8,7 +8,7 @@ import pytest
 
 from app.repos.ticket_events_repo import TicketEventsRepo
 from tickets.assignment_service import TicketAssignmentError, TicketAssignmentService
-from tests.test_web_support_api import web_support_client
+from tests.test_web_support_api import web_support_client  # noqa: F401 - pytest fixture
 
 pytestmark = pytest.mark.no_db
 
@@ -68,6 +68,24 @@ async def test_retained_assignee_reactivation_checks_capacity():
     with pytest.raises(TicketAssignmentError) as exc:
         await TicketAssignmentService(repo).validate_manual_assignment(ticket, "operator", activating=True)
     assert exc.value.code == "ASSIGNEE_CAPACITY_REACHED"
+
+
+async def test_unlimited_assignment_keeps_queue_and_operator_checks(monkeypatch):
+    import tickets.assignment_service as assignment
+
+    monkeypatch.setattr(assignment, "MAX_ACTIVE_TICKETS_PER_OPERATOR", None)
+    ticket = SimpleNamespace(status="new", queue_id=1, assignee_id=None)
+    repo = SimpleNamespace(
+        is_actor_in_queue=AsyncMock(return_value=True), lock_assignee_for_update=AsyncMock(return_value=True),
+        count_active_tickets_for_assignee=AsyncMock(return_value=4),
+        list_assignable_users_with_load=AsyncMock(return_value=[{"user_login": "operator", "active_count": 4}]),
+    )
+    await TicketAssignmentService(repo).validate_manual_assignment(ticket, "operator", activating=True)
+    assert await TicketEventsRepo.select_assignee_for_update(repo, None, queue_id=1) == "operator"
+    repo.is_actor_in_queue.return_value = False
+    with pytest.raises(TicketAssignmentError) as exc:
+        await TicketAssignmentService(repo).validate_manual_assignment(ticket, "operator", activating=True)
+    assert exc.value.code == "ASSIGNEE_NOT_IN_QUEUE"
 
 
 @pytest.mark.asyncio

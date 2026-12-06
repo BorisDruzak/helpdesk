@@ -2,6 +2,8 @@ import { expect, test, type Page } from "playwright/test";
 
 type Actor = "requester" | "support";
 async function fixture(page: Page, actor: Actor, rejectFile = false) {
+  const login = actor === "requester" ? "fixture.requester" : "support";
+  await page.addInitScript((user) => localStorage.setItem(`helpdesk-notification-intro-v1:${user}`, "1"), login);
   const uploads: string[] = []; const sent: Record<string, unknown>[] = []; const messages: Record<string, unknown>[] = [];
   const attachments = new Map<string, Record<string, unknown>>();
   await page.route("**/api/web/notifications/unread_count", route => route.fulfill({json: {status: "ok", unread_count: 0}}));
@@ -40,7 +42,7 @@ async function fixture(page: Page, actor: Actor, rejectFile = false) {
     await page.route("**/api/web/support/tickets/ticket-1/timeline?*", route => route.fulfill({json: {status: "success", data: {ticket_id: "ticket-1", items: messages, total: messages.length, limit: 200}}}));
     await page.route("**/api/web/support/tickets/ticket-1/messages", record);
     await page.goto("/app/login?next=/app/tickets");
-    await page.getByLabel("Логин").fill("support"); await page.getByLabel("Пароль").fill("secret"); await page.getByRole("button", {name: "Войти", exact: true}).click();
+    await page.getByLabel("Логин").fill("support"); await page.getByLabel("Пароль", { exact: true }).fill("secret"); await page.getByRole("button", {name: "Войти", exact: true}).click();
     await expect(page.getByRole("heading", {name: "Очередь обращений", exact: true})).toBeVisible();
     await page.goto("/app/tickets/ticket-1");
   }

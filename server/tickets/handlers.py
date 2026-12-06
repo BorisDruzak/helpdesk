@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from tickets.queue_mode import unified_queue_enabled, unified_queue_code
 
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -27,6 +28,8 @@ from app.repos import (
 )
 from app.repos.ticket_admin_config_repo import TicketAdminConfigRepo
 from auth.context import AuthContext, AuthType
+from auth.middleware import require_auth
+from config import TICKET_AUTO_CLOSE_HOURS
 from tickets.assignment_service import (
     MAX_ACTIVE_TICKETS_PER_OPERATOR,
     TicketAssignmentError,
@@ -35,6 +38,7 @@ from tickets.assignment_service import (
 from tickets.account_access_service import TicketBindingAccessService
 from tickets.create_flow import RequesterIdentityMismatch, TicketInitializationError, build_default_priority_payload, create_ticket_with_side_effects
 from tickets.diagnostic_policy import normalize_diagnostic_consent_payload
+from tickets.management_visibility import is_management_ticket_visible
 from tickets.form_catalog import (
     DEFAULT_TICKET_FORM_PACK_KEY,
     attach_request_template_computed_snapshot,
@@ -79,7 +83,10 @@ HISTORY_EVENT_TYPES = {
 }
 
 PINNED_STUB_META_KEY = "agent_stub_reply_to_message"
-RESOLUTION_CONFIRMATION_TEXT = "Проблема решена. Для подтверждения используйте одну из кнопок ниже."
+RESOLUTION_CONFIRMATION_TEXT = (
+    "Проблема решена. Для подтверждения используйте одну из кнопок ниже. "
+    f"Если ответа не будет, заявка закроется автоматически через {TICKET_AUTO_CLOSE_HOURS} ч."
+)
 RESOLUTION_CONFIRMATION_MESSAGE = "Если проблема решена, нажмите «Подтверждаю». Если нет, выберите «Не принято»."
 
 
@@ -126,7 +133,7 @@ def _can_write(auth_context: AuthContext) -> bool:
 def _message_role_from_auth(auth_context: AuthContext) -> str:
     if auth_context.actor_role == "agent":
         return "agent"
-    if auth_context.actor_role in {"admin", "support", "auditor"}:
+    if auth_context.actor_role in {"admin", "support", "auditor", "manager"}:
         return "support"
     return "user"
 
@@ -229,12 +236,18 @@ def _resolution_confirmation_policy(ticket: Any) -> Dict[str, Any]:
     return dict(policy) if isinstance(policy, dict) else {}
 
 
-def _build_resolution_confirmation_request() -> Dict[str, Any]:
+def _build_resolution_confirmation_request(policy: dict | None = None) -> Dict[str, Any]:
     request_id = str(uuid.uuid4())
+    runtime_policy: dict[str, Any] = {"auto_close_after_hours": TICKET_AUTO_CLOSE_HOURS}
+    if TICKET_AUTO_CLOSE_HOURS % 24 == 0:
+        runtime_policy["auto_close_after_days"] = TICKET_AUTO_CLOSE_HOURS // 24
+    if isinstance(policy, dict) and policy.get("reopen_on_negative_feedback") is not None:
+        runtime_policy["reopen_on_negative_feedback"] = policy["reopen_on_negative_feedback"]
     return {
         "request_id": request_id,
         "kind": "ticket_resolution",
         "message": RESOLUTION_CONFIRMATION_MESSAGE,
+        "policy": runtime_policy,
         "options": [
             {"option_id": "confirm", "label": "Подтверждаю"},
             {"option_id": "reject", "label": "Не принято"},
@@ -320,6 +333,8 @@ def _allow_ticket_write(ticket: Any, auth_context: AuthContext) -> bool:
 
 async def can_read_ui_ticket(ticket_repo, ticket, auth_context) -> bool:
     """Canonical UI ticket scope, also used to select actionable approvers."""
+    if auth_context.actor_role == "manager":
+        return is_management_ticket_visible(ticket)
     if auth_context.actor_role == "support":
         queue_allowed = await ticket_repo.is_actor_in_queue(getattr(ticket, "queue_id", None), auth_context.actor_id)
         assignee_allowed = auth_context.actor_id == getattr(ticket, "assignee_id", None)
@@ -360,13 +375,35 @@ async def _get_ticket_or_response(
     session: Any,
     *,
     write: bool = False,
+    allow_ticket_code: bool = False,
+    allow_manager: bool = False,
+    for_update: bool = False,
 ) -> tuple[Any, Optional[web.Response], TicketEventsRepo, AuthContext]:
     ticket_id = request.match_info.get("ticket_id")
     auth_context = _auth(request)
     ticket_repo = TicketEventsRepo(session)
-    ticket = await ticket_repo.get_ticket(ticket_id)
+    if auth_context.actor_role == "manager" and not allow_manager:
+        return None, _json_error("forbidden", status=403), ticket_repo, auth_context
+    if allow_ticket_code and isinstance(ticket_id, str) and re.fullmatch(r"T-[0-9]{6,18}", ticket_id.upper()):
+        ticket = await ticket_repo.get_ticket_by_code(ticket_id.upper())
+    else:
+        ticket = await ticket_repo.get_ticket(ticket_id, for_update=True) if for_update else await ticket_repo.get_ticket(ticket_id)
     if not ticket:
         return None, _json_error("ticket_not_found", status=404), ticket_repo, auth_context
+    if auth_context.actor_role == "manager":
+        if not is_management_ticket_visible(ticket):
+            return None, _json_error("ticket_not_found", status=404), ticket_repo, auth_context
+        return ticket, None, ticket_repo, auth_context
+    if auth_context.auth_type == AuthType.OPERATOR_TOKEN:
+        from access_control.service import can
+
+        queue_id = getattr(ticket, "queue_id", None)
+        if (
+            not await can(session, auth_context, "ticket.detail.view")
+            or (auth_context.actor_role != "admin" and not await ticket_repo.is_actor_in_queue(queue_id, auth_context.actor_id))
+            or (write and auth_context.actor_id != getattr(ticket, "assignee_id", None))
+        ):
+            return None, _json_error("forbidden", status=403), ticket_repo, auth_context
     if auth_context.actor_role == "support":
         if not await can_read_ui_ticket(ticket_repo, ticket, auth_context):
             return None, _json_error("forbidden", status=403), ticket_repo, auth_context
@@ -634,12 +671,16 @@ async def _resolve_attachment_descriptors(
     ticket_id: str,
     device_id: str | None,
     attachment_refs: List[str],
+    *,
+    management_chat: bool = False,
 ) -> List[Dict[str, Any]]:
     descriptors: List[Dict[str, Any]] = []
     for artifact_id in attachment_refs:
         artifact = await artifacts_repo.get_by_id(artifact_id)
         if not artifact:
             raise ValueError(f"artifact {artifact_id} not found")
+        if management_chat and (artifact.ticket_id != ticket_id or artifact.operation_id is not None):
+            raise ValueError("Разрешены только обычные вложения этой заявки")
         if artifact.ticket_id and artifact.ticket_id != ticket_id:
             raise ValueError(f"artifact {artifact_id} belongs to another ticket")
         if device_id and artifact.device_id and artifact.device_id != device_id:
@@ -666,11 +707,12 @@ async def _ticket_payload(
     chat_counters: Optional[Dict[str, Any]] = None,
     include_assignment_context: bool = False,
     visibility: str = "support",
+    include_device_metadata: bool = True,
 ) -> Dict[str, Any]:
     queue_map = await _queue_code_map(session, [getattr(ticket, "queue_id", None)])
     ticket_data = ticket_to_dict(ticket, queue_map.get(getattr(ticket, "queue_id", None)), visibility=visibility)
     ticket_data["ola"] = build_ola_block(ticket)
-    if getattr(ticket, "device_id", None):
+    if include_device_metadata and getattr(ticket, "device_id", None):
         try:
             device = await DevicesRepo(session).get_by_device_id(ticket.device_id)
         except Exception as exc:
@@ -1877,13 +1919,7 @@ async def handle_ticket_status(request: web.Request) -> web.Response:
         if isinstance(requester_confirmation_policy, dict) and "required" in requester_confirmation_policy:
             requires_requester_confirmation = bool(requester_confirmation_policy.get("required"))
         if to_status == "resolved" and is_support_or_admin and requires_requester_confirmation:
-            confirmation_request = _build_resolution_confirmation_request()
-            if isinstance(requester_confirmation_policy, dict) and requester_confirmation_policy:
-                confirmation_request["policy"] = {
-                    key: requester_confirmation_policy.get(key)
-                    for key in ("auto_close_after_days", "reopen_on_negative_feedback")
-                    if requester_confirmation_policy.get(key) is not None
-                }
+            confirmation_request = _build_resolution_confirmation_request(requester_confirmation_policy)
             ticket = await _store_resolution_confirmation_state(
                 repo,
                 ticket,
@@ -2383,13 +2419,18 @@ async def handle_ticket_mark_read(request: web.Request) -> web.Response:
         return _validation_error({"last_read_event_id": "last_read_event_id must be a positive integer"})
 
     async with get_session() as session:
-        ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=True)
+        ticket, error, repo, auth_context = await _get_ticket_or_response(
+            request, session, write=True, allow_manager=request.path.startswith("/api/web/support/"),
+        )
         if error:
             return error
         read_scope = _read_scope_from_auth(auth_context)
         target_event = await repo.get_event_by_id(ticket.ticket_id, last_read_event_id)
         if target_event is None:
             return _validation_error({"last_read_event_id": "event not found in this ticket"})
+        if auth_context.actor_role == "manager":
+            # The staff cursor is shared with the assigned operator.
+            return _json_ok(no_op=True, last_read_event_id=last_read_event_id)
         if read_scope == "requester" and not _event_visible_to_requester(target_event):
             return _validation_error({"last_read_event_id": "event is not visible to requester"})
 
@@ -2681,14 +2722,19 @@ async def handle_ticket_parent_delete(request: web.Request) -> web.Response:
 
 async def handle_ticket_watchers_post(request: web.Request) -> web.Response:
     auth_context = _auth(request)
-    if not _is_staff(auth_context):
+    manager = auth_context.actor_role == "manager"
+    if not manager and not _is_staff(auth_context):
         return _json_error("forbidden", status=403)
     data = await _read_json(request)
     actor_id = str(data.get("actor_id") or "").strip()
     if not actor_id:
         return _validation_error({"actor_id": "actor_id is required"})
+    if manager and actor_id != auth_context.actor_id:
+        return _json_error("forbidden", status=403)
     async with get_session() as session:
-        ticket, error, repo, _ = await _get_ticket_or_response(request, session, write=True)
+        ticket, error, repo, _ = await _get_ticket_or_response(
+            request, session, write=True, allow_manager=True, for_update=manager,
+        )
         if error:
             return error
         try:
@@ -2701,20 +2747,27 @@ async def handle_ticket_watchers_post(request: web.Request) -> web.Response:
 
 async def handle_ticket_watchers_list(request: web.Request) -> web.Response:
     async with get_session() as session:
-        ticket, error, repo, _ = await _get_ticket_or_response(request, session, write=False)
+        ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False, allow_manager=True)
         if error:
             return error
         watchers = await repo.list_watchers(ticket.ticket_id)
-        return _json_ok(watchers=serialize_datetime_recursive(watchers))
+        if auth_context.actor_role not in {"admin", "support", "auditor"}:
+            watchers = [watcher for watcher in watchers if watcher.actor_id == auth_context.actor_id]
+        return _json_ok(watchers=[_serialize_ticket_watcher(watcher) for watcher in watchers])
 
 
 async def handle_ticket_watchers_delete(request: web.Request) -> web.Response:
     auth_context = _auth(request)
-    if not _is_staff(auth_context):
+    manager = auth_context.actor_role == "manager"
+    if not manager and not _is_staff(auth_context):
         return _json_error("forbidden", status=403)
     actor_id = request.match_info.get("actor_id")
+    if manager and actor_id != auth_context.actor_id:
+        return _json_error("forbidden", status=403)
     async with get_session() as session:
-        ticket, error, repo, _ = await _get_ticket_or_response(request, session, write=True)
+        ticket, error, repo, _ = await _get_ticket_or_response(
+            request, session, write=True, allow_manager=True, for_update=manager,
+        )
         if error:
             return error
         deleted = await repo.remove_watcher(ticket.ticket_id, actor_id)
@@ -2747,6 +2800,7 @@ def _parse_period(request: web.Request) -> tuple[datetime, datetime]:
     return now - timedelta(days=7), now
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_backlog(request: web.Request) -> web.Response:
     queue_id = request.query.get("queue_id")
     qid = int(queue_id) if queue_id else None
@@ -2755,6 +2809,7 @@ async def handle_ticket_metrics_backlog(request: web.Request) -> web.Response:
         return _json_ok(rows=await repo.get_metrics_backlog(queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_aging(request: web.Request) -> web.Response:
     queue_id = request.query.get("queue_id")
     qid = int(queue_id) if queue_id else None
@@ -2763,6 +2818,7 @@ async def handle_ticket_metrics_aging(request: web.Request) -> web.Response:
         return _json_ok(rows=await repo.get_metrics_aging(queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_sla(request: web.Request) -> web.Response:
     start, end = _parse_period(request)
     queue_id = request.query.get("queue_id")
@@ -2772,6 +2828,7 @@ async def handle_ticket_metrics_sla(request: web.Request) -> web.Response:
         return _json_ok(**await repo.get_metrics_sla(start, end, queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_reopen_rate(request: web.Request) -> web.Response:
     start, end = _parse_period(request)
     queue_id = request.query.get("queue_id")
@@ -2781,6 +2838,7 @@ async def handle_ticket_metrics_reopen_rate(request: web.Request) -> web.Respons
         return _json_ok(**await repo.get_metrics_reopen_rate(start, end, queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_top(request: web.Request) -> web.Response:
     start, end = _parse_period(request)
     queue_id = request.query.get("queue_id")
@@ -2790,6 +2848,7 @@ async def handle_ticket_metrics_top(request: web.Request) -> web.Response:
         return _json_ok(**await repo.get_metrics_top(start, end, queue_id=qid))
 
 
+@require_auth("admin", "support", "auditor")
 async def handle_ticket_metrics_status_age(request: web.Request) -> web.Response:
     queue_id = request.query.get("queue_id")
     qid = int(queue_id) if queue_id else None

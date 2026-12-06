@@ -130,26 +130,42 @@ def _field_rank(query: str, field: str, kind: str) -> int | None:
     return max(matches) if max(matches) < 99 else None
 
 
-def _documents(catalog: dict[str, Any]):
+def _documents(catalog: dict[str, Any], filters: dict[str, str]):
+    guide = catalog.get("catalog_guide") or {}
     for service in catalog.get("services", []):
         for offering in service.get("offerings", []):
             # Entries have already passed scenario/category/entrance ACL checks.
             entries = offering.get("catalog_items", [])
-            if entries:
+            if entries and not filters:
                 yield service, offering, {"title": offering.get("title"), "description": offering.get("description"),
                     "help_mode": "guided" if offering.get("guided_scenario_enabled") else "request", "result_kind": "service"}
             if not entries:
                 entries = [{"title": offering.get("title"), "description": offering.get("description"),
                             "help_mode": "guided" if offering.get("guided_scenario_enabled") else "request"}]
             for entry in entries:
-                yield service, offering, entry
+                if (filters and offering.get("full_code") == guide.get("offering_full_code")
+                        and entry.get("entry_point_key") == guide.get("entry_point_key")):
+                    continue
+                if all(value in (entry.get(facet) or offering.get(facet) or ())
+                       for facet, value in filters.items()):
+                    yield service, offering, entry
 
 
-def search_public_catalog(catalog: dict[str, Any], query: str, *, limit: int = 20) -> dict[str, Any]:
+def search_public_catalog(
+    catalog: dict[str, Any], query: str, *, limit: int = 20, area: str = "", symptom: str = "",
+) -> dict[str, Any]:
     """Never use this function with unfiltered admin/draft records."""
     normalized = _normalize(query)
     result = {"query": str(query)[:200], "corrected_query": None, "results": [], "suggestions": []}
-    if not normalized or len(query) > 200 or len(_tokens(normalized)) > 20:
+    chosen = {"catalog_area": area, "catalog_symptom": symptom}
+    filters = {f"{key}s": value for key, value in chosen.items() if value and value != "unknown"}
+    allowed = {
+        f"{question['key']}s": {option["value"] for option in question["options"]}
+        for question in (catalog.get("catalog_guide") or {}).get("questions", ())
+    }
+    if any(value not in allowed.get(key, ()) for key, value in filters.items()):
+        return result
+    if (not normalized and not filters) or len(query) > 200 or len(_tokens(normalized)) > 20:
         return result
     variants = [(normalized, False)]
     corrected = _normalize(str(query).casefold().translate(_LAYOUT))
@@ -157,7 +173,7 @@ def search_public_catalog(catalog: dict[str, Any], query: str, *, limit: int = 2
         variants.append((corrected, True))
     semantic = [(value, layout, *_symptom_query(value)) for value, layout in variants]
     ranked = []
-    for service, offering, entry in _documents(catalog):
+    for service, offering, entry in _documents(catalog, filters):
         fields = [("title", _normalize(entry.get("title"))), ("description", _normalize(entry.get("description")))]
         if entry.get("result_kind") == "service":
             fields.append(("category", _normalize(service.get("title"))))
@@ -173,20 +189,33 @@ def search_public_catalog(catalog: dict[str, Any], query: str, *, limit: int = 2
                 and not any(rank <= 2 for rank, _ in matches)):
             continue
         matches.extend(symptom_matches)
+        if not normalized:
+            matches.append((0, False))
+        elif filters and not matches:
+            matches.extend((7, layout) for value, layout, intents, _ in semantic
+                           if not intents and _field_rank(value, _normalize(offering.get("title")), "title") is not None)
         if not matches:
             continue
         rank, layout = min(matches, key=lambda match: (match[0] + (6 if match[1] else 0), match[1]))
+        if entry.get("result_kind") == "service" and any(
+            not intents and (title_rank := _field_rank(value, _normalize(offering.get("title")), "title")) is not None
+            and title_rank <= 3 for value, _, intents, _ in semantic
+        ):
+            # A service-name query should choose the service before specialist symptoms.
+            rank = -1
         row = {"title": entry.get("title") or offering.get("title"),
                "description": entry.get("description") or "", "category": entry.get("category_title") or service.get("title"),
                "service_code": service.get("service_code"), "offering_full_code": offering.get("full_code"),
                "offering_title": offering.get("title") or "",
                "entry_point_key": entry.get("entry_point_key"), "help_mode": entry.get("help_mode") or "guided",
                "result_kind": entry.get("result_kind") or "problem",
-               "match_reason": "Исправлена раскладка клавиатуры" if layout else _REASONS[rank]}
+               "match_reason": "По ответам" if not normalized else
+               ("Исправлена раскладка клавиатуры" if layout else _REASONS[max(0, rank)])}
         ranked.append((rank + (6 if layout else 0), _normalize(row["title"]), str(row["offering_full_code"]),
                        str(row["entry_point_key"] or ""), row, layout))
-    ranked.sort(key=lambda item: item[:4])
-    if any(intents and not anchors for _, _, intents, anchors in semantic):
+    ranked.sort(key=lambda item: (item[0], len(_tokens(_normalize(item[4]['offering_title'])))
+                                 if item[0] == -1 + (6 if item[5] else 0) else 0, *item[1:4]))
+    if filters or any(intents and not anchors for _, _, intents, anchors in semantic):
         # First show one useful entrance per service; only then repeat a service.
         occurrences: dict[str, int] = {}
         diversified = []

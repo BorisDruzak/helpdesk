@@ -50,6 +50,7 @@ PARAMETERS = {
     "network.ping": {"target": _TARGET, "count": ("integer", 1, 5, None, True), "timeout_ms": ("integer", 100, 5000, None, True)},
     "tcp.connect": {"target": _TARGET, "port": _PORT, "timeout_ms": ("integer", 100, 10000, None, True)},
     "route.get": {"target": _TARGET, "port": _PORT, "family": _FAMILY, "timeout_ms": ("integer", 100, 5000, None, True)},
+    "https.head": {"target": ("string", None, None, None, False), "timeout_ms": ("integer", 100, 5000, None, False)},
     "adapter.list": {}, "system.service_status": {"service_key": ("string", None, None, ("endpoint_agent", "endpoint_agent_updater"), False)},
     "system.resource_snapshot": {}, "process.list": {}, "process.find": {"name": _NAME},
     "service.list": {}, "service.status": {"service_key": _SERVICE}, "printer.list": {}, "printer.status": {"printer_name": _NAME},
@@ -59,6 +60,15 @@ PARAMETERS = {
     "eventlog.query": {"profile": _PROFILE, "lookback_minutes": ("integer", 1, 60, None, True),
         "severity": ("string", None, None, ("error", "warning", "information"), False), "max_events": ("integer", 1, 32, None, True)},
     "eventlog.recent_errors": {"profile": _PROFILE, "lookback_minutes": ("integer", 1, 60, None, True)},
+    "peripheral.summary": {"kind": ("string", None, None, ("audio", "camera", "display", "imaging", "usb"), False)},
+    "network.service_path": {"destination_key": ("string", None, None, None, False)},
+    "system.resource_series": {},
+    "printer.queue.inspect": {"printer_name": _NAME},
+    "eventlog.metadata": {
+        "profile": _PROFILE, "lookback_minutes": ("integer", 1, 60, None, True),
+        "severity": ("string", None, None, ("error", "warning", "information"), False),
+        "max_events": ("integer", 1, 32, None, True),
+    },
 }
 _HOSTNAME = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?\Z")
 
@@ -94,8 +104,18 @@ def _check(value, bounds, parameter):
 
 
 def _check_semantics(value, capability, parameter):
+    if capability == "network.service_path" and re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", value) is None:
+        raise ValueError("invalid configured destination key")
     if capability == "software.find" and parameter == "name" and any(char in value for char in "*?[]"):
         raise ValueError("software name must be plain text")
+    if capability == "https.head" and parameter == "target":
+        if "." not in value or value.endswith("."):
+            raise ValueError("HTTPS target must be an absolute DNS hostname")
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            return
+        raise ValueError("HTTPS target must be a DNS hostname")
 
 
 def derive_recipe_inputs(recipe, primitive_catalog):

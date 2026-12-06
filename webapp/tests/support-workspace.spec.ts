@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "playwright/test";
-import { endpointContext, endpointDeviceId, registryContext } from "./fixtures/endpoint-context";
+import { endpointContext, registryContext } from "./fixtures/endpoint-context";
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -10,10 +10,10 @@ async function loginSupport(page: Page) {
   await page.goto("/app/support");
 
   await expect(page).toHaveURL(/\/app\/login/);
-  await expect(page.getByRole("heading", { name: "Добро пожаловать" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Вход в систему" })).toBeVisible();
 
   await page.getByLabel("Логин").fill("support");
-  await page.getByLabel("Пароль").fill("secret");
+  await page.getByLabel("Пароль", { exact: true }).fill("secret");
   await page.getByRole("button", { name: "Войти" }).click();
 }
 
@@ -36,25 +36,22 @@ test("operator shows Endpoint presence and preserves unknown on provider outage"
   });
   await loginSupport(page);
   await page.goto("/app/tickets/ticket-1?advanced=1");
-  const panel = page.getByRole("heading", { name: "Компьютер · Endpoint", exact: true }).locator("..");
+  const panel = page.getByRole("heading", { name: "Устройство и агент", exact: true }).locator("..");
   await expect(panel).toBeVisible();
-  await expect(panel.getByText("Windows fixture · ONLINE", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "Открыть карточку устройства", exact: true })).toHaveAttribute("href", `/app/admin/device?device=${endpointDeviceId}`);
-  await expect(panel.getByText("Версия", { exact: true })).toHaveCount(0);
-  expect(await page.locator("[data-context-layer]").evaluateAll(nodes=>nodes.map(node=>node.getAttribute("data-context-layer")))).toEqual(["requester","device","agent","observer"]);
-  const agent = page.getByRole("region", { name: "Агент Endpoint", exact: true });
-  await expect(agent.getByText("В сети", {exact:true})).toBeVisible();
-  await expect(agent.getByText("Версия агента", {exact:true})).toBeVisible();
-  await expect(agent.getByText("Версия загрузчика", {exact:true})).toBeVisible();
+  await expect(panel.getByText("Windows fixture", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Открыть Endpoint Console", exact: true })).toHaveAttribute("href", "https://endpoint.sosnadmin.local/admin");
+  await expect(panel.getByText("В сети", {exact:true})).toBeVisible();
+  await expect(panel.getByText("Версия агента", {exact:true})).toBeVisible();
+  await expect(panel.getByText("Версия загрузчика", {exact:true})).toBeVisible();
   await panel.screenshot({ path: testInfo.outputPath("operator-endpoint-online-card.png") });
   await page.screenshot({ path: testInfo.outputPath("operator-endpoint-online.png"), fullPage: true });
   online = false;
   await page.reload();
-  await expect(panel.getByText("UNKNOWN · Endpoint context недоступен", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "Открыть карточку устройства", exact: true })).toHaveCount(0);
-  await expect(panel.getByText("Агент offline", { exact: true })).toHaveCount(0);
-  await expect(agent.getByText("Не в сети", {exact:true})).toHaveCount(0);
-  await expect(agent.getByText("Нет данных", {exact:true})).toHaveCount(4);
+  await expect(panel.getByText("Контекст устройства временно недоступен", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Неизвестно", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Открыть Endpoint Console", exact: true })).toHaveAttribute("href", "https://endpoint.sosnadmin.local/admin");
+  await expect(panel.getByText("Не в сети", {exact:true})).toHaveCount(0);
+  await expect(panel.getByText("Нет данных", {exact:true})).toHaveCount(3);
   await panel.screenshot({ path: testInfo.outputPath("operator-endpoint-unknown-card.png") });
   await page.screenshot({ path: testInfo.outputPath("operator-endpoint-unknown.png"), fullPage: true });
   expect(pageErrors).toEqual([]);
@@ -87,8 +84,9 @@ test("operator sees unavailable reads instead of an empty healthy workspace", as
   }
 
   await loginSupport(page);
-  await expect(page.getByRole("heading", { name: "Не удалось загрузить Центр действий" })).toBeVisible();
-  await expect(page.getByRole("alert")).toContainText("Не удалось загрузить сводку рабочего пространства");
+  await page.goto("/app/support/advanced");
+  await expect(page).toHaveURL(/\/app\/tickets\?view=actions$/);
+  await expect(page.getByRole("alert")).toContainText("Не удалось загрузить действия");
   await expect(page.getByText("Нет срочных действий")).toBeHidden();
   await expect(page.getByText("Нет задач после фильтра")).toBeHidden();
   await expect(page.getByText("0 в summary")).toHaveCount(0);
@@ -96,7 +94,7 @@ test("operator sees unavailable reads instead of an empty healthy workspace", as
   expect(pageErrors).toEqual([]);
   expect(unexpectedResponses).toEqual([]);
   expect(expectedFailures).toContain("503 /api/web/support/command-center");
-  expect(expectedFailures).toContain("503 /api/web/support/workspace/summary");
+  // The integrated view no longer issues a separate workspace-summary read.
   expect(consoleErrors.filter((message) => !message.includes("503"))).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("support-read-unavailable.png"), fullPage: true });
   await testInfo.attach("read-degradation-evidence", {
@@ -107,8 +105,6 @@ test("operator sees unavailable reads instead of an empty healthy workspace", as
 test("оператор открывает tickets workspace через новый shell", async ({ page }) => {
   await loginSupport(page);
 
-  await expect(page).toHaveURL(/\/app\/support$/);
-  await page.getByRole("link", { name: "Тикеты" }).click();
   await expect(page).toHaveURL(/\/app\/tickets$/);
   await expect(page.getByRole("heading", { name: "Тикеты" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Навигация поддержки" })).toBeVisible();
@@ -131,23 +127,14 @@ test("оператор открывает tickets workspace через новы�
 
 test("оператор видит безопасное состояние диагностики Endpoint Platform", async ({ page }, testInfo) => {
   const consoleErrors: string[] = [];
-  const failedDiagnosticsRequests: string[] = [];
-  const knownFixtureFailures: string[] = [];
-  const unexpectedFailedRequests: string[] = [];
+  const failedRequests: string[] = [];
   page.on("console", (message) => {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
   page.on("response", (response) => {
-    if (response.status() >= 400) {
-      const failure = `${response.status()} ${response.request().method()} ${response.url()}`;
-      if (response.url().includes("/diagnostics/")) {
-        failedDiagnosticsRequests.push(failure);
-      } else if (response.url().includes("/timeline?") || response.url().endsWith("/read")) {
-        knownFixtureFailures.push(failure);
-      } else {
-        unexpectedFailedRequests.push(failure);
-      }
-    }
+    if (response.status() >= 400) failedRequests.push(
+      [response.status(), response.request().method(), new URL(response.url()).pathname].join(" "),
+    );
   });
 
   await loginSupport(page);
@@ -160,16 +147,8 @@ test("оператор видит безопасное состояние диа
   await expect(page.getByText("Поставлено в очередь Endpoint")).toBeVisible();
   await expect(page.getByText("Операция поставлена в очередь и будет доставлена при подключении агента.")).toBeVisible();
   await expect(page.getByText("Для обращения не определено устройство Endpoint Platform.")).toBeVisible();
-  expect(failedDiagnosticsRequests).toEqual([]);
-  expect(unexpectedFailedRequests).toEqual([]);
-  expect(knownFixtureFailures).toEqual([
-    `404 GET ${new URL(page.url()).origin}/api/web/support/tickets/ticket-1/timeline?filter=all`,
-    `404 POST ${new URL(page.url()).origin}/api/web/support/tickets/ticket-1/read`,
-  ]);
-  expect(consoleErrors).toEqual([
-    "Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "Failed to load resource: the server responded with a status of 404 (Not Found)",
-  ]);
+  expect(failedRequests).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 
   await page.setViewportSize({ width: 1366, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(2);
@@ -190,7 +169,8 @@ for (const width of [1366, 1440, 1920]) {
     await expect(page.getByText("СЛЕДУЮЩЕЕ ДЕЙСТВИЕ")).toBeVisible();
     if (width < 1460) await page.getByRole("button", { name: "Inspector", exact: true }).click();
     await expect(page.getByRole("button", { name: "Паспорт", exact: true })).toBeVisible();
-    if (width < 1460) await page.getByRole("button", { name: "Вернуться к переписке", exact: true }).click();
+    const returnToChat = page.getByRole("button", { name: "Вернуться к переписке", exact: true });
+    if (await returnToChat.isVisible()) await returnToChat.click();
 
     const root = page.getByTestId("support-workspace-root");
     await expect(root).toHaveAttribute("data-theme", "light");

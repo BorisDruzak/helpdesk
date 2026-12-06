@@ -11,11 +11,13 @@ import type {
 } from "./api";
 import {
   formatRemainingSeconds,
+  mapNextAction,
   mapSupportWorkspaceViewModel,
   mapWorkspaceTools,
   mapWorkspaceTicketItems,
   mapWorkspaceSlices,
   mapWorkspaceTimeline,
+  mapWorkspaceContext,
 } from "./support-workspace-mappers";
 
 const NOW = new Date("2026-05-05T10:00:00+05:00");
@@ -128,6 +130,80 @@ describe("mapWorkspaceTools", () => {
 });
 
 describe("mapWorkspaceTicketItems", () => {
+  it("shows confirmation waiting without a stale SLA deadline", () => {
+    const queue = queuePayload();
+    Object.assign(queue.tickets[0], {
+      status: "resolved", next_action_owner: "requester", first_response_at: null,
+      next_action_due_at: "2026-05-05T08:30:00+05:00", resolution_due_at: "2026-05-05T09:00:00+05:00",
+      sla_timer: { due_at: "2026-05-05T08:30:00+05:00", remaining_seconds: -900, status: "breached" },
+    });
+    const [ticket] = mapWorkspaceTicketItems(queue, "ticket-1", NOW);
+    expect(ticket.nextDueLabel).toBe("Ожидает подтверждения");
+    expect(ticket.slaRisk).toBe(false);
+    const detail = detailPayload("resolved");
+    detail.ticket.next_action_owner = "requester";
+    detail.ticket.next_action_due_at = "2026-05-05T08:30:00+05:00";
+    expect(mapNextAction(detail.ticket, [], NOW)).toMatchObject({
+      dueAt: null, remainingSeconds: null, timerType: "none", tone: "neutral",
+    });
+  });
+
+  it("freezes the SLA countdown while waiting for a requester", () => {
+    const queue = queuePayload();
+    Object.assign(queue.tickets[0], {
+      status: "waiting_on_user",
+      next_action_owner: "requester",
+      next_action_due_at: null,
+      first_response_at: "2026-05-05T08:00:00+05:00",
+      resolution_due_at: "2026-05-05T08:30:00+05:00",
+      sla_timer: {
+        due_at: "2026-05-05T08:30:00+05:00",
+        remaining_seconds: 3690,
+        status: "paused",
+      },
+    });
+
+    const [ticket] = mapWorkspaceTicketItems(queue, "ticket-1", NOW);
+
+    expect(ticket.nextDueLabel).toBe("На паузе · 1 ч 01 мин");
+    expect(ticket.slaRisk).toBe(false);
+  });
+
+  it("shows an actual SLA breach from the server", () => {
+    const queue = queuePayload();
+    Object.assign(queue.tickets[0], {
+      next_action_due_at: null,
+      first_response_at: "2026-05-05T08:00:00+05:00",
+      resolution_due_at: "2026-05-05T08:30:00+05:00",
+      sla_timer: {
+        due_at: "2026-05-05T08:30:00+05:00",
+        remaining_seconds: -900,
+        status: "breached",
+      },
+    });
+
+    const [ticket] = mapWorkspaceTicketItems(queue, "ticket-1", NOW);
+
+    expect(ticket.nextDueLabel).toBe("Просрочено на 15 мин");
+    expect(ticket.slaRisk).toBe(true);
+  });
+
+  it("keeps a separate next-action deadline while SLA is paused", () => {
+    const queue = queuePayload();
+    const row = queue.tickets[0];
+    row.sla_timer = {
+      due_at: "2026-05-05T08:30:00+05:00",
+      remaining_seconds: 3690,
+      target_seconds: 10800,
+      status: "paused",
+    };
+
+    const [ticket] = mapWorkspaceTicketItems(queue, "ticket-1", NOW);
+
+    expect(ticket.nextDueLabel).toBe("28 мин");
+    expect(ticket.slaRisk).toBe(true);
+  });
+
   it("uses SLA due dates when compact queue payload has no next action due date", () => {
     const queue = queuePayload();
     queue.tickets[0].next_action_due_at = null;
@@ -516,7 +592,7 @@ describe("support workspace mappers", () => {
     expect(timeline[1].operation).toMatchObject({
       statusLabel: "Успешно",
       statusTone: "success",
-      metaLabels: expect.arrayContaining(["Длительность: 1 s", "Повторы: 0/2", "Трасса операции: trace-ti...", "Детали API"]),
+      metaLabels: expect.arrayContaining(["Длительность: 1 s", "Повторы: 0/2", "Детали API"]),
     });
   });
 
@@ -771,7 +847,7 @@ describe("support workspace mappers", () => {
       traceRelationLabel: "Трасса операции",
       traceUrl: "/app/admin/observer?trace_id=trace-running-1",
       rootTraceUrl: "/app/admin/observer?trace_id=trace-root-1",
-      metaLabels: expect.arrayContaining(["Длительность: 1 s", "Повторы: 0/3", "Трасса операции: trace-ru...", "Детали API"]),
+      metaLabels: expect.arrayContaining(["Длительность: 1 s", "Повторы: 0/3", "Детали API"]),
     });
     expect(viewModel.right.operations[1]).toMatchObject({
       title: "diagnose.website",
@@ -793,127 +869,6 @@ describe("support workspace mappers", () => {
         "Код: HTTP_502",
         "Категория: Выполнение",
       ]),
-    });
-  });
-
-  it("maps compact observer diagnostics for the support workspace", () => {
-    const detail = detailPayload();
-    detail.observer = {
-      ticket_summary_endpoint: "/api/tickets/ticket-1/observer",
-      summary: {
-        ticket_id: "ticket-1",
-        root_trace_id: "trace-root-1",
-        root_trace_url: "/app/admin/observer?trace_id=trace-root-1",
-        root_trace_status: "running",
-        root_kind: "ticket",
-        trace_count: 4,
-        active_trace_count: 1,
-        error_trace_count: 2,
-        signature_count: 1,
-        latest_trace_at: "2026-05-05T09:25:00+05:00",
-        latest_error_at: "2026-05-05T09:24:00+05:00",
-        latest_error_label: "HTTP 502 Bad Gateway",
-        latest_error_stage: "http.check",
-        health_label: "error",
-        top_signature: {
-          error_signature: "HTTP_502",
-          title: "HTTP 502",
-          severity: "error",
-          ticket_occurrences_count: 2,
-          global_occurrences_count: 9,
-          last_seen_at: "2026-05-05T09:24:00+05:00",
-        },
-      },
-      root_trace: {
-        trace_id: "trace-root-1",
-        root_kind: "ticket",
-        status: "running",
-        title: "Ticket root",
-        started_at: "2026-05-05T09:00:00+05:00",
-        finished_at: null,
-        error_count: 0,
-        operation_id: null,
-        tool_name: null,
-        playbook_id: null,
-        trace_url: "/app/admin/observer?trace_id=trace-root-1",
-      },
-      related_traces: [],
-      active_traces: [
-        {
-          trace_id: "trace-op-running",
-          root_kind: "tool_call",
-          status: "running",
-          title: "dns.resolve",
-          started_at: "2026-05-05T09:21:00+05:00",
-          finished_at: null,
-          error_count: 0,
-          operation_id: "op-running",
-          tool_name: "dns.resolve",
-          playbook_id: null,
-          trace_url: "/app/admin/observer?trace_id=trace-op-running",
-        },
-      ],
-      error_traces: [
-        {
-          trace_id: "trace-op-failed",
-          root_kind: "tool_call",
-          status: "failed",
-          title: "diagnose.website",
-          started_at: "2026-05-05T09:20:00+05:00",
-          finished_at: "2026-05-05T09:24:00+05:00",
-          error_count: 1,
-          operation_id: "op-failed",
-          tool_name: "diagnose.website",
-          playbook_id: null,
-          trace_url: "/app/admin/observer?trace_id=trace-op-failed",
-        },
-      ],
-      signatures: [],
-      recent_occurrences: [
-        {
-          error_signature: "HTTP_502",
-          message: "HTTP 502 Bad Gateway",
-          stage: "http.check",
-          severity: "error",
-          trace_id: "trace-op-failed",
-          created_at: "2026-05-05T09:24:00+05:00",
-          trace_url: "/app/admin/observer?trace_id=trace-op-failed",
-        },
-      ],
-    };
-
-    const viewModel = mapSupportWorkspaceViewModel({
-      activeQueueId: null,
-      activeSmartView: "all",
-      detail,
-      selectedTicketId: "ticket-1",
-      now: NOW,
-    });
-
-    expect(viewModel.right.observer).toMatchObject({
-      healthLabel: "Есть ошибки",
-      healthTone: "danger",
-      rootTraceCompactId: "trace-root-1",
-      rootTraceUrl: "/app/admin/observer?trace_id=trace-root-1",
-      rootTraceStatusLabel: "В работе",
-      latestErrorLabel: "HTTP 502 Bad Gateway",
-      latestErrorStage: "http.check",
-      traceCount: 4,
-      activeTraceCount: 1,
-      errorTraceCount: 2,
-      signatureCount: 1,
-      topSignature: {
-        title: "HTTP 502",
-        ticketOccurrences: 2,
-        globalOccurrences: 9,
-      },
-      errorTraces: [
-        expect.objectContaining({
-          compactId: "trace-op...",
-          statusLabel: "Ошибка",
-          traceUrl: "/app/admin/observer?trace_id=trace-op-failed",
-        }),
-      ],
     });
   });
 
@@ -944,6 +899,16 @@ describe("support workspace mappers", () => {
       service: "Корпоративный сайт",
       similarTicketsCount: 0,
     });
+  });
+
+  it("uses the submitted service title instead of registry gaps or raw IDs", () => {
+    const detail = detailPayload();
+    detail.ticket.service_id = 123;
+    detail.ticket.category_id = 456;
+    detail.ticket.ticket_type = "incident";
+    detail.request_form = { request_kind: "incident", form_key: "printer", form_title: "Настройка принтера", rows: [] };
+    detail.snapshot.registry = { ...detail.snapshot.registry!, service_name: null, service_source: null };
+    expect(mapWorkspaceContext(detail)?.classification).toMatchObject({ service: "Настройка принтера", category: "Не указана", ticketType: "Инцидент" });
   });
 
   it("builds passport readiness from missing facts", () => {
@@ -1118,39 +1083,6 @@ describe("support workspace mappers", () => {
     expect(vm.selectedTicket?.timers[0].status).toBe("completed");
     expect(vm.selectedTicket?.timers[0].remainingLabel).toBe("Ответ получен");
     expect(vm.selectedTicket?.timers[0].progress).toBe(100);
-  });
-
-  it("keeps observer trace links in the support admin observer surface", () => {
-    const detail = detailPayload();
-    detail.observer.summary = {
-      ...detail.observer.summary,
-      root_trace_id: "trace-root-1",
-      root_trace_url: "/app/tickets/ticket-1",
-    };
-    detail.observer.related_traces = [
-      {
-        trace_id: "trace-child-1",
-        root_kind: "operation",
-        status: "ok",
-        title: "Tool trace",
-        trace_url: "/app/tickets/ticket-1",
-        started_at: "2026-05-05T09:20:00+05:00",
-        finished_at: "2026-05-05T09:21:00+05:00",
-        error_count: 0,
-      },
-    ];
-
-    const viewModel = mapSupportWorkspaceViewModel({
-      activeQueueId: null,
-      activeSmartView: "all",
-      detail,
-      queue: queuePayload(),
-      selectedTicketId: "ticket-1",
-      now: NOW,
-    });
-
-    expect(viewModel.right.observer.rootTraceUrl).toBe("/app/admin/observer?trace_id=trace-root-1");
-    expect(viewModel.right.observer.relatedTraces[0]?.traceUrl).toBe("/app/admin/observer?trace_id=trace-child-1");
   });
 
   it("formats overdue timers explicitly", () => {

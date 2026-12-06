@@ -64,6 +64,7 @@ def run_payload(run, *, summary=False,attached_steps=()):
     return EndpointToolRunPayloadV1(run_id=run.run_id,ticket_id=run.ticket_id,device_ref=run.device_ref,kind=r.kind,
         module_key=r.module_key,version=r.version,profile=r.profile,inputs=r.inputs,status=run.status,
         remote_ref=run.remote_ref,safe_result=None if summary else run.safe_result,error_code=run.error_code,
+        delivery_snapshot=None if summary else run.delivery_snapshot,
         created_at=run.created_at,batch_id=run.batch_id,attached_steps=attached_steps)
 
 

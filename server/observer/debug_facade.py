@@ -19,8 +19,8 @@ from app.db.models import (
     Ticket,
     TicketApproval,
 )
+from observer.redaction import redact_observer_payload
 from observer.service import ObserverOverlayService, TraceOverlayFilters
-from shared.redaction import REDACTED, redact_sensitive_payload
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 TICKET_CODE_RE = re.compile(r"^T-\d{3,}$", re.IGNORECASE)
@@ -38,13 +38,6 @@ ACTIVE_TICKET_STATUSES = {
 ACTIVE_OPERATION_STATUSES = {"queued", "sent", "accepted", "running", "waiting_consent", "cancel_requested"}
 FAILED_OPERATION_STATUSES = {"failed", "timed_out"}
 SEVERITY_RANK = {"ok": 0, "info": 1, "unknown": 2, "warning": 3, "critical": 4}
-PUBLIC_ACCESS_CODE_MARKERS = {"access_code", "public_access_code", "ticket_access_code"}
-AUTH_CODE_TEXT_RE = re.compile(
-    "((?:ticket\\s+)?(?:authorization|access)\\s+code[^:\\n]*:\\s*|"
-    "\u041a\u043e\u0434\\s+\u0430\u0432\u0442\u043e\u0440\u0438\u0437\u0430\u0446\u0438\u0438[^:\\n]*:\\s*)"
-    "([A-Z0-9][A-Z0-9_-]{3,})",
-    re.IGNORECASE,
-)
 
 
 @dataclass(slots=True)
@@ -105,21 +98,6 @@ def _safe_link(label: str, href: str, kind: str) -> dict[str, str]:
     return {"label": label, "href": href, "kind": kind}
 
 
-def _redact_debug_payload(payload: Any) -> Any:
-    redacted = redact_sensitive_payload(payload, extra_markers=PUBLIC_ACCESS_CODE_MARKERS)
-    return _redact_public_access_code_text(redacted)
-
-
-def _redact_public_access_code_text(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {key: _redact_public_access_code_text(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_redact_public_access_code_text(item) for item in value]
-    if isinstance(value, str):
-        return AUTH_CODE_TEXT_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", value)
-    return value
-
-
 def _severity_max(values: list[str]) -> str:
     if not values:
         return "unknown"
@@ -173,7 +151,7 @@ def _ticket_match(ticket: Ticket, *, pending_approvals: int, waiting_consent: in
     severity = "warning" if ticket_open or sla_risk or pending_approvals or waiting_consent else "ok"
     links = [_safe_link("Open ticket", f"/app/tickets/{ticket.ticket_id}", "ticket")]
     if ticket.endpoint_device_ref:
-        links.append(_safe_link("Device card", f"/app/admin/device?device={quote(ticket.endpoint_device_ref)}", "device_card"))
+        links.append(_safe_link("Endpoint Console", "https://endpoint.sosnadmin.local/admin", "endpoint_console"))
     return {
         "kind": "ticket",
         "id": ticket.ticket_id,
@@ -220,7 +198,7 @@ def _device_match(device: Device, *, failed_count: int, stuck_count: int, kind: 
         },
         "links": [
             _safe_link("Registry", "/app/admin/registry", "registry"),
-            _safe_link("Observer", f"/app/admin/observer?device_id={quote(device.device_id)}", "observer"),
+            _safe_link("Observer", f"/app/admin/settings/observer?device_id={quote(device.device_id)}", "observer"),
         ],
     }
 
@@ -254,7 +232,7 @@ def _operation_match(operation: Operation) -> dict[str, Any]:
         },
         "links": [
             *([_safe_link("Open ticket", f"/app/tickets/{operation.ticket_id}", "ticket")] if operation.ticket_id else []),
-            _safe_link("Observer", f"/app/admin/observer?operation_id={quote(operation.operation_id)}", "observer"),
+            _safe_link("Observer", f"/app/admin/settings/observer?operation_id={quote(operation.operation_id)}", "observer"),
         ],
     }
 
@@ -275,7 +253,7 @@ def _trace_match(trace: ObserverTrace) -> dict[str, Any]:
             "trace_id": trace.trace_id,
         },
         "signals": {"observer_errors": has_errors},
-        "links": [_safe_link("Observer", f"/app/admin/observer?trace_id={quote(trace.trace_id)}", "observer")],
+        "links": [_safe_link("Observer", f"/app/admin/settings/observer?trace_id={quote(trace.trace_id)}", "observer")],
     }
 
 
@@ -373,7 +351,7 @@ async def locate_debug_context(
             "message": "In-memory server logs require live aiohttp runtime and are not available in debug_readonly MCP.",
         }
 
-    matches = [_redact_debug_payload(item) for item in matches[:capped_limit]]
+    matches = [redact_observer_payload(item) for item in matches[:capped_limit]]
     return {
         "status": "ok",
         "query": q,
@@ -413,7 +391,7 @@ async def observer_trace_detail(
     trace_id = str(trace_id or "").strip()
     if not trace_id:
         return {"status": "error", "error_code": "TRACE_ID_REQUIRED", "message": "trace_id is required"}
-    detail = await ObserverOverlayService(session).get_trace_detail(trace_id)
+    detail = await ObserverOverlayService(session, project_on_read=False).get_trace_detail(trace_id)
     if detail is None:
         return {"status": "error", "error_code": "OBSERVER_TRACE_NOT_FOUND", "message": "Observer trace context not found"}
     payload: dict[str, Any] = {"status": "ok", **detail}
@@ -421,7 +399,18 @@ async def observer_trace_detail(
         payload["agent_actions_warning"] = (
             "agent actions require live server runtime and are not available in debug_readonly MCP"
         )
-    return _redact_debug_payload(payload)
+    return redact_observer_payload(payload)
+
+
+async def observer_trace_list(
+    session: AsyncSession, filters: TraceOverlayFilters, *, limit: int = 25
+) -> dict[str, Any]:
+    traces = await ObserverOverlayService(session, project_on_read=False).search_traces(filters, limit=limit)
+    return redact_observer_payload({
+        "status": "ok",
+        "visible_count": len(traces),
+        "traces": traces,
+    })
 
 
 async def observer_ticket_summary(
@@ -436,14 +425,14 @@ async def observer_ticket_summary(
     ticket_id = str(ticket_id or "").strip()
     if not ticket_id:
         return {"status": "error", "error_code": "TICKET_ID_REQUIRED", "message": "ticket_id is required"}
-    payload = await ObserverOverlayService(session).get_ticket_observer_summary(
+    payload = await ObserverOverlayService(session, project_on_read=False).get_ticket_observer_summary(
         ticket_id,
         trace_limit=_limit(trace_limit, default=8, cap=25),
         signature_limit=_limit(signature_limit, default=6, cap=25),
         span_limit=_limit(span_limit, default=12, cap=50),
         occurrence_limit=_limit(occurrence_limit, default=6, cap=50),
     )
-    return _redact_debug_payload({"status": "ok", **payload})
+    return redact_observer_payload({"status": "ok", **payload})
 
 
 async def _latest_runtime_snapshot(
@@ -507,7 +496,7 @@ async def runtime_snapshot(session: AsyncSession, *, process_kind: str | None = 
     }
     if include_details:
         payload["snapshot"] = _runtime_snapshot_payload(row)
-    return _redact_debug_payload(payload)
+    return redact_observer_payload(payload)
 
 
 async def agent_presence_snapshot(
@@ -542,7 +531,7 @@ async def observer_debug_bundle_v2(session: AsyncSession, filters: ObserverDebug
             "message": "Provide q, trace_id, ticket_id, operation_id, device_id, route, playbook_run_id or step_run_id.",
         }
     limit = _limit(filters.limit, default=20, cap=100)
-    service = ObserverOverlayService(session)
+    service = ObserverOverlayService(session, project_on_read=False)
     overlay_filters = _overlay_filters(filters)
     related_traces = await service.search_traces(overlay_filters, limit=limit)
     primary_trace_id = filters.trace_id or (related_traces[0].get("trace_id") if related_traces else None)
@@ -630,7 +619,7 @@ async def observer_debug_bundle_v2(session: AsyncSession, filters: ObserverDebug
         "limits": {"limit": limit, "related_traces": len(related_traces), "redaction": "recursive"},
         "redaction": {"applied": True},
     }
-    return _redact_debug_payload(payload)
+    return redact_observer_payload(payload)
 
 
 async def _load_ticket_context(session: AsyncSession, ticket_id: str) -> dict[str, Any] | None:

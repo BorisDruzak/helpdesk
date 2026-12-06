@@ -37,7 +37,12 @@ it('rejects an extra person selector or wrong environment before navigating',()=
 
 it('offers explicit AD login and retains the continuation for its verified callback',async()=>{
   fixture.status='anonymous';
-  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify({status:'success',data:{sso_enabled:true,self_registration_enabled:true}}),{headers:{'Content-Type':'application/json'}})));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const data = path === '/api/web/session/capabilities'
+      ? {sso_enabled:true,self_registration_enabled:true}
+      : {enabled:false};
+    return new Response(JSON.stringify({status:'success',data}), {headers:{'Content-Type':'application/json'}});
+  }));
   const next='/app/worktime/connect?'+query;
   render(<MemoryRouter initialEntries={['/app/login?next='+encodeURIComponent(next)]}><LoginPage/></MemoryRouter>);
   const link=await screen.findByRole('link',{name:'Войти через AD'});

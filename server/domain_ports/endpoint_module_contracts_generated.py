@@ -26,6 +26,15 @@ class AdapterSummaryItemV1(_Contract):
     speed_mbps: Annotated[StrictInt, Field(ge=0, le=1000000)] = Field(ge=0, le=1000000)
     state: Literal['up', 'down', 'unknown']
 
+class BrowserDiagnosticObservationV1(_Contract):
+    source: Literal['browser_sensor'] = Field(default='browser_sensor')
+    context: Literal['browser'] = Field(default='browser')
+    browser_family: Literal['chrome', 'yandex']
+    state: Literal['active', 'closed', 'not_installed', 'unknown']
+    observed_at: AwareDatetime | None
+    extension_seen_at: AwareDatetime | None
+    reason: Literal['unobserved', 'unavailable', 'stale'] | None = Field(default=None)
+
 class DnsResolveResultV1(_Contract):
     address_count: Annotated[StrictInt, Field(ge=0, le=16)] = Field(ge=0, le=16)
     addresses: list[NetworkAddressV1] = Field(default_factory=list, max_length=16)
@@ -54,6 +63,54 @@ class EndpointDeviceModulesPageV1(_Contract):
     observed_at: AwareDatetime
     schema_version: Literal['endpoint_device_modules_v1'] = Field(default='endpoint_device_modules_v1')
 
+class EndpointDiagnosticDeliveryStepV1(_Contract):
+    sequence: Annotated[StrictInt, Field(ge=0.0, le=7.0)] = Field(ge=0.0, le=7.0)
+    step_id: Annotated[StrictStr, Field(min_length=1, max_length=64, pattern='^[a-z][a-z0-9_]{0,63}$')] = Field(min_length=1, max_length=64, pattern='^[a-z][a-z0-9_]{0,63}$')
+    capability: Literal['dns.resolve', 'network.ping', 'tcp.connect', 'network.service_path', 'route.get', 'adapter.list', 'system.service_status', 'system.resource_snapshot', 'process.list', 'process.find', 'service.list', 'service.status', 'printer.list', 'printer.status', 'printer.queue.summary', 'printer.queue.inspect', 'software.list', 'software.find', 'filesystem.free_space', 'filesystem.path_exists', 'filesystem.file_metadata', 'eventlog.query', 'eventlog.recent_errors', 'https.head', 'peripheral.summary', 'eventlog.metadata', 'system.resource_series']
+    command_id: UUID | None
+    state: Literal['queued', 'delivered', 'acknowledged', 'running', 'succeeded', 'failed', 'canceled', 'expired']
+    execution: Literal['pending', 'active', 'finished', 'skipped']
+    last_transition_at: AwareDatetime | None
+    gateway_elapsed_ms: Annotated[StrictInt, Field(ge=0.0)] | None
+    collection_elapsed_ms: Annotated[StrictInt, Field(ge=0.0, le=3600000.0)] | None = Field(default=None)
+    evidence_state: Literal['available', 'unavailable', 'expired']
+    observation: EndpointDiagnosticObservationV1 | None
+    reason: Annotated[StrictStr, Field(max_length=64, pattern='^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')] | None = Field(default=None)
+
+class EndpointDiagnosticDeliveryV1(_Contract):
+    schema_version: Literal['endpoint_diagnostic_delivery_v1'] = Field(default='endpoint_diagnostic_delivery_v1')
+    operation_id: UUID
+    device_id: UUID
+    observed_at: AwareDatetime
+    state: Literal['queued', 'delivered', 'acknowledged', 'running', 'succeeded', 'failed', 'canceled', 'expired']
+    last_transition_at: AwareDatetime | None
+    reason: Annotated[StrictStr, Field(max_length=64, pattern='^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')] | None = Field(default=None)
+    steps: list[EndpointDiagnosticDeliveryStepV1] = Field(min_length=1, max_length=8)
+
+class EndpointDiagnosticObservationV1(_Contract):
+    source: Literal['endpoint_agent', 'windows_event_log', 'systemd_journal', 'windows_spooler', 'cups_ipp']
+    collected_at: AwareDatetime
+    outcome: Literal['positive', 'negative', 'observed', 'unknown']
+    completeness: Literal['complete', 'partial', 'truncated', 'unavailable', 'unknown']
+    reason: Annotated[StrictStr, Field(max_length=64, pattern='^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')] | None = Field(default=None)
+
+class EndpointDiagnosticPresenceV1(_Contract):
+    schema_version: Literal['endpoint_diagnostic_presence_v1'] = Field(default='endpoint_diagnostic_presence_v1')
+    device_id: UUID
+    observed_at: AwareDatetime
+    last_seen_at: AwareDatetime | None
+    state: Literal['current', 'no_current_session', 'stale', 'unknown']
+    agent_version: Annotated[StrictStr, Field(max_length=32, pattern='^[0-9]+\\.[0-9]+\\.[0-9]+$')] | None
+    effective_capabilities: list[Annotated[StrictStr, Field(max_length=64, pattern='^[a-z][a-z0-9_.]*$')]] = Field(max_length=64)
+
+class EndpointDiagnosticSessionV1(_Contract):
+    schema_version: Literal['endpoint_diagnostic_session_v1'] = Field(default='endpoint_diagnostic_session_v1')
+    device_id: UUID
+    observed_at: AwareDatetime
+    service_presence: EndpointDiagnosticPresenceV1
+    interactive: InteractiveDiagnosticObservationV1
+    browsers: tuple[BrowserDiagnosticObservationV1, BrowserDiagnosticObservationV1] = Field(min_length=2, max_length=2)
+
 class EndpointRecipeModuleSpecV1(_Contract):
     inputs: list[ModuleRecipeInputV1] = Field(default_factory=list, max_length=8)
     module_key: Annotated[StrictStr, Field(min_length=3, max_length=128, pattern='^[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*){1,7}$')] = Field(min_length=3, max_length=128, pattern='^[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*){1,7}$')
@@ -62,7 +119,7 @@ class EndpointRecipeModuleSpecV1(_Contract):
     supported_platforms: list[Literal['linux_amd64', 'windows_amd64']] = Field(min_length=1, max_length=2)
 
 class EndpointRecipeStepV1(_Contract):
-    capability: Literal['dns.resolve', 'network.ping', 'tcp.connect', 'route.get', 'adapter.list', 'system.service_status', 'system.resource_snapshot', 'process.list', 'process.find', 'service.list', 'service.status', 'printer.list', 'printer.status', 'printer.queue.summary', 'software.list', 'software.find', 'filesystem.free_space', 'filesystem.path_exists', 'filesystem.file_metadata', 'eventlog.query', 'eventlog.recent_errors']
+    capability: Literal['dns.resolve', 'network.ping', 'tcp.connect', 'network.service_path', 'route.get', 'adapter.list', 'system.service_status', 'system.resource_snapshot', 'process.list', 'process.find', 'service.list', 'service.status', 'printer.list', 'printer.status', 'printer.queue.summary', 'printer.queue.inspect', 'software.list', 'software.find', 'filesystem.free_space', 'filesystem.path_exists', 'filesystem.file_metadata', 'eventlog.query', 'eventlog.recent_errors', 'https.head', 'peripheral.summary', 'eventlog.metadata', 'system.resource_series']
     parameters: dict[Annotated[StrictStr, Field(pattern='^[a-z][a-z0-9_]{0,63}$', min_length=1, max_length=64)], Annotated[RecipeInputBindingV1 | RecipeLiteralBindingV1, Field(discriminator='kind')]] = Field(max_length=4)
     step_id: Annotated[StrictStr, Field(min_length=1, max_length=64, pattern='^[a-z][a-z0-9_]{0,63}$')] = Field(min_length=1, max_length=64, pattern='^[a-z][a-z0-9_]{0,63}$')
 
@@ -72,6 +129,17 @@ class EventFactV1(_Contract):
     provider: Annotated[StrictStr, Field(min_length=1, max_length=128, pattern='^[^\\x00-\\x1f\\x7f]+$')] = Field(min_length=1, max_length=128, pattern='^[^\\x00-\\x1f\\x7f]+$')
     severity: Literal['error', 'warning', 'information']
     timestamp: AwareDatetime
+
+class EventMetadataResultV1(_Contract):
+    collected_at: AwareDatetime
+    completeness: Literal['complete', 'truncated', 'unavailable']
+    error_code: Literal['eventlog_access_denied', 'eventlog_source_disabled', 'eventlog_source_unavailable', 'eventlog_query_failed', 'eventlog_timed_out', 'eventlog_unsupported'] | None = Field(default=None)
+    event_count: Annotated[StrictInt, Field(ge=0, le=32)] = Field(ge=0, le=32)
+    events: list[EventFactV1] = Field(max_length=32)
+    profile: Literal['system', 'application', 'print', 'endpoint']
+    schema_version: Literal['eventlog_metadata_result_v1']
+    source: Literal['windows_event_log', 'systemd_journal', 'unsupported']
+    status: Literal['succeeded', 'failed']
 
 class EventQueryResultV1(_Contract):
     collected_at: AwareDatetime
@@ -99,13 +167,29 @@ class FreeSpaceResultV1(_Contract):
     status: Literal['succeeded', 'failed']
     volumes: list[VolumeFactV1] = Field(default_factory=list, max_length=16)
 
+class HttpsHeadResultV1(_Contract):
+    collected_at: AwareDatetime
+    error_code: Literal['dns_not_found', 'dns_failed', 'https_address_disallowed', 'tcp_timed_out', 'tcp_unreachable', 'tls_timed_out', 'tls_certificate_invalid', 'tls_failed', 'http_timed_out', 'http_invalid_response', 'http_failed'] | None = Field(default=None)
+    http_status: Annotated[StrictInt, Field(ge=200, le=599)] | None = Field(default=None)
+    schema_version: Literal['https_head_result_v1']
+    status: Literal['succeeded', 'failed']
+    target: Annotated[StrictStr, Field(min_length=1, max_length=253)] = Field(min_length=1, max_length=253)
+    tls_verified: StrictBool
+
+class InteractiveDiagnosticObservationV1(_Contract):
+    source: Literal['session_v1'] = Field(default='session_v1')
+    context: Literal['interactive'] = Field(default='interactive')
+    state: Literal['present', 'absent', 'unknown']
+    observed_at: AwareDatetime | None
+    reason: Literal['unobserved', 'unavailable', 'stale'] | None = Field(default=None)
+
 class ModuleCapabilityAuthoringV1(_Contract):
-    capability: Literal['dns.resolve', 'network.ping', 'tcp.connect', 'route.get', 'adapter.list', 'system.service_status', 'system.resource_snapshot', 'process.list', 'process.find', 'service.list', 'service.status', 'printer.list', 'printer.status', 'printer.queue.summary', 'software.list', 'software.find', 'filesystem.free_space', 'filesystem.path_exists', 'filesystem.file_metadata', 'eventlog.query', 'eventlog.recent_errors']
+    capability: Literal['dns.resolve', 'network.ping', 'tcp.connect', 'network.service_path', 'route.get', 'adapter.list', 'system.service_status', 'system.resource_snapshot', 'process.list', 'process.find', 'service.list', 'service.status', 'printer.list', 'printer.status', 'printer.queue.summary', 'printer.queue.inspect', 'software.list', 'software.find', 'filesystem.free_space', 'filesystem.path_exists', 'filesystem.file_metadata', 'eventlog.query', 'eventlog.recent_errors', 'https.head', 'peripheral.summary', 'eventlog.metadata', 'system.resource_series']
     category: Literal['network', 'system', 'process', 'service', 'printer', 'software', 'eventlog', 'filesystem']
     consent_required: Literal[False]
     display_name_ru: Annotated[StrictStr, Field(min_length=1, max_length=128)] = Field(min_length=1, max_length=128)
     execution_timeout_seconds: Annotated[StrictInt, Field(ge=1, le=30)] = Field(ge=1, le=30)
-    feature_flag: Literal['endpoint_network_primitives_enabled', 'endpoint_read_only_primitives_enabled', 'endpoint_system_primitives_enabled', 'endpoint_process_primitives_enabled', 'endpoint_printer_primitives_enabled', 'endpoint_software_primitives_enabled', 'endpoint_filesystem_primitives_enabled', 'endpoint_eventlog_primitives_enabled']
+    feature_flag: Literal['endpoint_network_primitives_enabled', 'endpoint_network_service_path_enabled', 'endpoint_read_only_primitives_enabled', 'endpoint_system_primitives_enabled', 'endpoint_process_primitives_enabled', 'endpoint_printer_primitives_enabled', 'endpoint_peripheral_primitives_enabled', 'endpoint_software_primitives_enabled', 'endpoint_filesystem_primitives_enabled', 'endpoint_eventlog_primitives_enabled', 'endpoint_diagnostic_extensions_enabled']
     max_result_items: Annotated[StrictInt, Field(ge=1, le=100)] = Field(ge=1, le=100)
     minimum_agent_version: Annotated[StrictStr, Field(min_length=5, max_length=32, pattern='^\\d+\\.\\d+\\.\\d+$')] = Field(min_length=5, max_length=32, pattern='^\\d+\\.\\d+\\.\\d+$')
     parameter_schema_version: Annotated[StrictStr, Field(min_length=1, max_length=128)] = Field(min_length=1, max_length=128)
@@ -139,9 +223,9 @@ class ModuleOperationDetailV1(_Contract):
     version: Annotated[StrictStr, Field(min_length=5, max_length=64, pattern='^\\d+\\.\\d+\\.\\d+$')] = Field(min_length=5, max_length=64, pattern='^\\d+\\.\\d+\\.\\d+$')
 
 class ModuleOperationStepV1(_Contract):
-    capability: Literal['dns.resolve', 'network.ping', 'tcp.connect', 'route.get', 'adapter.list', 'system.service_status', 'system.resource_snapshot', 'process.list', 'process.find', 'service.list', 'service.status', 'printer.list', 'printer.status', 'printer.queue.summary', 'software.list', 'software.find', 'filesystem.free_space', 'filesystem.path_exists', 'filesystem.file_metadata', 'eventlog.query', 'eventlog.recent_errors']
+    capability: Literal['dns.resolve', 'network.ping', 'tcp.connect', 'network.service_path', 'route.get', 'adapter.list', 'system.service_status', 'system.resource_snapshot', 'process.list', 'process.find', 'service.list', 'service.status', 'printer.list', 'printer.status', 'printer.queue.summary', 'printer.queue.inspect', 'software.list', 'software.find', 'filesystem.free_space', 'filesystem.path_exists', 'filesystem.file_metadata', 'eventlog.query', 'eventlog.recent_errors', 'https.head', 'peripheral.summary', 'eventlog.metadata', 'system.resource_series']
     error_code: Annotated[StrictStr, Field(min_length=3, max_length=64, pattern='^[a-z][a-z0-9_]{1,63}$')] | None = Field(default=None)
-    safe_result: Annotated[DnsResolveResultV1 | NetworkPingResultV1 | TcpConnectResultV1 | RouteGetResultV1 | AdapterListResultV1 | endpoint_contracts__read_only_primitives__ServiceStatusResultV1 | SystemResourceSnapshotResultV1 | ProcessListResultV1 | ProcessFindResultV1 | ServiceListResultV1 | endpoint_contracts__service_printer_primitives__ServiceStatusResultV1 | PrinterListResultV1 | PrinterStatusResultV1 | PrinterQueueSummaryResultV1 | SoftwareListResultV1 | SoftwareFindResultV1 | FreeSpaceResultV1 | PathExistsResultV1 | FileMetadataResultV1 | EventQueryResultV1 | RecentErrorsResultV1, Field(discriminator='schema_version')] | None = Field(default=None)
+    safe_result: Annotated[DnsResolveResultV1 | NetworkPingResultV1 | TcpConnectResultV1 | HttpsHeadResultV1 | PeripheralSummaryResultV1 | NetworkServicePathResultV1 | RouteGetResultV1 | AdapterListResultV1 | endpoint_contracts__read_only_primitives__ServiceStatusResultV1 | SystemResourceSnapshotResultV1 | SystemResourceSeriesResultV1 | ProcessListResultV1 | ProcessFindResultV1 | ServiceListResultV1 | endpoint_contracts__service_printer_primitives__ServiceStatusResultV1 | PrinterListResultV1 | PrinterStatusResultV1 | PrinterQueueSummaryResultV1 | PrinterQueueInspectResultV1 | SoftwareListResultV1 | SoftwareFindResultV1 | FreeSpaceResultV1 | PathExistsResultV1 | FileMetadataResultV1 | EventQueryResultV1 | RecentErrorsResultV1 | EventMetadataResultV1, Field(discriminator='schema_version')] | None = Field(default=None)
     sequence: Annotated[StrictInt, Field(ge=0, le=7)] = Field(ge=0, le=7)
     status: Literal['queued', 'delivered', 'acknowledged', 'running', 'succeeded', 'failed', 'canceled', 'expired']
 
@@ -186,6 +270,26 @@ class NetworkPingResultV1(_Contract):
     target: Annotated[StrictStr, Field(min_length=1, max_length=253)] = Field(min_length=1, max_length=253)
     transmitted: Annotated[StrictInt, Field(ge=0, le=5)] = Field(ge=0, le=5)
 
+class NetworkServicePathResultV1(_Contract):
+    checked_address: NetworkAddressV1 | None = Field(default=None)
+    collected_at: AwareDatetime
+    destination_key: Annotated[StrictStr, Field(min_length=1, max_length=48, pattern='^[a-z][a-z0-9_-]*$')] = Field(min_length=1, max_length=48, pattern='^[a-z][a-z0-9_-]*$')
+    error_code: Literal['destination_not_configured', 'network_target_denied'] | None = Field(default=None)
+    http_status: Annotated[StrictInt, Field(ge=200, le=599)] | None = Field(default=None)
+    outcome: Literal['healthy', 'unhealthy', 'unknown']
+    route_source_address: NetworkAddressV1 | None = Field(default=None)
+    schema_version: Literal['network_service_path_result_v1']
+    source: Literal['endpoint_agent']
+    status: Literal['succeeded', 'failed']
+    steps: list[NetworkServicePathStepV1] = Field(min_length=5, max_length=5)
+
+class NetworkServicePathStepV1(_Contract):
+    collected_at: AwareDatetime
+    duration_ms: Annotated[StrictInt, Field(ge=0, le=30000)] = Field(ge=0, le=30000)
+    reason: Literal['destination_not_configured', 'network_target_denied', 'dns_not_found', 'dns_timed_out', 'dns_failed', 'route_unavailable', 'route_timed_out', 'tcp_refused', 'tcp_timed_out', 'tcp_unreachable', 'tls_certificate_untrusted', 'tls_hostname_mismatch', 'tls_certificate_expired', 'tls_timed_out', 'tls_failed', 'http_redirect', 'http_status_unhealthy', 'http_timed_out', 'http_failed', 'dependency_failed'] | None = Field(default=None)
+    stage: Literal['dns', 'route', 'tcp', 'tls', 'http']
+    status: Literal['succeeded', 'failed', 'skipped']
+
 class PathExistsResultV1(_Contract):
     collected_at: AwareDatetime
     error_code: Annotated[StrictStr, Field(min_length=1, max_length=64, pattern='^[a-z][a-z0-9_]*$')] | None = Field(default=None)
@@ -193,6 +297,16 @@ class PathExistsResultV1(_Contract):
     kind: Literal['file', 'directory', 'other', 'missing']
     path_key: Literal['endpoint_install_root', 'endpoint_data_root', 'endpoint_runtime_manifest']
     schema_version: Literal['filesystem_path_exists_result_v1']
+    status: Literal['succeeded', 'failed']
+
+class PeripheralSummaryResultV1(_Contract):
+    collected_at: AwareDatetime
+    detected_count: Annotated[StrictInt, Field(ge=0, le=4096)] | None = Field(default=None)
+    error_code: Literal['peripheral_inventory_failed', 'peripheral_inventory_unavailable'] | None = Field(default=None)
+    kind: Literal['audio', 'camera', 'display', 'imaging', 'usb']
+    problem_count: Annotated[StrictInt, Field(ge=0, le=4096)] | None = Field(default=None)
+    schema_version: Literal['peripheral_summary_result_v1']
+    source: Literal['windows_pnp', 'linux_sysfs'] | None = Field(default=None)
     status: Literal['succeeded', 'failed']
 
 class PrinterFactV1(_Contract):
@@ -207,6 +321,20 @@ class PrinterListResultV1(_Contract):
     error_code: Annotated[StrictStr, Field(min_length=1, max_length=64, pattern='^[a-z][a-z0-9_]*$')] | None = Field(default=None)
     printers: list[PrinterFactV1] = Field(default_factory=list, max_length=16)
     schema_version: Literal['printer_list_result_v1']
+    status: Literal['succeeded', 'failed']
+
+class PrinterQueueInspectResultV1(_Contract):
+    collected_at: AwareDatetime
+    completeness: Literal['complete', 'truncated', 'unavailable']
+    error_code: Literal['print_service_unavailable', 'printer_queue_unsupported', 'printer_queue_access_denied', 'printer_queue_timed_out', 'printer_queue_inspect_failed'] | None = Field(default=None)
+    held_count: Annotated[StrictInt, Field(ge=0, le=128)] | None = Field(default=None)
+    oldest_job_age_seconds: Annotated[StrictInt, Field(ge=0, le=31536000)] | None = Field(default=None)
+    printer_name: Annotated[StrictStr, Field(min_length=1, max_length=128, pattern='^[^\\x00-\\x1f\\x7f]+$')] = Field(min_length=1, max_length=128, pattern='^[^\\x00-\\x1f\\x7f]+$')
+    queue_exists: StrictBool | None = Field(default=None)
+    queued_count: Annotated[StrictInt, Field(ge=0, le=128)] | None = Field(default=None)
+    schema_version: Literal['printer_queue_inspect_result_v1']
+    source: Literal['windows_spooler', 'cups_ipp', 'unsupported']
+    state: Literal['ready', 'paused', 'offline', 'error', 'unknown', 'not_found']
     status: Literal['succeeded', 'failed']
 
 class PrinterQueueSummaryResultV1(_Contract):
@@ -330,6 +458,14 @@ class SoftwareListResultV1(_Contract):
     software: list[SoftwareFactV1] = Field(default_factory=list, max_length=32)
     status: Literal['succeeded', 'failed']
 
+class SystemResourceSeriesResultV1(_Contract):
+    collected_at: AwareDatetime
+    completeness: Literal['complete', 'partial', 'unavailable']
+    error_code: Literal['resource_series_unavailable'] | None = Field(default=None)
+    samples: list[SystemResourceSnapshotResultV1] = Field(min_length=3, max_length=3)
+    schema_version: Literal['system_resource_series_result_v1']
+    status: Literal['succeeded', 'failed']
+
 class SystemResourceSnapshotResultV1(_Contract):
     collected_at: AwareDatetime
     cpu_percent: Annotated[StrictFloat, Field(ge=0, le=100)] | None = Field(default=None)
@@ -375,5 +511,5 @@ class endpoint_contracts__service_printer_primitives__ServiceStatusResultV1(_Con
     service: ServiceFactV1 | None = Field(default=None)
     status: Literal['succeeded', 'failed']
 
-for _model in (AdapterListResultV1, AdapterSummaryItemV1, DnsResolveResultV1, EndpointCapabilityParameterDescriptorV1, EndpointDeviceModulesPageV1, EndpointRecipeModuleSpecV1, EndpointRecipeStepV1, EventFactV1, EventQueryResultV1, FileMetadataResultV1, FreeSpaceResultV1, ModuleCapabilityAuthoringV1, ModuleCapabilityCatalogV1, ModuleOperationCreateV1, ModuleOperationDetailV1, ModuleOperationStepV1, ModuleOperationV1, ModuleRecipeInputV1, ModuleVersionViewV1, NetworkAddressV1, NetworkPingResultV1, PathExistsResultV1, PrinterFactV1, PrinterListResultV1, PrinterQueueSummaryResultV1, PrinterStatusResultV1, ProcessFindResultV1, ProcessListResultV1, ProcessSummaryV1, PublishedDeviceModuleV1, RecentErrorsResultV1, RecipeInputBindingV1, RecipeLiteralBindingV1, RouteGetResultV1, ServiceFactV1, ServiceListResultV1, SoftwareFactV1, SoftwareFindResultV1, SoftwareListResultV1, SystemResourceSnapshotResultV1, TcpConnectResultV1, VolumeFactV1, endpoint_contracts__read_only_primitives__ServiceStatusResultV1, endpoint_contracts__service_printer_primitives__ServiceStatusResultV1):
+for _model in (AdapterListResultV1, AdapterSummaryItemV1, BrowserDiagnosticObservationV1, DnsResolveResultV1, EndpointCapabilityParameterDescriptorV1, EndpointDeviceModulesPageV1, EndpointDiagnosticDeliveryStepV1, EndpointDiagnosticDeliveryV1, EndpointDiagnosticObservationV1, EndpointDiagnosticPresenceV1, EndpointDiagnosticSessionV1, EndpointRecipeModuleSpecV1, EndpointRecipeStepV1, EventFactV1, EventMetadataResultV1, EventQueryResultV1, FileMetadataResultV1, FreeSpaceResultV1, HttpsHeadResultV1, InteractiveDiagnosticObservationV1, ModuleCapabilityAuthoringV1, ModuleCapabilityCatalogV1, ModuleOperationCreateV1, ModuleOperationDetailV1, ModuleOperationStepV1, ModuleOperationV1, ModuleRecipeInputV1, ModuleVersionViewV1, NetworkAddressV1, NetworkPingResultV1, NetworkServicePathResultV1, NetworkServicePathStepV1, PathExistsResultV1, PeripheralSummaryResultV1, PrinterFactV1, PrinterListResultV1, PrinterQueueInspectResultV1, PrinterQueueSummaryResultV1, PrinterStatusResultV1, ProcessFindResultV1, ProcessListResultV1, ProcessSummaryV1, PublishedDeviceModuleV1, RecentErrorsResultV1, RecipeInputBindingV1, RecipeLiteralBindingV1, RouteGetResultV1, ServiceFactV1, ServiceListResultV1, SoftwareFactV1, SoftwareFindResultV1, SoftwareListResultV1, SystemResourceSeriesResultV1, SystemResourceSnapshotResultV1, TcpConnectResultV1, VolumeFactV1, endpoint_contracts__read_only_primitives__ServiceStatusResultV1, endpoint_contracts__service_printer_primitives__ServiceStatusResultV1):
     _model.model_rebuild()

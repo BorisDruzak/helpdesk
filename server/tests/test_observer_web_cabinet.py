@@ -1153,7 +1153,7 @@ async def test_web_cabinet_integrity_recomputes_profile_completion_when_ticket_l
     assert event is not None
     assert event.severity == "high"
     assert event.evidence_json["profile_completion_source"] == "registry_recomputed"
-    assert set(event.evidence_json["missing_field_keys"]) >= {"department_id", "location_id", "phone"}
+    assert set(event.evidence_json["missing_field_keys"]) == {"department_id", "phone"}
 
 
 @pytest.mark.asyncio
@@ -2048,6 +2048,11 @@ async def test_web_session_register_writes_web_session_observer_event(
     session_maker = async_sessionmaker(test_engine, expire_on_commit=False)
     login = f"observer-register-{uuid.uuid4().hex[:8]}@example.test"
     request_id = f"phase-d-register-{uuid.uuid4().hex[:8]}"
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(session_handlers_module, "check_code", AsyncMock(return_value=object()))
+    monkeypatch.setattr(session_handlers_module, "confirm_registration_address", AsyncMock(return_value=True))
+    contact = {"request_id": str(uuid.uuid4()), "email": login, "email_code": "01234567"}
 
     @asynccontextmanager
     async def test_get_session():
@@ -2067,6 +2072,7 @@ async def test_web_session_register_writes_web_session_observer_event(
         headers={"X-Request-ID": request_id},
         json={
             "login": login,
+            **contact,
             "password": "VeryStrong123!",
             "password_repeat": "VeryStrong123!",
         },

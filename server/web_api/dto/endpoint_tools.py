@@ -2,7 +2,7 @@
 from typing import Literal
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, AwareDatetime
-from domain_ports.endpoint_module_contracts_generated import ModuleOperationDetailV1
+from domain_ports.endpoint_module_contracts_generated import EndpointDiagnosticDeliveryV1, ModuleOperationDetailV1
 from domain_ports.endpoint import EndpointDiagnosticResultProjection
 from domain_ports.endpoint_context import EndpointContextSnapshot
 from diagnostics.endpoint_tool_parameters import ToolInputV1, FixedSettingV1
@@ -68,6 +68,7 @@ class EndpointToolRunPayloadV1(_DTO):
     status: Literal["create_pending", "queued", "delivered", "acknowledged", "running", "succeeded", "failed", "canceled", "expired"]
     remote_ref: str | None
     safe_result: ModuleOperationDetailV1 | EndpointContextSnapshot | EndpointDiagnosticResultProjection | None
+    delivery_snapshot: EndpointDiagnosticDeliveryV1 | None = None
     error_code: str | None
     created_at: AwareDatetime
     batch_id: str | None

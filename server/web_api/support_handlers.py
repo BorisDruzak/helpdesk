@@ -9,7 +9,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import cmp_to_key
-from typing import Any
+from typing import Any, Literal
 
 from aiohttp import web
 from loguru import logger
@@ -50,6 +50,8 @@ from app.services.operation_service import OperationService
 from app.repos.ui_actor_memberships import ui_actor_membership_ids
 from app.services.playbook_engine import start_run
 from auth.middleware import ensure_server_request_id, require_auth
+from auth.context import AuthType
+from tickets.transition_idempotency import read_transition_receipt, store_transition_receipt, transition_intent
 from consent.operation_consent import create_operation_user_consent
 from consent.service import ConsentAccessError
 from customer_history.context_builder import CustomerHistoryContextBuilder
@@ -444,6 +446,13 @@ def _permission_denied(permission_code: str) -> web.Response:
     )
 
 
+async def _get_support_ticket_or_response(request, session, *, allow_ticket_code: bool = False, lock_manager: bool = False):
+    kwargs = {"allow_ticket_code": True} if allow_ticket_code else {"write": False}
+    if request["auth_context"].actor_role == "manager":
+        kwargs.update(allow_manager=True, for_update=lock_manager)
+    return await _get_ticket_or_response(request, session, **kwargs)
+
+
 async def _require_permission(session, auth_context, permission_code: str) -> web.Response | None:
     if await can(session, auth_context, permission_code):
         return None
@@ -522,7 +531,7 @@ def _normalize_saved_view_sort(sort: list[dict[str, Any]] | None) -> list[dict[s
 
 
 async def _support_accessible_queue_ids(session, auth_context) -> set[int]:
-    if getattr(auth_context, "actor_role", None) == "admin" or (unified_queue_enabled() and getattr(auth_context, "actor_role", None) == "support"):
+    if getattr(auth_context, "actor_role", None) in {"admin", "manager"} or (unified_queue_enabled() and getattr(auth_context, "actor_role", None) == "support"):
         rows = (await session.execute(select(TicketQueue.id).where(TicketQueue.is_active.is_(True)))).scalars().all()
         return {int(row) for row in rows if row is not None}
     actor_id = str(getattr(auth_context, "actor_id", "") or "").strip()
@@ -674,7 +683,9 @@ def _support_dispatch_device_id(ticket: object) -> str:
     return str(resolve_ticket_diagnostic_target(ticket).dispatch_device_id or "").strip()
 
 
-def _build_ticket_item(ticket_data: dict) -> SupportQueueTicketItem:
+def _build_ticket_item(
+    ticket_data: dict, *, sla_timer: SupportTicketTimerPayload | None = None,
+) -> SupportQueueTicketItem:
     unread_messages = int(ticket_data.get("support_unread_user_messages") or 0)
     return SupportQueueTicketItem(
         ticket_id=str(ticket_data.get("ticket_id") or ""),
@@ -691,6 +702,7 @@ def _build_ticket_item(ticket_data: dict) -> SupportQueueTicketItem:
         first_response_at=ticket_data.get("first_response_at"),
         first_response_due_at=ticket_data.get("first_response_due_at"),
         resolution_due_at=ticket_data.get("resolution_due_at"),
+        sla_timer=sla_timer,
         status_reason=ticket_data.get("status_reason"),
         priority=ticket_data.get("priority"),
         priority_class=ticket_data.get("priority_class"),
@@ -731,34 +743,40 @@ def _ticket_timer_payload(ticket, **kwargs) -> SupportTicketTimerPayload:
     return SupportTicketTimerPayload(**project_ticket_timer(ticket, **kwargs))
 
 
+def _support_sla_timer(
+    ticket, metric: Literal["first_response", "resolution"], now: datetime,
+) -> SupportTicketTimerPayload:
+    if (metric == "first_response" and getattr(ticket, "first_response_at", None) is None
+            and getattr(ticket, "status", None) == "resolved" and _resolution_confirmation_pending(ticket)):
+        return SupportTicketTimerPayload(status="paused")
+    completed_attr = "first_response_at"
+    if metric == "resolution":
+        completed_attr = None
+        if getattr(ticket, "status", None) in {"resolved", "closed"}:
+            completed_attr = "resolution_at" if getattr(ticket, "resolution_at", None) is not None else "resolved_at"
+    return _ticket_timer_payload(
+        ticket,
+        due_attr=f"{metric}_due_at",
+        breached_attr=f"{metric}_breached_at",
+        paused_attr="sla_paused_at",
+        paused_seconds_attr="sla_paused_seconds",
+        completed_attr=completed_attr,
+        now=now,
+    )
+
+
 def _build_support_sla_ola_payload(ticket, now: datetime | None = None) -> SupportTicketSlaOlaPayload:
     now = _aware_datetime(now) or datetime.now(timezone.utc)
     return SupportTicketSlaOlaPayload(
-        first_response=_ticket_timer_payload(
-            ticket,
-            due_attr="first_response_due_at",
-            breached_attr="first_response_breached_at",
-            paused_attr="sla_paused_at",
-            paused_seconds_attr="sla_paused_seconds",
-            completed_attr="first_response_at",
-            now=now,
-        ),
-        resolution=_ticket_timer_payload(
-            ticket,
-            due_attr="resolution_due_at",
-            breached_attr="resolution_breached_at",
-            paused_attr="sla_paused_at",
-            paused_seconds_attr="sla_paused_seconds",
-            completed_attr=("resolution_at" if getattr(ticket, "resolution_at", None) is not None else "resolved_at")
-            if getattr(ticket, "status", None) in {"resolved", "closed"} else None,
-            now=now,
-        ),
+        first_response=_support_sla_timer(ticket, "first_response", now),
+        resolution=_support_sla_timer(ticket, "resolution", now),
         ola_ack=_ticket_timer_payload(
             ticket,
             due_attr="ola_ack_due_at",
             breached_attr="ola_ack_breached_at",
             paused_attr="ola_paused_at",
             paused_seconds_attr="ola_paused_seconds",
+            completed_attr="ola_ack_at",
             now=now,
         ),
         ola_processing=_ticket_timer_payload(
@@ -767,6 +785,7 @@ def _build_support_sla_ola_payload(ticket, now: datetime | None = None) -> Suppo
             breached_attr="ola_processing_breached_at",
             paused_attr="ola_paused_at",
             paused_seconds_attr="ola_paused_seconds",
+            completed_attr="ola_processing_at",
             now=now,
         ),
     )
@@ -1003,6 +1022,8 @@ async def _load_support_queue_state(
     filters: dict[str, object] = {"exclude_archived": not include_archived}
     if auth_context.actor_role == "support":
         filters["support_actor_id"] = auth_context.actor_id
+    elif auth_context.actor_role == "manager":
+        filters["visible_in_management"] = True
 
     helpdesk_policy_repo = HelpdeskPolicyRepo(session)
     admin_config_repo = TicketAdminConfigRepo(session)
@@ -1042,8 +1063,11 @@ async def _load_support_queue_state(
 
     accessible_entries: list[tuple[dict, SupportQueueTicketItem]] = []
     take_projector = _SupportTakeProjector(session, repo, auth_context)
+    now = datetime.now(timezone.utc)
     for ticket in tickets:
         ticket_data = ticket_to_dict(ticket, queue_map.get(getattr(ticket, "queue_id", None)))
+        if auth_context.actor_role == "manager":
+            ticket_data["device_id"] = None
         _apply_support_workspace_visibility(ticket_data, ticket)
         if _is_support_workspace_hidden(ticket_data) and not include_hidden:
             continue
@@ -1060,7 +1084,13 @@ async def _load_support_queue_state(
             }
         )
         ticket_data["take_in_work"] = (await take_projector.project(ticket)).model_dump()
-        accessible_entries.append((ticket_data, _build_ticket_item(ticket_data)))
+        metric = (
+            "first_response"
+            if ticket_data.get("first_response_due_at") and not ticket_data.get("first_response_at")
+            else "resolution"
+        )
+        item = _build_ticket_item(ticket_data, sla_timer=_support_sla_timer(ticket, metric, now))
+        accessible_entries.append((ticket_data, item))
 
     return SupportQueueState(
         active_queues=active_queues,
@@ -1233,7 +1263,7 @@ class _SupportTakeProjector:
             return SupportTakeInWorkAvailability(reason_code=code, reason=reason)
 
         actor = self.auth.actor_id
-        if self.auth.actor_role not in {"admin", "support"} or not actor or not await self.permitted("ticket.status.change"):
+        if self.auth.actor_role not in {"admin", "support", "manager"} or not actor or not await self.permitted("ticket.status.change"):
             return denied("FORBIDDEN", "Недостаточно прав для начала работы с обращением.")
         assignee = getattr(ticket, "assignee_id", None)
         if ticket.status == "in_progress" and assignee == actor:
@@ -1398,6 +1428,10 @@ SUPPORT_TIMELINE_EVENT_PREFIXES = (
 )
 SUPPORT_TIMELINE_FILTERS = {"all", "messages", "message", "internal", "diagnostics", "history"}
 SUPPORT_TIMELINE_HISTORY_CATEGORIES = {"history", "sla", "ola", "passport", "approval", "remote_assist"}
+MANAGEMENT_TIMELINE_EVENT_TYPES = {
+    "chat_message", "status_changed", "assignee_changed", "queue_changed",
+    "queue_order_changed", "priority_changed", "classification_changed",
+}
 
 SUPPORT_TIMELINE_DETAIL_KEYS = {
     "action",
@@ -1475,6 +1509,7 @@ def _timeline_event_label(event_type: str) -> str:
         "classification_changed": "Classification changed",
         "requester_profile_changed": "Requester changed",
         "device_changed": "Device changed",
+        "diagnostic_device_selected": "Цель диагностики выбрана",
         "worklog_added": "Worklog added",
         "diagnostic_result_classified": "Diagnostic result classified",
         "routing_applied": "Routing applied",
@@ -2027,6 +2062,7 @@ async def _build_support_timeline_payload(
     state: Any = None,
     timeline_filter: str = "all",
     limit: int = 80,
+    include_diagnostics: bool = True,
 ) -> SupportTicketTimelinePayload:
     normalized_filter = _normalize_support_timeline_filter(timeline_filter)
     event_limit = min(max(limit * 3, limit), 1000)
@@ -2034,9 +2070,14 @@ async def _build_support_timeline_payload(
         ticket.ticket_id, limit=event_limit,
         chat_visibility=normalized_filter if normalized_filter in {"messages", "internal"} else None,
     )
+    if not include_diagnostics:
+        events = [
+            event for event in events
+            if event.event_type in MANAGEMENT_TIMELINE_EVENT_TYPES or event.event_type.startswith(("sla_", "ola_"))
+        ]
     presentation_by_tool = (
         await _timeline_presentation_by_tool(session=session, state=state, ticket=ticket, events=events)
-        if session is not None
+        if session is not None and include_diagnostics
         else {}
     )
     items = [
@@ -2462,7 +2503,8 @@ async def _write_support_web_observer_event(
                 person_id=person_id,
                 result=result,
                 error_code=error_code,
-                payload=payload,
+                payload={**(payload or {}), "action_source": "helpdesk_operator"}
+                if auth_context.auth_type == AuthType.OPERATOR_TOKEN else payload,
             )
     except Exception as exc:
         logger.warning(f"[support_observer] failed to write {source}.{event_type}: {exc}")
@@ -2555,7 +2597,9 @@ def _support_confirmation_observer_payload(
     return {
         "to_status": to_status,
         "confirmation_request_present": isinstance(confirmation_request, dict) and bool(confirmation_request),
-        "auto_close_policy_present": policy.get("auto_close_after_days") is not None,
+        "auto_close_policy_present": (
+            policy.get("auto_close_after_hours") is not None or policy.get("auto_close_after_days") is not None
+        ),
         "reopen_on_negative_feedback_policy_present": policy.get("reopen_on_negative_feedback") is not None,
     }
 
@@ -3125,6 +3169,15 @@ async def _build_support_device_snapshot(ticket, device, *, endpoint_port, legac
 
 async def _build_support_snapshot(request: web.Request, session, ticket, auth_context) -> SupportTicketSnapshot:
     presence = SupportTicketPresence.model_validate(_ticket_presence_payload(request, ticket))
+    if auth_context.actor_role == "manager":
+        presence.agent_online = False
+        last_event = await TicketEventsRepo(session).get_last_event(ticket.ticket_id)
+        return SupportTicketSnapshot(
+            last_event_id=int(last_event[0]) if last_event else 0,
+            notification_unread=await NotificationRepo(session).unread_count(auth_context.actor_id, auth_context=auth_context),
+            presence=presence,
+            device=SupportTicketDeviceSnapshot(connection_state="unknown"),
+        )
     notification_unread = await NotificationRepo(session).unread_count(auth_context.actor_id)
 
     device = None
@@ -3249,15 +3302,19 @@ async def _build_support_snapshot(request: web.Request, session, ticket, auth_co
     )
 
 
-async def _build_support_detail_payload(request: web.Request, session, ticket, repo, auth_context) -> SupportTicketDetailPayload:
+async def _build_support_detail_payload(
+    request: web.Request, session, ticket, repo, auth_context, *, include_observer: bool = False,
+) -> SupportTicketDetailPayload:
+    manager = auth_context.actor_role == "manager"
     chat_counters = await _chat_counters_by_ticket_ids(repo, [ticket.ticket_id])
     ticket_data = await _ticket_payload(
         session,
         ticket,
         chat_counters=chat_counters.get(ticket.ticket_id),
         include_assignment_context=True,
+        include_device_metadata=not manager,
     )
-    observer_data = await _safe_support_observer_summary(session, ticket.ticket_id)
+    observer_data = await _safe_support_observer_summary(session, ticket.ticket_id) if include_observer else None
     timeline_payload = await _build_support_timeline_payload(
         repo,
         ticket,
@@ -3265,6 +3322,7 @@ async def _build_support_detail_payload(request: web.Request, session, ticket, r
         state=request.app.get("state"),
         timeline_filter="all",
         limit=80,
+        include_diagnostics=not manager,
     )
     timeline = timeline_payload.items
 
@@ -3279,7 +3337,7 @@ async def _build_support_detail_payload(request: web.Request, session, ticket, r
     actions = await _build_support_status_actions(
         session,
         ticket,
-        is_staff=auth_context.actor_role in {"admin", "support"},
+        is_staff=auth_context.actor_role in {"admin", "support", "manager"},
         is_admin=auth_context.actor_role == "admin",
         actor_id=auth_context.actor_id,
         auth_context=auth_context,
@@ -3298,25 +3356,29 @@ async def _build_support_detail_payload(request: web.Request, session, ticket, r
     ticket_context = custom_fields.get("ticket_context")
     if not isinstance(ticket_context, dict):
         ticket_context = None
+    if manager:
+        requester_account_context = None
+        ticket_context = None
     approval_summary = await build_approval_summary(session, ticket, requester_safe=False)
     quality = await _build_support_quality_payload(session, ticket.ticket_id)
     customer_history: dict[str, Any] | None = None
     llm_context_preview: dict[str, Any] | None = None
-    try:
-        actor_context = {"actor_id": auth_context.actor_id, "actor_role": auth_context.actor_role}
-        customer_history = await CustomerHistoryProjectionService(session).history_for_ticket(
-            ticket.ticket_id,
-            actor_context=actor_context,
-            limit=10,
-        )
-        llm_context_preview = await CustomerHistoryContextBuilder(session).build_ticket_context_pack(
-            ticket.ticket_id,
-            actor_context=actor_context,
-            mode="llm_preview",
-            limit=10,
-        )
-    except Exception as exc:
-        logger.warning(f"[web_support_ticket_detail] customer history unavailable: ticket_id={ticket.ticket_id}, error={exc}")
+    if not manager:
+        try:
+            actor_context = {"actor_id": auth_context.actor_id, "actor_role": auth_context.actor_role}
+            customer_history = await CustomerHistoryProjectionService(session).history_for_ticket(
+                ticket.ticket_id,
+                actor_context=actor_context,
+                limit=10,
+            )
+            llm_context_preview = await CustomerHistoryContextBuilder(session).build_ticket_context_pack(
+                ticket.ticket_id,
+                actor_context=actor_context,
+                mode="llm_preview",
+                limit=10,
+            )
+        except Exception as exc:
+            logger.warning(f"[web_support_ticket_detail] customer history unavailable: ticket_id={ticket.ticket_id}, error={exc}")
 
     return SupportTicketDetailPayload(
         ticket=SupportTicketDetail(
@@ -3339,7 +3401,7 @@ async def _build_support_detail_payload(request: web.Request, session, ticket, r
             requester_account_context=requester_account_context,
             requester_account_warning=requester_account_warning,
             ticket_context=ticket_context,
-            device_id=ticket_data.get("device_id"),
+            device_id=None if manager else ticket_data.get("device_id"),
             ticket_type=ticket_data.get("ticket_type"),
             category_id=ticket_data.get("category_id"),
             service_id=ticket_data.get("service_id"),
@@ -3372,7 +3434,7 @@ async def _build_support_detail_payload(request: web.Request, session, ticket, r
             resolution_summary=ticket_data.get("resolution_summary"),
             requester_resolution_summary=ticket_data.get("requester_resolution_summary"),
             evidence_required=bool(ticket_data.get("evidence_required")),
-            evidence_ref=ticket_data.get("evidence_ref"),
+            evidence_ref=None if manager else ticket_data.get("evidence_ref"),
             closure_feedback=ticket_data.get("closure_feedback") or {},
             approval_summary=approval_summary,
             visibility=ticket_data.get("visibility") if isinstance(ticket_data.get("visibility"), dict) else {},
@@ -3419,7 +3481,7 @@ async def _build_support_detail_payload(request: web.Request, session, ticket, r
                 SupportTicketObserverIntegrityEvent.model_validate(item)
                 for item in observer_data.get("integrity_events", [])
             ],
-        ),
+        ) if observer_data is not None else None,
         timeline=timeline,
         snapshot=snapshot,
         actions=actions,
@@ -3580,26 +3642,26 @@ async def _build_support_knowledge_suggestions_payload(session, ticket: Ticket) 
     )
 
 
-@require_auth("admin", "support")
-async def handle_web_support_bootstrap(_request):
+@require_auth("admin", "support", "manager")
+async def handle_web_support_bootstrap(request):
+    manager = request["auth_context"].actor_role == "manager"
     payload = SupportBootstrapPayload(
         workspace="support",
         features=[
             "queue_overview",
             "ticket_workspace",
-            "observer_trace",
-            "tool_actions",
-            *(["endpoint_tools_workspace"] if config.ENDPOINT_TOOLS_WORKSPACE_ENABLED else []),
+            *([] if manager else ["observer_trace", "tool_actions"]),
+            *(["endpoint_tools_workspace"] if not manager and config.ENDPOINT_TOOLS_WORKSPACE_ENABLED else []),
         ],
         observer=SupportObserverCapabilities(
-            ticket_summary_endpoint="/api/tickets/{ticket_id}/observer",
-            drawer_tab="trace",
+            ticket_summary_endpoint="" if manager else "/api/tickets/{ticket_id}/observer",
+            drawer_tab="" if manager else "trace",
         ),
     )
     return json_model_response(SuccessResponse[SupportBootstrapPayload](data=payload))
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_ticket_timeline(request: web.Request):
     timeline_filter = _normalize_support_timeline_filter(request.query.get("filter"))
     try:
@@ -3608,7 +3670,7 @@ async def handle_web_support_ticket_timeline(request: web.Request):
         limit = 80
     try:
         async with get_session() as session:
-            ticket, error, repo, _auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, _auth_context = await _get_support_ticket_or_response(request, session)
             if error:
                 return error
             payload = await _build_support_timeline_payload(
@@ -3618,6 +3680,7 @@ async def handle_web_support_ticket_timeline(request: web.Request):
                 state=request.app.get("state"),
                 timeline_filter=timeline_filter,
                 limit=limit,
+                include_diagnostics=_auth_context.actor_role != "manager",
             )
     except Exception as exc:
         logger.warning(
@@ -3858,7 +3921,7 @@ async def _support_mass_action_internal_note(
     return result, payload
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_queue_saved_views(request: web.Request):
     auth_context = request["auth_context"]
     try:
@@ -3901,7 +3964,7 @@ async def handle_web_support_queue_saved_views(request: web.Request):
         return _support_json_error("Saved queue views are unavailable", status=500, error_code="SERVER_ERROR")
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_queue_saved_view_create(request: web.Request):
     data = await _read_support_json(request)
     if isinstance(data, web.Response):
@@ -3963,7 +4026,7 @@ async def handle_web_support_queue_saved_view_create(request: web.Request):
         return _support_json_error("Saved view was not created", status=500, error_code="SERVER_ERROR")
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_queue_saved_view_update(request: web.Request):
     view_id = str(request.match_info.get("view_id") or "").strip()
     if not view_id:
@@ -4026,7 +4089,7 @@ async def handle_web_support_queue_saved_view_update(request: web.Request):
         return _support_json_error("Saved view was not updated", status=500, error_code="SERVER_ERROR")
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_queue_saved_view_delete(request: web.Request):
     view_id = str(request.match_info.get("view_id") or "").strip()
     if not view_id:
@@ -4320,7 +4383,7 @@ async def handle_web_support_cleanup_noise(request: web.Request):
         return _support_json_error("Не удалось скрыть live/test тикеты", status=503, error_code="SUPPORT_CLEANUP_FAILED")
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_queue(request: web.Request):
     auth_context = request["auth_context"]
     scope = _normalize_scope(request.query.get("scope"))
@@ -4722,7 +4785,7 @@ async def handle_web_support_command_center(request: web.Request):
     return json_model_response(SuccessResponse[OperatorCommandCenterPayload](data=payload))
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_workspace_summary(request: web.Request):
     auth_context = request["auth_context"]
     try:
@@ -4781,14 +4844,21 @@ async def _build_support_inventory_context(
     return SupportTicketInventoryContext(status="available", context=outcome, registry=business)
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_ticket_detail(request: web.Request):
     try:
         async with get_session() as session:
-            ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session, allow_ticket_code=True)
             if error:
                 return error
-            payload = await _build_support_detail_payload(request, session, ticket, repo, auth_context)
+            payload = await _build_support_detail_payload(
+                request, session, ticket, repo, auth_context,
+                include_observer=request.query.get("include_observer") == "1" and auth_context.actor_role == "admin",
+            )
+            if auth_context.auth_type == AuthType.OPERATOR_TOKEN:
+                from web_api.operator_handlers import operator_ticket_detail
+
+                return web.json_response({"status": "success", "data": await operator_ticket_detail(session, ticket, auth_context, payload)})
     except Exception as exc:
         logger.warning(
             f"[web_support_ticket_detail] DB unavailable for ticket detail: "
@@ -4806,25 +4876,28 @@ async def handle_web_support_ticket_detail(request: web.Request):
     return json_model_response(SuccessResponse[SupportTicketDetailPayload](data=payload))
 
 
-@require_auth("admin", "support")
+@require_auth("admin", "support", "manager")
 async def handle_web_support_ticket_workspace(request: web.Request):
     try:
         async with get_session() as session:
-            ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session)
             if error:
                 return error
             detail = await _build_support_detail_payload(request, session, ticket, repo, auth_context)
-            tools = await _build_support_tools_payload(
-                ticket,
-                request.app["state"],
-            )
-            playbooks = await _build_support_playbooks_payload(session, ticket, request.app["state"])
-            passport = _passport_payload_model(await TicketPassportService(session).get_payload(ticket.ticket_id))
+            if auth_context.actor_role == "manager":
+                tools = SupportTicketToolsPayload(ticket_id=ticket.ticket_id)
+                playbooks = SupportTicketPlaybooksPayload(ticket_id=ticket.ticket_id)
+                passport = SupportTicketPassportDetailPayload(ticket_id=ticket.ticket_id, status="unavailable")
+                inventory_context = None
+            else:
+                tools = await _build_support_tools_payload(ticket, request.app["state"])
+                playbooks = await _build_support_playbooks_payload(session, ticket, request.app["state"])
+                passport = _passport_payload_model(await TicketPassportService(session).get_payload(ticket.ticket_id))
+                inventory_context = await _build_support_inventory_context(session, ticket, detail)
             knowledge = await _build_support_knowledge_suggestions_payload(session, ticket)
             sla_ola = _build_support_sla_ola_payload(ticket)
             passport_readiness = _build_support_passport_readiness_payload(ticket.ticket_id, passport)
             closure_plan = _build_support_closure_plan_payload(ticket.ticket_id, detail)
-            inventory_context = await _build_support_inventory_context(session, ticket, detail)
     except Exception as exc:
         logger.warning(
             f"[web_support_ticket_workspace] failed: ticket_id={request.match_info.get('ticket_id')}, error={exc}"
@@ -5385,7 +5458,7 @@ async def handle_web_support_ticket_worklog(request: web.Request):
         )
 
 
-@require_auth("admin", "support", "auditor")
+@require_auth("admin", "support", "auditor", "manager")
 async def handle_web_support_send_message(request: web.Request):
     try:
         data = await request.json()
@@ -5400,6 +5473,13 @@ async def handle_web_support_send_message(request: web.Request):
             status=400,
         )
 
+    operator = request["auth_context"].auth_type == AuthType.OPERATOR_TOKEN
+    if operator and (
+        not isinstance(data.get("text"), str) or not 1 <= len(data["text"].strip()) <= 12000
+        or data.get("visibility") not in ("public", "internal") or not isinstance(data.get("message_id"), str)
+        or set(data) != {"text", "visibility", "message_id"}
+    ):
+        return _support_json_error("Укажите текст, видимость и UUID сообщения", error_code="VALIDATION_ERROR")
     text = str(data.get("text") or "").strip()
     try:
         attachment_refs = _normalize_attachment_refs(data.get("attachment_refs"))
@@ -5426,8 +5506,8 @@ async def handle_web_support_send_message(request: web.Request):
         )
 
     try:
-        message_id = normalize_chat_message_id(data.get("message_id"))
-    except ChatMessageIdError as exc:
+        message_id = str(uuid.UUID(data["message_id"])) if operator else normalize_chat_message_id(data.get("message_id"))
+    except (ChatMessageIdError, ValueError) as exc:
         return web.json_response(
             {
                 "status": "error",
@@ -5439,7 +5519,7 @@ async def handle_web_support_send_message(request: web.Request):
 
     try:
         async with get_session() as session:
-            ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session)
             if error:
                 return error
             permission = "ticket.comment.internal" if visibility == "internal" else "ticket.comment.public"
@@ -5452,14 +5532,17 @@ async def handle_web_support_send_message(request: web.Request):
             if ticket is None:
                 return _support_json_error("Обращение не найдено", status=404)
             # A concurrent queue move can change read scope while the lock is awaited.
-            ticket, error, _, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, _, auth_context = await _get_support_ticket_or_response(request, session)
             if error:
                 return error
+            previous = await repo.get_chat_message_by_message_id(ticket.ticket_id, message_id) if operator else None
             if visibility == "public":
+                if operator and previous is None and ticket.assignee_id != auth_context.actor_id:
+                    return _support_json_error("Ответ может отправить исполнитель", status=403, error_code="ASSIGNEE_CONFLICT")
                 reply_error = _support_public_reply_error(
                     ticket, actor_id=auth_context.actor_id, is_admin=auth_context.actor_role == "admin",
                 )
-                if reply_error:
+                if reply_error and previous is None:
                     code, message = reply_error
                     return _support_json_error(message, status=403 if code == "ASSIGNEE_CONFLICT" else 409, error_code=code)
 
@@ -5472,6 +5555,7 @@ async def handle_web_support_send_message(request: web.Request):
                         ticket.ticket_id,
                         ticket.device_id,
                         attachment_refs,
+                        **({"management_chat": True} if auth_context.actor_role == "manager" else {}),
                     )
                 except ValueError as exc:
                     return web.json_response(
@@ -5497,7 +5581,9 @@ async def handle_web_support_send_message(request: web.Request):
                 payload["attachment_refs"] = attachment_refs
                 payload["attachments"] = attachments
             payload = enrich_chat_payload_with_requester_name(ticket, payload)
-            result = await repo.add_event(
+            if operator:
+                payload["source"] = "helpdesk_operator"
+            result = None if previous is not None else await repo.add_event(
                 ticket_id=ticket.ticket_id,
                 device_id=ticket.device_id,
                 agent_seq=None,
@@ -5507,7 +5593,7 @@ async def handle_web_support_send_message(request: web.Request):
             )
             inserted_message = result is not None
             if not inserted_message:
-                existing_message = await repo.get_chat_message_by_message_id(ticket.ticket_id, message_id)
+                existing_message = previous or await repo.get_chat_message_by_message_id(ticket.ticket_id, message_id)
                 if existing_message is None:
                     return web.json_response(
                         {
@@ -5519,7 +5605,10 @@ async def handle_web_support_send_message(request: web.Request):
                     )
                 result = (existing_message.id, existing_message.created_at)
                 existing_payload = existing_message.payload if isinstance(existing_message.payload, dict) else {}
-                if not chat_message_retry_payload_matches(existing_payload, payload):
+                if (
+                    (operator and existing_payload.get("sender_actor_id") != auth_context.actor_id)
+                    or not chat_message_retry_payload_matches(existing_payload, payload)
+                ):
                     return web.json_response(
                         {
                             "status": "error",
@@ -5593,7 +5682,7 @@ async def handle_web_support_send_message(request: web.Request):
         )
 
 
-@require_auth("admin", "support", "auditor")
+@require_auth("admin", "support", "auditor", "manager")
 async def handle_web_support_change_status(request: web.Request):
     try:
         data = await request.json()
@@ -5619,9 +5708,38 @@ async def handle_web_support_change_status(request: web.Request):
             status=400,
         )
 
+    public_comment = data.get("public_comment")
+    requester_message = None
+    if to_status == "waiting_on_user" and public_comment is not None:
+        if not isinstance(public_comment, str):
+            return _support_json_error("Сообщение заявителю должно быть текстом", status=400, error_code="VALIDATION_ERROR")
+        requester_message = public_comment = public_comment.strip() or None
+
+    operator = request["auth_context"].auth_type == AuthType.OPERATOR_TOKEN
+    source = "helpdesk_operator" if operator else "web_support_api"
+    intent = None
+    if operator or "operation_id" in data:
+        try:
+            intent = transition_intent(data)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return _support_json_error("Укажите UUID операции", error_code="INVALID_OPERATION_ID")
+    if operator:
+        fields = {
+            "in_progress": {"to_status", "operation_id"},
+            "waiting_on_user": {"to_status", "operation_id", "public_comment"},
+            "resolved": {"to_status", "operation_id", "requester_resolution_summary", "resolution_code", "close_after_resolve"},
+        }.get(to_status)
+        reply_text = data.get("requester_resolution_summary") if to_status == "resolved" else requester_message
+        if fields is None or set(data) - fields or (
+            to_status != "in_progress" and (not isinstance(reply_text, str) or not 1 <= len(reply_text.strip()) <= 12000)
+        ) or (
+            "resolution_code" in data and (not isinstance(data["resolution_code"], str) or len(data["resolution_code"]) > 100)
+        ):
+            return _support_json_error("Оператору доступно начало работы, уточнение и решение с текстом", error_code="VALIDATION_ERROR")
+
     try:
         async with get_session() as session:
-            ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session)
             if error:
                 return error
             denied = await _require_permission(session, auth_context, "ticket.status.change")
@@ -5632,9 +5750,31 @@ async def handle_web_support_change_status(request: web.Request):
             if ticket is None:
                 return _support_json_error("Обращение не найдено", status=404)
             # A concurrent queue move can change read scope while the lock is awaited.
-            ticket, error, _, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, _, auth_context = await _get_support_ticket_or_response(request, session)
             if error:
                 return error
+            if requester_message or (operator and to_status == "resolved"):
+                denied = await _require_permission(session, auth_context, "ticket.comment.public")
+                if denied:
+                    return denied
+            if intent is not None:
+                key, fingerprint = intent
+                original = await read_transition_receipt(session, ticket_id=ticket.ticket_id, actor_id=auth_context.actor_id, key=key)
+                if original is not None:
+                    if original["fingerprint"] != fingerprint:
+                        return _support_json_error("UUID операции уже использован с другими параметрами", status=409, error_code="TRANSITION_RETRY_PAYLOAD_CONFLICT")
+                    return web.json_response({"status": "success", "data": original["result"]})
+            if operator:
+                allowed_assignees = (None, auth_context.actor_id) if to_status == "in_progress" else (auth_context.actor_id,)
+                if ticket.assignee_id not in allowed_assignees:
+                    return _support_json_error("Действие доступно исполнителю", status=403, error_code="ASSIGNEE_CONFLICT")
+            if requester_message:
+                reply_error = _support_public_reply_error(
+                    ticket, actor_id=auth_context.actor_id, is_admin=auth_context.actor_role == "admin",
+                )
+                if reply_error:
+                    code, message = reply_error
+                    return _support_json_error(message, status=403 if code == "ASSIGNEE_CONFLICT" else 409, error_code=code)
             if to_status == "resolved":
                 resolution_error = _support_resolution_error(ticket, actor_id=auth_context.actor_id)
                 if resolution_error:
@@ -5654,7 +5794,7 @@ async def handle_web_support_change_status(request: web.Request):
                     code, message = _assignment_failure(exc)
                     return _support_json_error(message, status=409, error_code=code)
 
-            is_staff = auth_context.actor_role in {"admin", "support"}
+            is_staff = auth_context.actor_role in {"admin", "support", "manager"}
             from_status = ticket.status
             if to_status == "closed" and is_staff and await requires_requester_confirmation(session, ticket):
                 return _support_json_error(
@@ -5684,9 +5824,9 @@ async def handle_web_support_change_status(request: web.Request):
                     resolution_summary=data.get("resolution_summary"),
                     requester_resolution_summary=data.get("requester_resolution_summary"),
                     root_cause=data.get("root_cause"),
-                    public_comment=data.get("public_comment"),
+                    public_comment=public_comment,
                     internal_comment=data.get("internal_comment"),
-                    source="web_support_api",
+                    source=source,
                     close_after_resolve=close_after_resolve,
                 )
             except WorkflowTransitionConflict as exc:
@@ -5768,13 +5908,7 @@ async def handle_web_support_change_status(request: web.Request):
                 confirmation_required = bool(requester_confirmation_policy.get("required"))
 
             if to_status == "resolved" and is_staff and confirmation_required:
-                confirmation_request = _build_resolution_confirmation_request()
-                if isinstance(requester_confirmation_policy, dict) and requester_confirmation_policy:
-                    confirmation_request["policy"] = {
-                        key: requester_confirmation_policy.get(key)
-                        for key in ("auto_close_after_days", "reopen_on_negative_feedback")
-                        if requester_confirmation_policy.get(key) is not None
-                    }
+                confirmation_request = _build_resolution_confirmation_request(requester_confirmation_policy)
                 confirmation_request_payload = confirmation_request
                 requester_confirmation_requested = True
                 ticket = await _store_resolution_confirmation_state(
@@ -5802,6 +5936,47 @@ async def handle_web_support_change_status(request: web.Request):
             elif to_status == "closed" and _resolution_confirmation_pending(ticket):
                 ticket = await _store_resolution_confirmation_state(repo, ticket, pending=False)
                 confirmation_pending_cleared = True
+            elif requester_message:
+                message_id = str(uuid.uuid4())
+                sender_role = _message_role_from_auth(auth_context)
+                followup_payload = {
+                    "message_id": message_id,
+                    "sender_role": sender_role,
+                    "sender_actor_id": auth_context.actor_id,
+                    "sender_display_name": auth_context.actor_id,
+                    "from": sender_role,
+                    "text": requester_message,
+                    "visibility": "public",
+                }
+                if operator:
+                    followup_payload["source"] = source
+                followup_result = await repo.add_event(
+                    ticket_id=ticket.ticket_id,
+                    device_id=ticket.device_id,
+                    agent_seq=None,
+                    event_type="chat_message",
+                    payload=followup_payload,
+                    event_id=message_id,
+                )
+                if followup_result is None:
+                    await session.rollback()
+                    return _support_json_error("Не удалось сохранить сообщение заявителю", status=409, error_code="WORKFLOW_CONFLICT")
+                if is_public_support_reply_payload(followup_payload):
+                    await TicketSlaService(session, repo).close_frt(ticket.ticket_id)
+                await _write_support_web_observer_event(
+                    session,
+                    request=request,
+                    auth_context=auth_context,
+                    source="support_chat",
+                    event_type="support_message_sent",
+                    severity="info",
+                    result="succeeded",
+                    ticket_id=ticket.ticket_id,
+                    device_id=ticket.device_id,
+                    person_id=_support_observer_ticket_person_id(ticket),
+                    idempotency_key=message_id,
+                    payload=_support_chat_observer_payload(message_payload=followup_payload, attachments=[]),
+                )
 
             await _write_support_web_observer_event(
                 session,
@@ -5819,7 +5994,7 @@ async def handle_web_support_change_status(request: web.Request):
                     to_status=to_status,
                     data=data,
                     requester_confirmation_requested=requester_confirmation_requested,
-                    confirmation_message_created=bool(followup_result and followup_payload),
+                    confirmation_message_created=bool(followup_result and confirmation_request_payload),
                     confirmation_pending_cleared=confirmation_pending_cleared,
                 ),
             )
@@ -5841,6 +6016,19 @@ async def handle_web_support_change_status(request: web.Request):
                     ),
                 )
 
+            response_data = SupportStatusActionResult(
+                ticket_id=ticket.ticket_id, status=to_status, status_label=status_label_ru(to_status),
+            ).model_dump(mode="json")
+            if intent is not None:
+                response_data.update(
+                    status_event_id=result["event_result"][0] if result.get("event_result") else None,
+                    message_event_id=followup_result[0] if followup_result else None,
+                    requester_confirmation_requested=requester_confirmation_requested,
+                )
+                store_transition_receipt(
+                    session, actor=auth_context, key=key, fingerprint=fingerprint,
+                    source=source, result=response_data,
+                )
             await session.commit()
 
         for preceding in result.get("preceding_transitions", []):
@@ -5855,15 +6043,7 @@ async def handle_web_support_change_status(request: web.Request):
         if followup_result and followup_payload:
             await _push_ticket_event(request, ticket.ticket_id, followup_result, "chat_message", followup_payload)
 
-        return json_model_response(
-            SuccessResponse[SupportStatusActionResult](
-                data=SupportStatusActionResult(
-                    ticket_id=ticket.ticket_id,
-                    status=to_status,
-                    status_label=status_label_ru(to_status),
-                )
-            )
-        )
+        return web.json_response({"status": "success", "data": response_data})
     except Exception as exc:
         logger.warning(
             f"[web_support_change_status] failed: ticket_id={request.match_info.get('ticket_id')}, error={exc}"
@@ -5878,7 +6058,7 @@ async def handle_web_support_change_status(request: web.Request):
         )
 
 
-@require_auth("admin", "support", "auditor")
+@require_auth("admin", "support", "auditor", "manager")
 async def handle_web_support_assign_ticket(request: web.Request):
     data = await _read_support_json(request)
     if isinstance(data, web.Response):
@@ -5890,7 +6070,7 @@ async def handle_web_support_assign_ticket(request: web.Request):
         return _support_json_error("Некорректный параметр назначения себе", status=400, error_code="VALIDATION_ERROR")
     try:
         async with get_session() as session:
-            ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session, lock_manager=True)
             if error:
                 return error
             denied = await _require_permission(session, auth_context, "ticket.assign")
@@ -5900,10 +6080,10 @@ async def handle_web_support_assign_ticket(request: web.Request):
                 ticket = await repo.get_ticket(ticket.ticket_id, for_update=True)
                 if ticket is None:
                     return _support_json_error("Обращение не найдено", status=404)
-                ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+                ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session)
                 if error:
                     return error
-                if auth_context.actor_role not in {"admin", "support"}:
+                if auth_context.actor_role not in {"admin", "support", "manager"}:
                     return _support_json_error("Недостаточно прав для взятия обращения", status=403, error_code="FORBIDDEN")
                 denied = await _require_permission(session, auth_context, "ticket.status.change")
                 if denied:
@@ -5983,7 +6163,7 @@ async def handle_web_support_assign_ticket(request: web.Request):
         return _support_json_error("Не удалось назначить исполнителя", status=503, error_code="ASSIGN_ACTION_FAILED")
 
 
-@require_auth("admin", "support", "auditor")
+@require_auth("admin", "support", "auditor", "manager")
 async def handle_web_support_change_queue(request: web.Request):
     if unified_queue_enabled():
         return _support_json_error("Включена единая очередь. Разделение по очередям отключено.", status=409, error_code="QUEUE_PARTITIONING_DISABLED")
@@ -5997,7 +6177,7 @@ async def handle_web_support_change_queue(request: web.Request):
     reason = str(data.get("reason") or "manual").strip() or "manual"
     try:
         async with get_session() as session:
-            ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session, lock_manager=True)
             if error:
                 return error
             denied = await _require_permission(session, auth_context, "ticket.queue.change")
@@ -6030,7 +6210,7 @@ async def handle_web_support_change_queue(request: web.Request):
         return _support_json_error("Не удалось сменить очередь", status=503, error_code="QUEUE_ACTION_FAILED")
 
 
-@require_auth("admin", "support", "auditor")
+@require_auth("admin", "support", "auditor", "manager")
 async def handle_web_support_change_priority(request: web.Request):
     data = await _read_support_json(request)
     if isinstance(data, web.Response):
@@ -6041,7 +6221,7 @@ async def handle_web_support_change_priority(request: web.Request):
         return _support_json_error(str(exc), status=400, error_code="VALIDATION_ERROR")
     try:
         async with get_session() as session:
-            ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session, lock_manager=True)
             if error:
                 return error
             denied = await _require_permission(session, auth_context, "ticket.status.change")
@@ -6061,7 +6241,7 @@ async def handle_web_support_change_priority(request: web.Request):
         return _support_json_error("Не удалось изменить приоритет", status=503, error_code="PRIORITY_ACTION_FAILED")
 
 
-@require_auth("admin", "support", "auditor")
+@require_auth("admin", "support", "auditor", "manager")
 async def handle_web_support_reroute_ticket(request: web.Request):
     if unified_queue_enabled():
         return _support_json_error("Включена единая очередь. Разделение по очередям отключено.", status=409, error_code="QUEUE_PARTITIONING_DISABLED")
@@ -6070,7 +6250,7 @@ async def handle_web_support_reroute_ticket(request: web.Request):
         return data
     try:
         async with get_session() as session:
-            ticket, error, repo, auth_context = await _get_ticket_or_response(request, session, write=False)
+            ticket, error, repo, auth_context = await _get_support_ticket_or_response(request, session, lock_manager=True)
             if error:
                 return error
             denied = await _require_permission(session, auth_context, "ticket.queue.change")

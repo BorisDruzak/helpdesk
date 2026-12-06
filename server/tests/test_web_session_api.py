@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import web
@@ -9,27 +10,41 @@ from auth.middleware import AUTH_WHITELIST, WEB_SESSION_COOKIE_NAME, auth_middle
 from auth.rate_limit import reset_rate_limits
 from access_control.catalog import CATALOG_VERSION
 from routes import setup_routes
+from vk_teams.config import SETTINGS_KEY as VK_TEAMS_SETTINGS_KEY, VkTeamsSettings
 import auth.middleware as auth_middleware_module
 import web_api.access_handlers as access_handlers_module
 import web_api.registry_handlers as registry_handlers_module
 import web_api.session_handlers as session_handlers_module
 
 
+def _mock_registration_mail(monkeypatch):
+    monkeypatch.setattr(session_handlers_module, "check_code", AsyncMock(return_value=object()))
+    monkeypatch.setattr(session_handlers_module, "confirm_registration_address", AsyncMock(return_value=True))
+    return {"request_id": "c71eb391-3d5d-4ed1-95c7-8fd534124fd9", "email": "requester@example.test", "email_code": "01234567"}
+
+
 @pytest.mark.asyncio
 @pytest.mark.no_db
 @pytest.mark.parametrize("enabled", [False, True])
-async def test_public_session_capabilities_exposes_safe_login_policies(monkeypatch, enabled):
+@pytest.mark.parametrize("vk_teams_enabled", [False, True])
+async def test_public_session_capabilities_exposes_safe_login_policies(monkeypatch, enabled, vk_teams_enabled):
     monkeypatch.setattr(session_handlers_module.config_module, "WEB_SELF_REGISTRATION_ENABLED", enabled)
     monkeypatch.setattr(session_handlers_module.config_module, "OIDC_ENABLED", False)
     app = web.Application(middlewares=[auth_middleware])
     app["state"] = SimpleNamespace(users={})
+    if vk_teams_enabled:
+        app[VK_TEAMS_SETTINGS_KEY] = VkTeamsSettings("123", "https://helpdesk.example.test", "fixture")
     setup_routes(app)
     async with TestClient(TestServer(app)) as client:
         response = await client.get("/api/web/session/capabilities")
         assert response.status == 200
         assert response.headers["Cache-Control"] == "no-store"
         assert await response.json() == {
-            "status": "success", "data": {"self_registration_enabled": enabled, "sso_enabled": False},
+            "status": "success", "data": {
+                "self_registration_enabled": enabled,
+                "sso_enabled": False,
+                **({"vk_teams_enabled": True} if vk_teams_enabled else {}),
+            },
         }
 
 
@@ -73,6 +88,30 @@ async def test_web_session_me_returns_typed_actor_payload(web_api_client):
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
+@pytest.mark.parametrize(("actor_role", "vk_teams_enabled"), [("support", True), ("user", True), ("user", False)])
+async def test_web_session_me_exposes_vk_teams_to_requesters(actor_role, vk_teams_enabled):
+    @web.middleware
+    async def auth_context_middleware(request, handler):
+        request["auth_context"] = AuthContext(
+            actor_id="requester",
+            actor_role=actor_role,
+            auth_type=AuthType.UI_TOKEN,
+            token="test-token",
+        )
+        return await handler(request)
+
+    app = web.Application(middlewares=[auth_context_middleware])
+    if vk_teams_enabled:
+        app[VK_TEAMS_SETTINGS_KEY] = VkTeamsSettings("123", "https://helpdesk.example.test", "fixture")
+    setup_routes(app)
+    async with TestClient(TestServer(app)) as client:
+        response = await client.get("/api/web/session/me")
+        assert response.status == 200
+        assert (await response.json())["data"]["vk_teams_enabled"] is (actor_role == "user" and vk_teams_enabled)
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
 async def test_web_session_me_returns_anonymous_bootstrap_without_cookie():
     app = web.Application(middlewares=[auth_middleware])
     app["state"] = SimpleNamespace(users={})
@@ -91,15 +130,16 @@ async def test_web_session_me_returns_anonymous_bootstrap_without_cookie():
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_web_session_login_sets_http_only_cookie(monkeypatch):
+@pytest.mark.parametrize(("role", "vk_teams_enabled"), [("support", True), ("user", True), ("user", False)])
+async def test_web_session_login_sets_http_only_cookie(monkeypatch, role, vk_teams_enabled):
     async def fake_authenticate(_self, login: str, password: str):
         assert login == "support"
         assert password == "secret"
-        return True, "support"
+        return True, role
 
     async def fake_generate_ui_token(_self, user_login: str, actor_role: str, expires_hours: int = 24):
         assert user_login == "support"
-        assert actor_role == "support"
+        assert actor_role == role
         assert expires_hours == 24
         return "issued-ui-token"
 
@@ -108,6 +148,8 @@ async def test_web_session_login_sets_http_only_cookie(monkeypatch):
 
     app = web.Application()
     app["state"] = SimpleNamespace(users={})
+    if vk_teams_enabled:
+        app[VK_TEAMS_SETTINGS_KEY] = VkTeamsSettings("123", "https://helpdesk.example.test", "fixture")
     setup_routes(app)
 
     async with TestClient(TestServer(app)) as client:
@@ -123,15 +165,36 @@ async def test_web_session_login_sets_http_only_cookie(monkeypatch):
     assert payload["status"] == "success"
     data = payload["data"]
     assert data["user_login"] == "support"
-    assert data["actor_role"] == "support"
+    assert data["actor_role"] == role
     assert data["auth_type"] == "ui_token"
-    assert data["default_workspace"] == "support"
-    assert data["available_workspaces"] == ["support"]
+    assert data["vk_teams_enabled"] is (role == "user" and vk_teams_enabled)
+    workspace = "requester" if role == "user" else "support"
+    assert data["default_workspace"] == workspace
+    assert data["available_workspaces"] == [workspace]
     assert data["permissions_version"] == CATALOG_VERSION
-    assert "ticket.queue.view" in data["permissions"]
+    assert ("ticket.queue.view" in data["permissions"]) is (role == "support")
     assert response.cookies[WEB_SESSION_COOKIE_NAME].value == "issued-ui-token"
     assert "HttpOnly" in set_cookie
     assert "SameSite=Lax" in set_cookie
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_ticket_email_consent_requirement_preserves_support_login(monkeypatch):
+    monkeypatch.setenv("KOORDINATA_MAIL_REQUIRE_LOGIN_CONSENT", "1")
+    monkeypatch.setattr(session_handlers_module.AuthService, "authenticate", AsyncMock(return_value=(True, "support")))
+    monkeypatch.setattr(session_handlers_module.AuthService, "generate_ui_token", AsyncMock(return_value="issued-ui-token"))
+    eligibility = AsyncMock(side_effect=AssertionError("Support login must not consult requester mail settings"))
+    monkeypatch.setattr(session_handlers_module, "eligible_account", eligibility)
+
+    app = web.Application()
+    app["state"] = SimpleNamespace(users={})
+    app[session_handlers_module.MAIL_CONFIG_KEY] = SimpleNamespace(ticket_mail=True)
+    setup_routes(app)
+    async with TestClient(TestServer(app)) as client:
+        response = await client.post("/api/web/session/login", json={"login": "mail-scope-support", "password": "secret"})
+        assert response.status == 200 and response.cookies[WEB_SESSION_COOKIE_NAME]
+    eligibility.assert_not_awaited()
 
 
 class _FakeSessionContext:
@@ -241,12 +304,14 @@ async def test_web_session_register_creates_requester_user_without_cookie_or_rol
     monkeypatch.setattr(session_handlers_module.config_module, "WEB_SELF_REGISTRATION_ENABLED", True, raising=False)
     monkeypatch.setattr(session_handlers_module, "get_session", lambda: _FakeSessionContext())
     created: dict[str, str] = {}
+    contact = _mock_registration_mail(monkeypatch)
 
     class FakeUiUsersRepo:
         def __init__(self, session):
             self.session = session
 
-        async def create_user(self, user_login, password_hash, actor_role="user", actor_id=None):
+        async def create_user(self, user_login, password_hash, actor_role="user", actor_id=None, *, commit=True):
+            assert not commit
             created.update(
                 {
                     "user_login": user_login,
@@ -268,6 +333,7 @@ async def test_web_session_register_creates_requester_user_without_cookie_or_rol
             "/api/web/session/register",
             json={
                 "login": "new.requester",
+                **contact,
                 "password": "VeryStrong123!",
                 "password_repeat": "VeryStrong123!",
             },
@@ -369,12 +435,13 @@ async def test_web_session_register_rate_limit_blocks_repeated_attempts_before_c
     monkeypatch.setattr(session_handlers_module.config_module, "WEB_SELF_REGISTRATION_ENABLED", True, raising=False)
     monkeypatch.setattr(session_handlers_module, "get_session", lambda: _FakeSessionContext())
     created_logins: list[str] = []
+    contact = _mock_registration_mail(monkeypatch)
 
     class FakeUiUsersRepo:
         def __init__(self, session):
             self.session = session
 
-        async def create_user(self, user_login, password_hash, actor_role="user", actor_id=None):
+        async def create_user(self, user_login, password_hash, actor_role="user", actor_id=None, *, commit=True):
             created_logins.append(user_login)
             return SimpleNamespace(user_login=user_login, actor_role=actor_role, is_active=True)
 
@@ -393,6 +460,7 @@ async def test_web_session_register_rate_limit_blocks_repeated_attempts_before_c
                     "/api/web/session/register",
                     json={
                         "login": "rate.limit.user",
+                        **contact,
                         "password": "VeryStrong123!",
                         "password_repeat": "VeryStrong123!",
                     },
@@ -436,6 +504,7 @@ async def test_web_session_register_rejects_actor_role_escalation_payload(monkey
 async def test_web_session_register_returns_duplicate_login_conflict(monkeypatch):
     monkeypatch.setattr(session_handlers_module.config_module, "WEB_SELF_REGISTRATION_ENABLED", True, raising=False)
     monkeypatch.setattr(session_handlers_module, "get_session", lambda: _FakeSessionContext())
+    contact = _mock_registration_mail(monkeypatch)
 
     class FakeUiUsersRepo:
         def __init__(self, session):
@@ -455,6 +524,7 @@ async def test_web_session_register_returns_duplicate_login_conflict(monkeypatch
             "/api/web/session/register",
             json={
                 "login": "new.requester",
+                **contact,
                 "password": "VeryStrong123!",
                 "password_repeat": "VeryStrong123!",
             },

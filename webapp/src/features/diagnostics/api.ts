@@ -84,6 +84,14 @@ export type EndpointDiagnosticOperation = {
   result_available: boolean;
 };
 
+export type VpnDiagnosticWorkflow = {
+  route: {
+    status: "unavailable" | "pending" | "running" | "failed" | "route_found" | "no_route";
+    summary: string | null;
+  };
+  endpoint_operation: EndpointDiagnosticOperation | null;
+};
+
 export type DiagnosticOverview = {
   ticket_id: string;
   device_id: string | null;
@@ -93,8 +101,10 @@ export type DiagnosticOverview = {
   evidence_counts: Record<string, number>;
   perspectives: Record<string, DiagnosticPerspectiveSummary>;
   latest_evidence: DiagnosticEvidence[];
+  automatic_evidence?: DiagnosticEvidence[];
   latest_operations: Array<Record<string, unknown>>;
   endpoint_operations?: EndpointDiagnosticOperation[];
+  vpn_workflow?: VpnDiagnosticWorkflow;
   latest_playbooks: Array<Record<string, unknown>>;
   remote_assist: {
     count: number;

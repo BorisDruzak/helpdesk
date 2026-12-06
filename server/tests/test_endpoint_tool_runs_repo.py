@@ -107,6 +107,52 @@ async def test_only_owned_runs_are_claimed_and_lease_tokens_are_exclusive(test_e
 
 
 @pytest.mark.asyncio
+async def test_delivery_snapshot_survives_a_stale_poll(test_engine):
+    from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo, ToolRunProjection
+    from domain_ports.endpoint_tools import ToolRunRequestV1
+
+    maker = async_sessionmaker(test_engine, expire_on_commit=False)
+    now = datetime.now(timezone.utc)
+    device, operation = str(uuid4()), str(uuid4())
+    request = ToolRunRequestV1(
+        kind="module", module_key="diagnostics.endpoint.path", version="1.0.0",
+        recipe={"schema_version": "endpoint_recipe_module_v1", "module_key": "diagnostics.endpoint.path",
+                "supported_platforms": ["linux_amd64"], "inputs": [],
+                "steps": [{"step_id": "path", "capability": "network.service_path",
+                           "parameters": {"destination_key": {"kind": "literal", "value": "endpoint_health"}}}]},
+    )
+    async with maker() as session, session.begin():
+        ticket = await seed(session, device)
+        run = await EndpointToolRunsRepo(session).create_pending(
+            request, actor_id="actor", ticket_id=ticket, device_ref=device, caller_key="delivery",
+        )
+    current = {
+        "schema_version": "endpoint_diagnostic_delivery_v1",
+        "operation_id": operation, "device_id": device, "observed_at": now.isoformat(),
+        "state": "running", "last_transition_at": None, "steps": [{
+            "sequence": 0, "step_id": "path", "capability": "network.service_path",
+            "command_id": str(uuid4()), "state": "running", "execution": "active",
+            "evidence_state": "unavailable", "last_transition_at": None,
+            "gateway_elapsed_ms": None, "observation": None,
+        }],
+    }
+    stale = {**current, "observed_at": (now - timedelta(seconds=1)).isoformat()}
+    for offset, state, snapshot in ((1, "running", current), (5, "queued", stale)):
+        async with maker() as session, session.begin():
+            repo = EndpointToolRunsRepo(session)
+            claim, = await repo.claim_ready(owner="delivery", limit=1, now=now + timedelta(seconds=offset))
+            assert await repo.commit_projection(
+                claim, ToolRunProjection(state, operation, delivery_snapshot=snapshot),
+                now=now + timedelta(seconds=offset),
+            )
+    async with maker() as session:
+        stored = await EndpointToolRunsRepo(session).get_authorized_run(run.run_id, ticket)
+        assert stored.status == "running"
+        assert stored.delivery_snapshot["operation_id"] == operation
+        assert datetime.fromisoformat(stored.delivery_snapshot["observed_at"]) == now
+
+
+@pytest.mark.asyncio
 async def test_concurrent_last_children_finalize_parent_session(test_engine):
     from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo,ToolRunProjection
     from app.services.endpoint_tool_run_service import collection_requests

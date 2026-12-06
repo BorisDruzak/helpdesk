@@ -116,6 +116,12 @@ from customer_history.handlers import (
     handle_web_support_ticket_history,
     handle_web_support_ticket_llm_context_preview,
 )
+from web_api.inventory_status import STATUS_PATH, read_helpdesk_account_status
+from web_api.inventory_handlers import (
+    confirm_inventory_link, create_inventory_invitation, preview_inventory_invitation,
+    read_inventory_devices, read_registry_inventory_devices, read_ticket_inventory_devices,
+    remove_inventory_link, revoke_inventory_invitation, search_admin_inventory_people, search_registration_inventory,
+)
 from web_api.requester_handlers import (
     handle_web_requester_bootstrap,
     handle_web_requester_consent_approve,
@@ -207,6 +213,7 @@ from tickets.handlers import (
 from playbook_handlers import handle_start_playbook_run
 from websocket.ui_handler import websocket_ui_handler
 from uploads.handlers import handle_upload, handle_artifact_download
+from web_api.operator_handlers import handle_operator_ticket_device, handle_operator_ticket_events
 from static_pages.handlers import (
     handle_index,
     handle_admin_page,
@@ -264,6 +271,10 @@ from web_api.endpoint_tool_handlers import (
     handle_tool_catalog, handle_tool_run_create, handle_tool_run_get, handle_tool_runs_list,
     handle_tool_batch_create, handle_tool_batch_get, handle_tool_attach,
 )
+from web_api.mail_handlers import (
+    handle_mail_confirm, handle_mail_recovery_request, handle_mail_reset,
+    handle_mail_settings, handle_registration_mail_code, handle_update_mail_settings,
+)
 from web_api.session_handlers import (
     handle_web_session_login,
     handle_web_session_logout,
@@ -273,6 +284,10 @@ from web_api.session_handlers import (
     handle_web_requester_register,
     handle_web_registration_options,
     handle_web_session_capabilities,
+)
+from web_api.vk_teams_handlers import (
+    handle_vk_teams_begin, handle_vk_teams_capability, handle_vk_teams_complete,
+    handle_vk_teams_dashboard, handle_vk_teams_inspect, handle_vk_teams_link, handle_vk_teams_open,
 )
 from web_api.user_account_handlers import (
     handle_web_admin_user_accounts,
@@ -372,11 +387,14 @@ from web_api.request_studio_handlers import (
     handle_web_admin_request_studio_publish_preview,
     handle_web_admin_request_studio_validate_draft,
 )
+from web_api.request_scenario_fragment_handlers import (
+    handle_fragment_list, handle_fragment_create, handle_fragment_detail, handle_fragment_archive, handle_fragment_insert,
+)
 from web_api.request_scenario_admin_handlers import (
-    handle_scenario_catalog, handle_scenario_category_create, handle_scenario_category_update,
+    handle_scenario_upgrade_v4, handle_scenario_catalog, handle_scenario_authoring_options, handle_scenario_category_create, handle_scenario_category_update,
     handle_scenario_category_archive, handle_scenario_create, handle_scenario_detail,
     handle_scenario_service_create, handle_scenario_convert_forms, handle_scenario_document_validate, handle_scenario_document_export,
-    handle_scenario_draft_save, handle_scenario_archive, handle_scenario_versions, handle_scenario_simulate,
+    handle_scenario_draft_save, handle_scenario_catalog_visibility, handle_scenario_archive, handle_scenario_versions, handle_scenario_simulate,
     handle_scenario_readiness, handle_scenario_publish_preview, handle_scenario_publish, handle_scenario_rollback_draft,
 )
 from web_api.request_scenario_asset_handlers import (
@@ -409,6 +427,7 @@ from web_api.service_catalog_handlers import (
     handle_web_admin_service_catalog_validate_offering,
     handle_web_admin_service_catalog_validate_service,
 )
+from web_api.catalog_funnel_handlers import handle_catalog_funnel
 from web_api.registry_handlers import (
     handle_registry_options,
     handle_web_admin_registry_binding_revoke,
@@ -469,9 +488,16 @@ from web_api.registry_handlers import (
     handle_web_admin_registry,
 )
 from web_api.reports_handlers import handle_web_reports_summary
+from web_api.management_handlers import (
+    handle_management_service_create,
+    handle_management_services,
+    handle_management_ticket,
+    handle_management_tickets,
+)
 from web_api.settings_handlers import handle_web_settings_payload, handle_web_settings_workflow_profiles_put
 from web_api.realtime_handlers import handle_web_realtime_bootstrap
 from web_api.ai_integration_handlers import handle_ai_integration_mcp_status
+from tech.system_status import handle_tech_system_status
 from tech.handlers import (
     handle_observer_settings_get,
     handle_observer_settings_patch,
@@ -601,8 +627,24 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/session/register', handle_web_session_register),
         web.post('/api/web/session/register-requester', handle_web_requester_register),
         web.get('/api/web/session/registration-options', handle_web_registration_options),
+        web.post('/api/web/session/registration-invitation', preview_inventory_invitation),
+        web.post('/api/web/session/registration-inventory-search', search_registration_inventory),
         web.get('/api/web/session/capabilities', handle_web_session_capabilities),
+        web.get('/api/web/session/vk-teams/capability', handle_vk_teams_capability),
+        web.post('/api/web/session/vk-teams/start', handle_vk_teams_begin),
+        web.get('/api/web/session/vk-teams/open', handle_vk_teams_open, allow_head=False),
+        web.post('/api/web/session/vk-teams/inspect', handle_vk_teams_inspect),
+        web.post('/api/web/session/vk-teams/complete', handle_vk_teams_complete),
+        web.get('/api/web/session/vk-teams/link', handle_vk_teams_link),
+        web.delete('/api/web/session/vk-teams/link', handle_vk_teams_link),
+        web.get('/api/web/admin/vk-teams', handle_vk_teams_dashboard),
         web.post('/api/web/session/password-reset-requests', handle_web_session_password_reset_request),
+        web.post('/api/web/session/mail/recovery', handle_mail_recovery_request),
+        web.post('/api/web/session/mail/confirm', handle_mail_confirm),
+        web.post('/api/web/session/mail/reset', handle_mail_reset),
+        web.post('/api/web/session/registration-mail-code', handle_registration_mail_code),
+        web.get('/api/web/profile/mail', handle_mail_settings),
+        web.post('/api/web/profile/mail', handle_update_mail_settings),
         web.post('/api/web/session/logout', handle_web_session_logout),
         web.get('/api/web/session/me', handle_web_session_me),
         web.get('/api/web/support/bootstrap', handle_web_support_bootstrap),
@@ -618,11 +660,15 @@ def setup_routes(app: web.Application) -> None:
         web.delete('/api/web/support/queue/saved-views/{view_id}', handle_web_support_queue_saved_view_delete),
         web.get('/api/web/support/people/{person_id}/history', handle_web_support_person_history),
         web.get('/api/web/support/tickets/{ticket_id}/history', handle_web_support_ticket_history),
+        web.get('/api/web/support/tickets/{ticket_id}/inventory-devices', read_ticket_inventory_devices),
         web.get('/api/web/support/tickets/{ticket_id}/context-pack', handle_web_support_ticket_context_pack),
         web.post('/api/web/support/tickets/{ticket_id}/llm-context/preview', handle_web_support_ticket_llm_context_preview),
         web.get('/api/web/support/tickets/{ticket_id}/workspace', handle_web_support_ticket_workspace),
         web.get('/api/web/support/tickets/{ticket_id}/timeline', handle_web_support_ticket_timeline),
-        web.get('/api/web/support/tickets/{ticket_id}', handle_web_support_ticket_detail),
+        web.get('/api/web/support/tickets/{ticket_id}', handle_web_support_ticket_detail, name='operator_ticket_detail'),
+        web.get('/api/web/support/tickets/{ticket_id}/events', handle_operator_ticket_events, name='operator_ticket_events'),
+        web.get('/api/web/support/tickets/{ticket_id}/attachments/{artifact_id}', handle_artifact_download, name='operator_ticket_attachment'),
+        web.post('/api/web/support/tickets/{ticket_id}/diagnostic-device', handle_operator_ticket_device, name='operator_ticket_device'),
         web.get('/api/web/support/tickets/{ticket_id}/passport', handle_web_support_ticket_passport),
         web.post('/api/web/support/tickets/{ticket_id}/passport/generate', handle_web_support_ticket_passport_generate),
         web.patch('/api/web/support/tickets/{ticket_id}/passport', handle_web_support_ticket_passport_patch),
@@ -632,10 +678,10 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/support/tickets/{ticket_id}/passport/evidence', handle_web_support_ticket_passport_evidence),
         web.get('/api/web/support/tickets/{ticket_id}/diagnostics/overview', handle_web_support_ticket_diagnostics_overview),
         web.get('/api/web/support/tickets/{ticket_id}/diagnostics/capabilities', handle_ticket_diagnostics_capabilities),
-        web.get('/api/web/support/tickets/{ticket_id}/endpoint-tools', handle_tool_catalog),
-        web.post('/api/web/support/tickets/{ticket_id}/endpoint-tools/runs', handle_tool_run_create),
+        web.get('/api/web/support/tickets/{ticket_id}/endpoint-tools', handle_tool_catalog, name='operator_ticket_tool_catalog'),
+        web.post('/api/web/support/tickets/{ticket_id}/endpoint-tools/runs', handle_tool_run_create, name='operator_ticket_tool_run'),
         web.get('/api/web/support/tickets/{ticket_id}/endpoint-tools/runs', handle_tool_runs_list),
-        web.get('/api/web/support/tickets/{ticket_id}/endpoint-tools/runs/{run_id}', handle_tool_run_get),
+        web.get('/api/web/support/tickets/{ticket_id}/endpoint-tools/runs/{run_id}', handle_tool_run_get, name='operator_ticket_tool_result'),
         web.post('/api/web/support/tickets/{ticket_id}/endpoint-tools/runs/{run_id}/passport-evidence', handle_tool_attach),
         web.post('/api/web/support/tickets/{ticket_id}/endpoint-tools/collections', handle_tool_batch_create),
         web.get('/api/web/support/tickets/{ticket_id}/endpoint-tools/collections/{run_id}', handle_tool_batch_get),
@@ -659,9 +705,9 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/support/tickets/{ticket_id}/worklogs', handle_web_support_ticket_worklog),
         web.get('/api/web/support/tickets/{ticket_id}/tools', handle_web_support_ticket_tools),
         web.get('/api/web/support/tickets/{ticket_id}/playbooks', handle_web_support_ticket_playbooks),
-        web.post('/api/web/support/tickets/{ticket_id}/messages', handle_web_support_send_message),
+        web.post('/api/web/support/tickets/{ticket_id}/messages', handle_web_support_send_message, name='operator_ticket_reply'),
         web.post('/api/web/support/tickets/{ticket_id}/read', handle_ticket_mark_read),
-        web.post('/api/web/support/tickets/{ticket_id}/status', handle_web_support_change_status),
+        web.post('/api/web/support/tickets/{ticket_id}/status', handle_web_support_change_status, name='operator_ticket_status'),
         web.post('/api/web/support/tickets/{ticket_id}/assign', handle_web_support_assign_ticket),
         web.post('/api/web/support/tickets/{ticket_id}/queue', handle_web_support_change_queue),
         web.post('/api/web/support/tickets/{ticket_id}/priority', handle_web_support_change_priority),
@@ -713,6 +759,7 @@ def setup_routes(app: web.Application) -> None:
         web.get('/api/web/admin/observer/degradations', handle_tech_degradations_search),
         web.post('/api/web/admin/observer/traces/rebuild', handle_tech_traces_rebuild),
         web.get('/api/web/admin/tech/overview', handle_tech_overview),
+        web.get('/api/web/admin/tech/status', handle_tech_system_status),
         web.get('/api/web/admin/tech/snapshot', handle_tech_snapshot),
         web.get('/api/web/admin/tech/locate', handle_tech_locate),
         web.get('/api/web/admin/tech/alerts', handle_tech_alerts),
@@ -758,9 +805,15 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/admin/helpdesk/policy-health/simulate', handle_web_admin_policy_health_simulate),
         web.get('/api/web/admin/request-studio/capabilities', handle_web_admin_request_studio_capabilities),
         web.get('/api/web/admin/request-studio/catalog', handle_scenario_catalog),
+        web.get('/api/web/admin/request-studio/authoring-options', handle_scenario_authoring_options),
         web.post('/api/web/admin/request-studio/categories', handle_scenario_category_create),
         web.put('/api/web/admin/request-studio/categories/{identifier}', handle_scenario_category_update),
         web.delete('/api/web/admin/request-studio/categories/{identifier}', handle_scenario_category_archive),
+        web.get('/api/web/admin/request-studio/fragments', handle_fragment_list),
+        web.post('/api/web/admin/request-studio/fragments', handle_fragment_create),
+        web.get('/api/web/admin/request-studio/fragments/{fragment_id}', handle_fragment_detail),
+        web.post('/api/web/admin/request-studio/fragments/{fragment_id}/archive', handle_fragment_archive),
+        web.post('/api/web/admin/request-studio/scenarios/{identifier}/fragments/{fragment_id}/insert', handle_fragment_insert),
         web.post('/api/web/admin/request-studio/scenarios', handle_scenario_create),
         web.post('/api/web/admin/request-studio/services', handle_scenario_service_create),
         web.post('/api/web/admin/request-studio/convert-forms', handle_scenario_convert_forms),
@@ -768,6 +821,8 @@ def setup_routes(app: web.Application) -> None:
         web.get('/api/web/admin/request-studio/scenarios/{identifier}/document', handle_scenario_document_export),
         web.get('/api/web/admin/request-studio/scenarios/{identifier}', handle_scenario_detail),
         web.put('/api/web/admin/request-studio/scenarios/{identifier}/draft', handle_scenario_draft_save),
+        web.post('/api/web/admin/request-studio/scenarios/{identifier}/catalog-visibility', handle_scenario_catalog_visibility),
+        web.post('/api/web/admin/request-studio/scenarios/{identifier}/upgrade-v4', handle_scenario_upgrade_v4),
         web.post('/api/web/admin/request-studio/scenarios/{identifier}/archive', handle_scenario_archive),
         web.get('/api/web/admin/request-studio/scenarios/{identifier}/versions', handle_scenario_versions),
         web.post('/api/web/admin/request-studio/scenarios/{identifier}/simulate', handle_scenario_simulate),
@@ -807,6 +862,7 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/admin/playbooks/save', handle_web_admin_playbooks_save),
         web.get('/api/registry/options', handle_registry_options),
         web.get('/api/web/requester/bootstrap', handle_web_requester_bootstrap),
+        web.post('/api/web/requester/catalog-events', handle_catalog_funnel),
         web.post('/api/web/admin/request-studio/scenarios/{identifier}/attachments', handle_scenario_material_upload),
         web.post('/api/web/requester/request-scenarios/sessions/{identifier}/attachments', handle_scenario_answer_upload),
         web.delete('/api/web/requester/request-scenarios/sessions/{identifier}/attachments/{asset_id}', handle_scenario_answer_remove),
@@ -821,6 +877,9 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/requester/request-scenarios/sessions/{identifier}/ticket-preview', handle_web_requester_scenario_ticket_preview),
         web.post('/api/web/requester/request-scenarios/sessions/{identifier}/submit', handle_web_requester_scenario_submit),
         web.get('/api/web/requester/profile', handle_web_requester_profile),
+        web.post(STATUS_PATH, read_helpdesk_account_status),
+        web.get('/api/web/admin/registry/people/{person_id}/inventory-devices', read_registry_inventory_devices),
+        web.get('/api/web/requester/inventory-devices', read_inventory_devices),
         web.put('/api/web/requester/profile', handle_web_requester_profile_update),
         web.get('/api/web/requester/consents', handle_web_requester_consents),
         web.get('/api/web/requester/consents/{consent_id}', handle_web_requester_consent_detail),
@@ -881,6 +940,11 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/admin/registry/people/merge', handle_web_admin_registry_people_merge),
         web.post('/api/web/admin/registry/people/{person_id}/archive', handle_web_admin_registry_person_archive),
         web.patch('/api/web/admin/registry/people/{person_id}', handle_web_admin_registry_person_update),
+        web.post('/api/web/admin/registry/inventory-people/search', search_admin_inventory_people),
+        web.put('/api/web/admin/registry/people/{person_id}/inventory-link', confirm_inventory_link),
+        web.post('/api/web/admin/registry/inventory-invitations', create_inventory_invitation),
+        web.delete('/api/web/admin/registry/inventory-invitations/{inventory_person_id}', revoke_inventory_invitation),
+        web.delete('/api/web/admin/registry/people/{person_id}/inventory-link', remove_inventory_link),
         web.post('/api/web/admin/registry/people/{person_id}/identities', handle_web_admin_registry_person_identity_create),
         web.post('/api/web/admin/registry/ui-users/{user_login}/link-person', handle_web_admin_registry_ui_user_link_person),
         web.post('/api/web/admin/registry/ui-users/{user_login}/disable', handle_web_admin_registry_ui_user_disable),
@@ -952,6 +1016,10 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/change-policies/save', handle_web_change_policies_save),
         web.post('/api/web/change-policies/effective-preview', handle_web_change_policies_preview),
         web.get('/api/web/reports/summary', handle_web_reports_summary),
+        web.get('/api/web/management/tickets', handle_management_tickets),
+        web.get('/api/web/management/tickets/{ticket_id}', handle_management_ticket),
+        web.get('/api/web/management/services', handle_management_services),
+        web.post('/api/web/management/services', handle_management_service_create),
         web.get('/api/web/settings', handle_web_settings_payload),
         web.put('/api/web/settings/workflow_profiles', handle_web_settings_workflow_profiles_put),
         web.get('/api/web/notifications', handle_notifications_list),

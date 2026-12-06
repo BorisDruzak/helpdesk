@@ -11,7 +11,7 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models import Artifact, Ticket, TicketEvent
-from app.db.request_scenario_models import RequestStudioAsset, RequestStudioDraft, RequestStudioScenario, RequestStudioScenarioVersion, RequestStudioSession
+from app.db.request_scenario_models import RequestStudioAsset, RequestStudioCategory, RequestStudioDraft, RequestStudioScenario, RequestStudioScenarioVersion, RequestStudioSession
 from app.repos.request_scenario_repo import ScenarioAdminError
 from tests.test_request_scenario_session_api import BASE, OWNER, OTHER, seed
 from tickets.request_scenario_assets import validate_material_references
@@ -198,7 +198,29 @@ async def test_author_material_requires_admin_and_rejects_cross_scenario_or_forg
         await session.flush()
         scenario = await session.get(RequestStudioScenario, sid)
         scenario.published_version_id = replacement.id
+        internal = RequestStudioCategory(service_code=scenario.service_code, slug="internal-materials", title="Internal",
+                                         visibility="internal", lifecycle_status="published")
+        session.add(internal)
+        await session.flush()
+        scenario.category_id = internal.id
+        replacement_id, internal_id = replacement.id, internal.id
         await session.commit()
+    assert (await test_client_light.get(ref["url"], headers=OWNER)).status == 200
+    await start(test_client_light, definition)
+    async with async_sessionmaker(test_engine)() as session:
+        replacement = await session.get(RequestStudioScenarioVersion, replacement_id)
+        replacement.state = "retired"
+        await session.flush()
+        internal_version = RequestStudioScenarioVersion(
+            scenario_id=sid, offering_full_code=definition["offering_full_code"], version=3, schema_version=1,
+            definition={**raw, "category_id": internal_id}, content_hash="c" * 64, source_snapshot={}, published_by="test",
+        )
+        session.add(internal_version)
+        await session.flush()
+        scenario = await session.get(RequestStudioScenario, sid)
+        scenario.published_version_id = internal_version.id
+        await session.commit()
+    assert (await test_client_light.get(ref["url"], headers=OTHER)).status == 404
     assert (await test_client_light.get(ref["url"], headers=OWNER)).status == 200
 
 

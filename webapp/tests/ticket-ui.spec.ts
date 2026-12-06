@@ -6,7 +6,7 @@ async function prepareSupport(page: Page) {
   await page.route("**/api/web/support/tickets/*/read", route => route.fulfill({ json: { status: "success", data: { ticket_id: "ticket-1", last_read_event_id: 1 } } }));
   await page.goto("/app/login");
   await page.getByLabel("Логин").fill("admin");
-  await page.getByLabel("Пароль").fill("secret");
+  await page.getByLabel("Пароль", { exact: true }).fill("secret");
   await page.getByRole("button", { name: "Войти" }).click();
   await expect(page).not.toHaveURL(/\/app\/login/);
 }
@@ -43,7 +43,8 @@ for (const width of [1366, 1920]) {
     await page.screenshot({ path: testInfo.outputPath(`sla-${width}.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(2);
     if (width === 1366) {
-      await page.getByRole("button", { name: "Вернуться к переписке", exact: true }).click();
+      const returnToChat = page.getByRole("button", { name: "Вернуться к переписке", exact: true });
+      if (await returnToChat.isVisible()) await returnToChat.click();
       await expect(page.getByLabel("Сообщение в тикет")).toBeVisible();
     }
     expect(errors).toEqual([]);

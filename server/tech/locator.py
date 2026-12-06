@@ -69,8 +69,6 @@ def _ticket_match(ticket: Ticket, *, pending_approvals: int, waiting_consent: in
         _safe_link("Открыть тикет", f"/app/tickets/{ticket.ticket_id}", "ticket"),
         _safe_link("Approval Center", f"/app/support/approvals?ticket_id={quote(ticket.ticket_id)}", "approval_center"),
     ]
-    if ticket.endpoint_device_ref:
-        links.append(_safe_link("Device card", f"/app/admin/device?device={quote(ticket.endpoint_device_ref)}", "device_card"))
     return {
         "kind": "ticket",
         "id": ticket.ticket_id,
@@ -118,7 +116,7 @@ def _device_match(request: web.Request, device: Device, *, failed_count: int, st
         },
         "links": [
             _safe_link("Registry", "/app/admin/registry", "registry"),
-            _safe_link("Observer", f"/app/admin/observer?device_id={quote(device.device_id)}", "observer"),
+            _safe_link("Observer", f"/app/admin/settings/observer?device_id={quote(device.device_id)}", "observer"),
         ],
     }
 
@@ -134,7 +132,7 @@ def _operation_match(operation: Operation) -> dict[str, Any]:
         reason_parts.append(error)
     links = [
         _safe_link("Операция", f"/app/admin/operations/{quote(operation.operation_id)}", "operation"),
-        _safe_link("Observer", f"/app/admin/observer?operation_id={quote(operation.operation_id)}", "observer"),
+        _safe_link("Observer", f"/app/admin/settings/observer?operation_id={quote(operation.operation_id)}", "observer"),
     ]
     if operation.ticket_id:
         links.insert(0, _safe_link("Открыть тикет", f"/app/tickets/{operation.ticket_id}", "ticket"))
@@ -182,7 +180,7 @@ def _trace_match(trace: ObserverTrace) -> dict[str, Any]:
             "trace_id": trace.trace_id,
         },
         "signals": {"observer_errors": has_errors},
-        "links": [_safe_link("Observer", f"/app/admin/observer?trace_id={quote(trace.trace_id)}", "observer")],
+        "links": [_safe_link("Observer", f"/app/admin/settings/observer?trace_id={quote(trace.trace_id)}", "observer")],
     }
 
 
@@ -209,7 +207,7 @@ def _log_matches(query: str, *, limit: int) -> list[dict[str, Any]]:
                 "reason": "Проблемная строка найдена в in-memory log buffer.",
                 "context": {},
                 "signals": {"observer_errors": level in {"error", "critical"}},
-                "links": [_safe_link("Открыть логи", "/app/admin/tech?tab=logs", "logs")],
+                "links": [_safe_link("Открыть логи", "/app/admin/settings/tech?tab=logs", "logs")],
             }
         )
         if len(matches) >= limit:
@@ -353,7 +351,7 @@ async def locate_tech_query(
                 "reason": "Не удалось выполнить DB lookup; проверьте health PostgreSQL.",
                 "context": {},
                 "signals": {},
-                "links": [_safe_link("Открыть техпанель", "/app/admin/tech", "logs")],
+                "links": [_safe_link("Открыть техпанель", "/app/admin/settings/tech", "logs")],
             }
         )
 

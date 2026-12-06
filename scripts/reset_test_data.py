@@ -132,6 +132,17 @@ CHANGE_KEEP_TABLES = {
 }
 
 EXPLICIT_CLEAR_TABLES = {
+    "mail_addresses",
+    "mail_deliveries",
+    "mail_links",
+    "mail_registration_codes",
+    "vk_teams_browser_sessions",
+    "vk_teams_conversations",
+    "vk_teams_notifications",
+    "vk_teams_activity",
+    "vk_teams_account_links",
+    "vk_teams_bot_state",
+    "vk_teams_login_intents",
     "web_requester_registrations",
     "worktime_authorization_codes",
     "worktime_session_leases",

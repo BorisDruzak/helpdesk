@@ -1,19 +1,159 @@
 import {expect,test,type Page} from "playwright/test";
 import {installEndpointToolsFixture} from "./fixtures/endpoint-tools";
 async function login(page:Page) {
- await page.goto("/app/login");await page.getByLabel("Логин").fill("support");await page.getByLabel("Пароль").fill("secret");await page.getByRole("button",{name:"Войти"}).click();await expect(page).not.toHaveURL(/\/app\/login/);
- await page.goto("/app/tickets/ticket-1?advanced=1");await expect(page.getByTestId("support-workspace-root")).toBeVisible();
+ const ticket = "/app/tickets/ticket-1?advanced=1";
+ await page.goto("/app/login?next=" + encodeURIComponent(ticket));
+ await page.getByLabel("Логин").fill("support");
+ await page.getByLabel("Пароль", { exact: true }).fill("secret");
+ await page.getByRole("button", { name: "Войти", exact: true }).click();
+ await expect(page).toHaveURL(url => url.pathname === "/app/tickets/ticket-1");
+ const workspace = page.getByTestId("support-workspace-root");
+ await expect(workspace).toHaveAttribute("data-has-ticket", "true");
+ await expect(workspace).toHaveAttribute("data-mode", "ticket");
+ await expect(page.getByLabel("Сообщение в тикет")).toBeVisible();
 }
 async function openTools(page:Page) {
  const inspector=page.getByTestId("support-inspector-panel");if(!await inspector.isVisible())await page.getByRole("button",{name:"Inspector",exact:true}).click();
  await page.getByRole("button",{name:"Инструменты",exact:true}).click();await page.getByRole("tab",{name:"Диагностика",exact:true}).click();await expect(page.getByRole("heading",{name:"Инструменты Endpoint"})).toBeVisible();
 }
+test("operator can read the automatic display inventory result", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("response", response => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+  });
+  await page.route("**/api/web/session/vk-teams/capability", route => route.fulfill({
+    json: { status: "success", data: { enabled: false } },
+  }));
+  const fixture = await installEndpointToolsFixture(page);
+  const now = "2026-12-03T10:00:00Z";
+  const moduleKey = "helpdesk.staging.peripheral.display";
+  const deviceId = fixture.catalog.device_ref!;
+  fixture.runs.set("display-check", {
+    schema_version: "endpoint_tool_run_v1", run_id: "display-check", ticket_id: "ticket-1",
+    device_ref: deviceId, kind: "module", module_key: moduleKey, version: "1.0.0", profile: null,
+    inputs: {}, status: "succeeded", remote_ref: "display-operation", error_code: null,
+    created_at: now, batch_id: null, attached_steps: [],
+    safe_result: {
+      schema_version: "endpoint_module_operation_v1", operation_id: "display-operation", device_id: deviceId,
+      module_key: moduleKey, version: "1.0.0", status: "succeeded", created_at: now,
+      deadline_at: now, expected_step_count: 1, steps: [{
+        sequence: 0, capability: "peripheral.summary", status: "succeeded", safe_result: {
+          schema_version: "peripheral_summary_result_v1", kind: "display", source: "windows_pnp",
+          status: "succeeded", detected_count: 3, problem_count: 0, collected_at: now,
+        },
+      }],
+    },
+  });
+  const summary = "Дисплеи — обнаружено 3, с ошибками Windows 0.";
+  await page.route("**/api/web/support/tickets/ticket-1/diagnostics/overview", async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    payload.data.latest_evidence = [{
+      id: "display-evidence", kind: "catalog.endpoint_result", status: "ok",
+      title: "Дисплеи в системной инвентаризации", summary, observed_at: now,
+      source_type: "operation", source_id: "display-check", perspective: "device", domain: "support",
+    }];
+    await route.fulfill({ response, json: payload });
+  });
+  await login(page);
+  await openTools(page);
+  await expect(page.getByText(summary, { exact: true })).toBeVisible();
+  await page.getByText("История запусков", { exact: true }).click();
+  await page.getByRole("button", { name: /helpdesk\.staging\.peripheral\.display/ }).click();
+  const details = page.getByRole("region", { name: "Выбранный результат" });
+  await expect(details.getByText("Дисплеи", { exact: true })).toBeVisible();
+  await expect(details.getByText("3", { exact: true })).toBeVisible();
+  await expect(details.getByText("С ошибками Windows", { exact: true })).toBeVisible();
+  await expect(details.getByText("0", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+  await details.screenshot({ path: info.outputPath("automatic-display-inventory.png") });
+});
+for (const width of [1366, 1920]) {
+ test(`VPN workflow follows Endpoint presence and keeps results at ${width}`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: width === 1366 ? 768 : 1080 });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("response", response => { if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`); });
+  await page.addInitScript(() => localStorage.setItem("helpdesk-notification-intro-v1:support", "1"));
+  await page.route("**/api/web/session/vk-teams/capability", route => route.fulfill({
+   json: { status: "success", data: { enabled: false } },
+  }));
+  await installEndpointToolsFixture(page);
+  let agentOnline = false;
+  let dispatched = false;
+  let reads = 0;
+  const capability = "endpoint.context.diagnostic.collect";
+  await page.route("**/api/web/support/tickets/ticket-1/diagnostics/overview", async route => {
+   const response = await route.fetch();
+   const body = await response.json();
+   const status = dispatched ? (++reads > 1 ? "succeeded" : "queued") : null;
+   body.data.vpn_workflow = {
+    route: { status: "route_found", summary: "На сервере UI_VPN найден маршрут до настроенной цели." },
+    endpoint_operation: status ? { operation_id: "vpn-diagnostic", status, result_available: status === "succeeded" } : null,
+   };
+   await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/web/support/tickets/ticket-1/diagnostics/capabilities", route => route.fulfill({ json: {
+   status: "ok", capabilities: [{
+    id: capability, title: "Endpoint", provider_id: "endpoint_platform", execution_target: "endpoint_operation",
+    risk_level: "low", readiness: agentOnline ? "available" : "agent_offline", actions: agentOnline ? ["run"] : [],
+   }],
+  } }));
+  await page.route(`**/api/web/support/tickets/ticket-1/diagnostics/capabilities/${capability}/run`, async route => {
+   expect(route.request().method()).toBe("POST");
+   expect(route.request().postDataJSON()).toEqual({ params: {}, idempotency_key: expect.any(String) });
+   expect(dispatched).toBe(false);
+   dispatched = true;
+   await route.fulfill({ status: 202, json: { status: "queued", operation_id: "vpn-diagnostic" } });
+  });
+  await login(page);
+  await openTools(page);
+  const workflow = page.getByRole("region", { name: "Диагностика подключения к VPN" });
+  await expect(workflow).toContainText("На сервере UI_VPN найден маршрут до настроенной цели.");
+  await expect(workflow).toContainText("Endpoint Agent на привязанном компьютере не в сети.");
+  const run = workflow.getByRole("button", { name: "Проверить через Endpoint Agent" });
+  await expect(run).toBeDisabled();
+  agentOnline = true;
+  await workflow.getByRole("button", { name: "Обновить состояния" }).click();
+  await expect(run).toBeEnabled();
+  await expect(run).toBeInViewport();
+  await run.click();
+  await expect(workflow).toContainText("В очереди Endpoint");
+  await expect(workflow).toContainText("Результат сохранён в заявке.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+  await page.screenshot({ path: info.outputPath(`vpn-workflow-${width}.png`) });
+ });
+}
+
+test("shows a registration inventory suggestion in the operator ticket", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await installEndpointToolsFixture(page);
+  await page.route("**/api/web/support/tickets/ticket-1/inventory-devices", route => route.fulfill({ json: {
+    status: "success", data: { sync_state: "suggested", assignments: [{
+      assignment_id: "assigned-pc", name: "Inventory PC", role: "primary", endpoint_binding_state: "confirmed",
+      endpoint_status: "online", diagnostic_target: false,
+    }] },
+  } }));
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await login(page);
+  const inspector = page.getByTestId("support-inspector-panel");
+  await inspector.getByText("Назначенные компьютеры", { exact: true }).click();
+  await expect(inspector.getByText("Inventory PC", { exact: true })).toBeVisible();
+  await expect(inspector.getByText(/Личность заявителя ещё не подтверждена/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 for(const width of [390,1366,1920,2582]) {
  test(`published tool input/result, passport and panels at ${width}`,async({page},info)=>{
   await page.setViewportSize({width,height:width===390?844:width===1366?768:1080});
   const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});page.on("response",r=>{if(r.status()>=400)errors.push(`${r.status()} ${new URL(r.url()).pathname}`);});
   const fixture=await installEndpointToolsFixture(page);await login(page);
-  if(width>767){await page.getByRole("button",{name:"Свернуть меню"}).click();await expect(page.getByRole("button",{name:"Развернуть меню"})).toHaveAttribute("aria-expanded","false");await page.getByRole("button",{name:"Скрыть список заявок"}).click();await expect(page.getByPlaceholder("Поиск по моим тикетам...")).toHaveCount(0);await expect(page.getByLabel("Сообщение в тикет")).toBeVisible();await page.screenshot({path:info.outputPath(`collapsed-${width}.png`)});await page.getByRole("button",{name:"Показать список заявок"}).click();}
+  if(width>767){await page.mouse.move(width / 2, 100);await expect(page.getByTestId("support-navigation")).toHaveAttribute("data-expanded","false");await page.getByRole("button",{name:"Скрыть список заявок"}).click();await expect(page.getByPlaceholder("Поиск по моим тикетам...")).toHaveCount(0);await expect(page.getByLabel("Сообщение в тикет")).toBeVisible();await page.screenshot({path:info.outputPath(`collapsed-${width}.png`)});await page.getByRole("button",{name:"Показать список заявок"}).click();}
   await openTools(page);
   await page.getByRole("combobox",{name:"Инструмент Endpoint"}).selectOption("helpdesk.ping:1.0.0");await expect(page.getByRole("button",{name:"Запустить проверку"})).toBeDisabled();
   await page.getByRole("combobox",{name:"Инструмент Endpoint"}).selectOption("helpdesk.dns:1.0.0");await page.getByLabel(/Адрес или имя/).fill("router.example.test");

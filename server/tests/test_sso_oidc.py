@@ -44,8 +44,9 @@ def oidc_config(monkeypatch):
 
 
 @pytest.mark.no_db
+@pytest.mark.parametrize("refresh", [False, True])
 @pytest.mark.parametrize("defect", ["issuer", "audience", "nonce", "expired", "missing_guid", "subject_type", "signature"])
-def test_authlib_rejects_invalid_id_token(oidc_config, defect):
+def test_authlib_rejects_invalid_id_token(oidc_config, defect, refresh):
     key = RSAKey.generate_key(2048, private=True)
     claims = dict(iss=config.OIDC_ISSUER, aud=config.OIDC_CLIENT_ID, sub="CaseSub", nonce="nonce",
                   iat=int(time.time()), exp=int(time.time()) + 60, ad_object_guid=str(uuid.uuid4()))
@@ -58,7 +59,26 @@ def test_authlib_rejects_invalid_id_token(oidc_config, defect):
     signer = RSAKey.generate_key(2048, private=True) if defect == "signature" else key
     encoded = jwt.encode({"alg": "RS256"}, claims, signer)
     with pytest.raises(Exception):
-        oidc.validate_id_token(encoded, {"keys": [key.as_dict(private=False)]}, "nonce", "access-token")
+        oidc.validate_id_token(encoded, {"keys": [key.as_dict(private=False)]}, "nonce", "access-token", refresh=refresh)
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("nonce_kind", ["matching", "missing", "mismatch", "null", "empty"])
+def test_nonce_is_optional_only_in_refresh_response(oidc_config, refresh, nonce_kind):
+    from joserfc.errors import MissingClaimError, InvalidClaimError
+    key = RSAKey.generate_key(2048, private=True)
+    claims = dict(iss=config.OIDC_ISSUER, aud=config.OIDC_CLIENT_ID, sub="CaseSub",
+                  iat=int(time.time()), exp=int(time.time()) + 60, ad_object_guid=str(uuid.uuid4()))
+    if nonce_kind != "missing":
+        claims["nonce"] = {"matching": "nonce", "mismatch": "wrong", "null": None, "empty": ""}[nonce_kind]
+    encoded = jwt.encode({"alg": "RS256"}, claims, key)
+    args = (encoded, {"keys": [key.as_dict(private=False)]}, "nonce", "access-token")
+    if nonce_kind == "matching" or refresh and nonce_kind == "missing":
+        assert oidc.validate_id_token(*args, refresh=refresh)["sub"] == "CaseSub"
+    else:
+        with pytest.raises((MissingClaimError, InvalidClaimError)):
+            oidc.validate_id_token(*args, refresh=refresh)
 
 
 @pytest.mark.asyncio
@@ -121,9 +141,12 @@ async def test_bff_pkce_cookie_replay_revocation_migration_and_no_password_bypas
                 verifier = form["code_verifier"][0]
                 from authlib.oauth2.rfc7636 import create_s256_code_challenge
                 assert create_s256_code_challenge(verifier) == provider["challenge"]
-            encoded = jwt.encode({"alg": "RS256"}, dict(iss=issuer, sub=subject, aud=config.OIDC_CLIENT_ID,
+            claims = dict(iss=issuer, sub=subject, aud=config.OIDC_CLIENT_ID,
                 iat=int(time.time()), exp=int(time.time()) + 600, nonce=provider["nonce"], sid=sid,
-                ad_object_guid=guid), key)
+                ad_object_guid=guid)
+            if form["grant_type"] == ["refresh_token"]:
+                claims.pop("nonce")
+            encoded = jwt.encode({"alg": "RS256"}, claims, key)
             return httpx.Response(200, json={"access_token": provider["access"], "token_type": "Bearer",
                 "expires_in": 600, "id_token": encoded, "refresh_token": provider["refresh"]})
         assert request.url.path.endswith("/introspect")
@@ -156,7 +179,9 @@ async def test_bff_pkce_cookie_replay_revocation_migration_and_no_password_bypas
         return web.json_response({"actor": request["auth_context"].actor_id})
     app.router.add_get("/api/protected", protected)
     async with TestClient(TestServer(app)) as browser:
-        start = await browser.get("/api/web/session/oidc/login", allow_redirects=False)
+        return_path = "/app/login?vk_teams=1" if role == "user" else "/app"
+        next_path = return_path if role == "user" else "https://example.test/"
+        start = await browser.get("/api/web/session/oidc/login", params={"next": next_path}, allow_redirects=False)
         assert start.status == 302
         query = parse_qs(urlsplit(start.headers["Location"]).query)
         assert query["code_challenge_method"] == ["S256"]
@@ -165,7 +190,7 @@ async def test_bff_pkce_cookie_replay_revocation_migration_and_no_password_bypas
         callback = "/api/web/session/oidc/callback?" + "state=" + query["state"][0] + "&code=issued-code"
         cookies = {"Cookie": oidc.FLOW_COOKIE + "=" + start.cookies[oidc.FLOW_COOKIE].value}
         done = await browser.get(callback, headers=cookies, allow_redirects=False)
-        assert done.status == 302 and done.headers["Location"] == "/app"
+        assert done.status == 302 and done.headers["Location"] == return_path
         cookie = done.cookies[WEB_SESSION_COOKIE_NAME]
         assert cookie["httponly"] and cookie["secure"] and cookie["samesite"] == "Lax"
         assert "provider-access-secret" not in done.headers.get("Set-Cookie", "")

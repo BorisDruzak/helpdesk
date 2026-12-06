@@ -8,10 +8,14 @@ import { buildProfilePayload, buildProfileValues, missingProfileFields, Requeste
 import { fieldsWithRuntimeOptions } from "../../pages/requester/profile-workflow";
 import { WebSessionApiError } from "./api";
 import { useSession } from "./session-provider";
-import { clearRegistrationAttempt, clearPendingRegistrationSubmission, confirmRegistration, fetchRegistrationOptions, registerRequester, registrationAttempt, rememberRegistrationSubmission,
-  registrationLoginPreview, RegistrationFieldError, type RegistrationAttempt, type RegistrationNames, type RegistrationOptions } from "./requester-registration";
+import { RegistrationInvitationField } from "./registration-invitation-field";
+import { RegistrationEmployeeSearch, useRegistrationEmployeeSearch } from "./registration-employee-search";
+import { clearRegistrationAttempt, clearPendingRegistrationSubmission, confirmRegistration, fetchRegistrationOptions, registerRequester, registrationAttempt, rememberRegistrationSubmission, sendRegistrationMailCode,
+  registrationLoginPreview, RegistrationFieldError, type RegistrationAttempt, type RegistrationEmployee, type RegistrationInvitation, type RegistrationNames, type RegistrationOptions } from "./requester-registration";
 
-export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
+const INVITATION_CONFIRMATION_ERROR = "Подтвердите запись сотрудника или сверните блок приглашения.";
+
+export function RegistrationWizard({switchAccount, returnPath = "/app/requester"}: {switchAccount:boolean; returnPath?:string}) {
   const navigate = useNavigate();
   const {login,logout,status} = useSession();
   const [attempt,setAttempt] = useState<RegistrationAttempt | null>(() => {try {return registrationAttempt();} catch {return null;}});
@@ -21,8 +25,25 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
   const [loadError,setLoadError] = useState(false);
   const [reload,setReload] = useState(0);
   const [step,setStep] = useState(attempt?.submission ? 2 : 0);
+  const [inviteCode,setInviteCode] = useState("");
+  const [invitation,setInvitation] = useState<RegistrationInvitation | null>(null);
+  const [employee,setEmployee] = useState<RegistrationEmployee | null>(null);
+  const searchEnabled = Boolean(options?.inventory_search_enabled);
+  const employeeSearch = useRegistrationEmployeeSearch(searchEnabled && step === 0 && !employee && !invitation);
+  const manualNameEntry = !employee && (!searchEnabled || Boolean(invitation) ||
+    employeeSearch.status === "missing" || employeeSearch.status === "unavailable" || employeeSearch.status === "manual");
+  const awaitingEmployee = step === 0 && !attempt?.user_login && !invitation && !employee && !manualNameEntry;
+  const [canDiscardInvite,setCanDiscardInvite] = useState(false);
+  const requiresInvitation = Boolean(attempt?.submission?.requires_invitation);
+
   const [password,setPassword] = useState("");
   const [repeat,setRepeat] = useState("");
+  const [email, setEmail] = useState(attempt?.submission?.mail?.email ?? "");
+  const [emailNotifications, setEmailNotifications] = useState(attempt?.submission?.mail?.notifications ?? false);
+  const [emailCode, setEmailCode] = useState("");
+  const [emailPending, setEmailPending] = useState(false);
+  const [emailSent, setEmailSent] = useState(false);
+  const emailBusy = useRef(false);
   const [error,setError] = useState<string | null>(null);
   const [errors,setErrors] = useState<Record<string,string>>({});
   const [pending,setPending] = useState(false);
@@ -33,7 +54,7 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
   const fullName = [names.last_name,names.first_name,names.patronymic].map(v => v.trim()).filter(Boolean).join(" ");
   const profileValues = {...values,full_name:fullName};
   const departments = options?.departments ?? [];
-  const fields = fieldsWithRuntimeOptions(options?.profile_schema,departments,[])
+  const fields = fieldsWithRuntimeOptions(options?.profile_schema,departments)
     .filter(field => !["full_name","login_identity","active_device_links"].includes(field.key));
 
   useEffect(() => {
@@ -51,6 +72,8 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
   function advance() {
     setError(null);setErrors({});
     if(step === 0) {
+      if (awaitingEmployee) return;
+      if (inviteCode.trim() && !invitation) return showErrors(INVITATION_CONFIRMATION_ERROR);
       const details: Record<string,string> = {};
       if(!names.last_name.trim()) details.last_name = "Укажите фамилию.";
       if(!names.first_name.trim()) details.first_name = "Укажите имя.";
@@ -63,30 +86,72 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
     }
     setStep(step+1);
   }
+  async function sendEmailCode() {
+    if (!attempt || !email.trim() || emailBusy.current || busy.current) return;
+    emailBusy.current = true;
+    setEmailPending(true);
+    setError(null);
+    setErrors({});
+    try {
+      await sendRegistrationMailCode(attempt.request_id, email.trim());
+      setEmailCode("");
+      setEmailSent(true);
+    } catch (cause) {
+      const message = cause instanceof WebSessionApiError ? cause.message : "Не удалось отправить код. Повторите попытку.";
+      showErrors(message, {email: message});
+    } finally {
+      emailBusy.current = false;
+      setEmailPending(false);
+    }
+  }
   async function finish() {
-    if(busy.current || !attempt) return;
+    if(busy.current || emailBusy.current || !attempt) return;
     if(password.length < 12) return showErrors("Пароль должен содержать не менее 12 символов.",{password:"Не менее 12 символов."});
     if(!attempt.user_login && password !== repeat) return showErrors("Пароли не совпадают.",{password_repeat:"Повторите тот же пароль."});
-    busy.current = true; setPending(true);setError(null);setErrors({});
+    const useInvitation = !attempt.user_login && (Boolean(invitation) || requiresInvitation);
+    if (useInvitation && !/^[A-Za-z0-9_-]{43}$/.test(inviteCode.trim())) {
+      return showErrors("Введите код приглашения.");
+    }
+    const mail = uncertain && attempt.submission ? attempt.submission.mail
+      : email.trim()
+        ? {email: email.trim(), notifications: Boolean(options?.registration_ticket_mail_enabled && emailNotifications)} : undefined;
+    if (!attempt.user_login && !uncertain && !mail) {
+      return showErrors("Укажите почту.", {email: "Укажите почту."});
+    }
+    if (!attempt.user_login && mail && !uncertain && !/^\d{8}$/.test(emailCode)) {
+      return showErrors("Введите код из письма.", {email_code: "Код состоит из восьми цифр."});
+    }
+    busy.current = true; setPending(true);setError(null);setErrors({});setCanDiscardInvite(false);
     try {
       if(switchAccount && status === "authenticated") await logout();
       let actual = attempt.user_login;
       if(!actual) {
-        const submission = uncertain && attempt.submission ? attempt.submission : {names,profile:buildProfilePayload(profileValues,null,fields)};
-        rememberRegistrationSubmission(attempt,submission.names,submission.profile);
-        setAttempt({...attempt,submission});
-        const result = await registerRequester({...submission.names,request_id:attempt.request_id,profile:submission.profile,password,password_repeat:repeat});
+        const submission = uncertain && attempt.submission ? attempt.submission : {
+          names, profile: buildProfilePayload(profileValues, null, fields),
+          requires_invitation: useInvitation,
+          inventory_employee_selected: employee && !useInvitation ? true : undefined,
+          mail,
+        };
+        rememberRegistrationSubmission(attempt, submission);
+        setAttempt({...attempt, submission});
+        const result = await registerRequester({...submission.names,request_id:attempt.request_id,profile:submission.profile,
+          password,password_repeat:repeat,inventory_invite_code:useInvitation ? inviteCode.trim() : undefined,
+          inventory_employee_selected:submission.inventory_employee_selected, mail,
+          email_code:mail ? emailCode || undefined : undefined});
         actual = result.user_login;
         confirmRegistration(attempt,actual);
         setAttempt({...attempt,user_login:actual});
       }
       await login({login:actual,password});
       clearRegistrationAttempt();
-      navigate("/app/requester",{replace:true,state:{registrationCompleted:true}});
+      navigate(returnPath,{replace:true,state:{registrationCompleted:true}});
     } catch(cause) {
       const retry = !(cause instanceof WebSessionApiError) || cause.status >= 500;
       setUncertain(retry);
-      if(!retry && cause instanceof RegistrationFieldError && cause.status === 400) {
+      if (!retry && useInvitation && cause instanceof RegistrationFieldError && [400, 409].includes(cause.status)) {
+        setCanDiscardInvite(true);
+      }
+      if(!retry && !useInvitation && cause instanceof RegistrationFieldError && cause.status === 400) {
         clearPendingRegistrationSubmission(attempt);
         setAttempt({request_id:attempt.request_id});
       }
@@ -94,8 +159,60 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
       if(cause instanceof RegistrationFieldError && cause.status === 400 && cause.errorCode === "PROFILE_VALIDATION_ERROR") setStep(1);
     } finally {busy.current=false;setPending(false);}
   }
+  function fillEmployeeName(fullName: string) {
+    const [last_name = "", first_name = "", ...rest] = fullName.trim().split(/\s+/);
+    setNames({last_name, first_name, patronymic: rest.join(" ")});
+  }
+  function enterEmployeeName(input: string) {
+    employeeSearch.changeInput(input);
+    if (employee) setValues(current => ({...current, department_id: ""}));
+    setEmployee(null);
+    setNames({last_name:"",first_name:"",patronymic:""});
+    setError(null);
+    setErrors({});
+  }
+  function selectEmployee(match: RegistrationEmployee) {
+    if (match.registered) return;
+    setEmployee(match);
+    fillEmployeeName(match.full_name);
+    const normalized = match.department.trim().normalize("NFC").toLowerCase();
+    const matching = departments.filter(department => department.label.trim().normalize("NFC").toLowerCase() === normalized);
+    setValues(current => ({...current, department_id: matching.length === 1 ? matching[0].value : ""}));
+    setError(null);
+    setErrors({});
+  }
+  function selectInvitation(employee: RegistrationInvitation) {
+    fillEmployeeName(employee.full_name);
+    employeeSearch.changeInput(employee.full_name);
+    setEmployee(null);
+    setValues(current => ({...current, department_id: employee.department_id}));
+    setInvitation(employee);
+    setError(null);
+  }
+  function discardInvitation() {
+    clearRegistrationAttempt();
+    setAttempt(registrationAttempt());
+    setInviteCode("");
+    setInvitation(null);
+    setCanDiscardInvite(false);
+    setStep(0);
+    setPassword("");
+    setRepeat("");
+    setEmailCode("");
+    setEmailSent(false);
+    setError(null);
+    setErrors({});
+  }
+  function changeInviteCode(value: string) {
+    setInviteCode(value);
+    setInvitation(null);
+    setError(current => current === INVITATION_CONFIRMATION_ERROR ? null : current);
+  }
   function submit(event: FormEvent) {event.preventDefault(); if(step < 2 && !attempt?.user_login) advance(); else void finish();}
   function control(field: typeof fields[number]) {
+    if(field.key==='department_id' && invitation) return (
+      <p key={field.key} className="text-sm">Отдел: {departments.find(option => option.value === invitation.department_id)?.label ?? invitation.department}</p>
+    );
     if(field.key==='department_id') return <SearchableSelect key={field.key} label="Отдел" required={field.required} value={values.department_id}
       options={departments} error={errors.department_id} onChange={value=>setValues(current=>({...current,department_id:value}))}/>;
     return <RequesterProfileFieldControl key={field.key} field={field} error={errors[field.key] ?? errors[`custom_fields.${field.key}`]}
@@ -110,10 +227,22 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
       {["ФИО","Отдел и связь","Пароль"].map((label,index) => <li key={label} aria-current={step===index ? "step" : undefined} className={step===index ? "font-semibold text-brand-700" : "text-slate-500"}>{index+1}. {label}</li>)}
     </ol> : <div role="status">Аккаунт создан, профиль заполнен. Ваш логин: <strong>{attempt.user_login}</strong>. Введите пароль, чтобы войти в кабинет.</div>}
     {error ? <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p> : null}
+    {canDiscardInvite && !attempt.user_login ? (
+      <Button type="button" variant="outline" disabled={pending} onClick={discardInvitation}>Продолжить без приглашения</Button>
+    ) : null}
     {uncertain && !attempt.user_login ? <p role="status" className="text-sm text-slate-600">Повторите завершение с теми же данными и паролем. Новый аккаунт при повторе не создаётся.</p> : null}
-    <fieldset disabled={pending} className="min-w-0 space-y-4">
-      {!attempt.user_login && step===0 ? <div className="space-y-4">{([['last_name','Фамилия'],['first_name','Имя'],['patronymic','Отчество']] as const).map(([key,label]) =>
+    <fieldset disabled={pending || emailPending} className="min-w-0 space-y-4">
+      {!attempt.user_login && step === 0 && options.inventory_search_enabled && !invitation ? (
+        <RegistrationEmployeeSearch search={employeeSearch} selected={employee} onInput={enterEmployeeName} onSelect={selectEmployee} />
+      ) : null}
+      {!attempt.user_login && step===0 && manualNameEntry ? <div className="space-y-4">{([['last_name','Фамилия'],['first_name','Имя'],['patronymic','Отчество']] as const).map(([key,label]) =>
         <label key={key} className="block space-y-1 text-sm font-medium">{label}<Input className="w-full" aria-label={label} aria-invalid={errors[key] ? true : undefined} autoComplete={key==='last_name' ? 'family-name' : key==='first_name' ? 'given-name' : 'additional-name'} maxLength={100} value={names[key]} onChange={event => setNames({...names,[key]:event.target.value})}/>{errors[key] ? <span className="block text-rose-700">{errors[key]}</span> : null}</label>)}</div> : null}
+      {!attempt.user_login && step === 0 && options.inventory_invitation_enabled ? (
+        <RegistrationInvitationField code={inviteCode} onCodeChange={changeInviteCode} selected={invitation} onSelect={selectInvitation} />
+      ) : null}
+      {!attempt.user_login && step === 2 && requiresInvitation && !invitation ? (
+        <RegistrationInvitationField code={inviteCode} onCodeChange={changeInviteCode} selected={null} onSelect={selectInvitation} retry />
+      ) : null}
       {!attempt.user_login && step===1 ? <div className="space-y-4">
         {fields.filter(field => field.required || field.key==='department_id' || field.key==='phone').map(control)}
         {fields.some(field => !field.required && !['department_id','phone'].includes(field.key)) ? <details><summary className="cursor-pointer text-sm font-semibold">Дополнительные сведения (необязательно)</summary><div className="mt-4 space-y-4">{fields.filter(field => !field.required && !['department_id','phone'].includes(field.key)).map(control)}</div></details> : null}
@@ -123,11 +252,43 @@ export function RegistrationWizard({switchAccount}: {switchAccount:boolean}) {
         <PasswordInput label="Пароль" aria-invalid={errors.password ? true : undefined} autoComplete={attempt.user_login ? "current-password" : "new-password"} maxLength={1024} value={password} onChange={event=>setPassword(event.target.value)} hint="Не менее 12 символов."/>
         {!attempt.user_login ? <PasswordInput label="Повторите пароль" toggleLabel="повтор пароля" aria-invalid={errors.password_repeat ? true : undefined} autoComplete="new-password" maxLength={1024} value={repeat} onChange={event=>setRepeat(event.target.value)}/> : null}
       </div> : null}
+      {!attempt.user_login && step === 2 ? (
+        <div className="space-y-3 border-t pt-4">
+          <label className="block space-y-1 text-sm font-medium">
+            Почта
+            <Input aria-label="Почта" type="email" required autoComplete="email" maxLength={254} aria-invalid={Boolean(errors.email)} value={email}
+              readOnly={uncertain} onChange={event => {
+                setEmail(event.target.value);
+                setEmailCode("");
+                setEmailSent(false);
+              }}/>
+            {errors.email ? <span className="block text-rose-700">{errors.email}</span> : null}
+          </label>
+          <p className="text-xs text-slate-600">Для регистрации подтвердите почту кодом из письма.</p>
+          {!options.registration_mail_enabled && !emailCode && !uncertain ? <p role="status" className="text-sm text-slate-600">Отправка кода временно недоступна. Повторите позже или обратитесь в поддержку.</p> : null}
+          {email.trim() ? <>
+            <Button type="button" variant="outline" disabled={emailPending || !options.registration_mail_enabled} onClick={() => void sendEmailCode()}>
+              {emailPending ? "Отправляем…" : emailSent ? "Отправить код повторно" : "Отправить код"}
+            </Button>
+            {emailSent ? <p role="status" className="text-sm">Проверьте почту. Код действует 10 минут. Повторная отправка доступна через минуту.</p> : null}
+            <label className="block space-y-1 text-sm font-medium">
+              Код из письма
+              <Input required inputMode="numeric" autoComplete="one-time-code" maxLength={8} aria-invalid={Boolean(errors.email_code)} value={emailCode}
+                onChange={event => setEmailCode(event.target.value.replace(/\D/g, "").slice(0, 8))}/>
+              {errors.email_code ? <span className="block text-rose-700">{errors.email_code}</span> : null}
+            </label>
+            {options.registration_ticket_mail_enabled ? <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={emailNotifications} disabled={uncertain} onChange={event => setEmailNotifications(event.target.checked)}/>
+              Получать уведомления по заявкам на почту
+            </label> : null}
+          </> : null}
+        </div>
+      ) : null}
     </fieldset>
     {preview && !attempt.user_login ? <p className="rounded-xl bg-brand-50 p-3 text-sm">Ваш логин: <strong className="break-all">{preview}</strong><span className="mt-1 block text-xs text-slate-600">Если логин занят, добавится номер. Итоговый логин появится в кабинете.</span></p> : null}
     <div className="flex flex-wrap justify-between gap-3 border-t pt-4">
       {step>0 && !attempt.user_login ? <Button type="button" variant="outline" disabled={pending || uncertain} onClick={() => {setStep(step-1);setError(null);setErrors({});}}>Назад</Button> : <span/>}
-      <Button type="submit" disabled={pending} className="ml-auto">{pending ? "Завершаем…" : attempt.user_login ? "Войти в кабинет" : uncertain ? "Повторить завершение" : step===2 ? "Зарегистрироваться" : "Продолжить"}</Button>
+      <Button type="submit" disabled={pending || emailPending || awaitingEmployee} className="ml-auto">{pending ? "Завершаем…" : attempt.user_login ? "Войти в кабинет" : uncertain ? "Повторить завершение" : step===2 ? "Зарегистрироваться" : "Продолжить"}</Button>
     </div>
   </form>;
 }

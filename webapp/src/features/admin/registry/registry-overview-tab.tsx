@@ -5,6 +5,7 @@ import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { StatTile } from "../../../components/ui/stat-tile";
 import type { AdminRegistryPayload } from "../api";
+import { ENDPOINT_CONSOLE_URL } from "../endpoint-console";
 import { qualityIssueDescription, qualityIssueTitle, relationshipTypeLabel, registryStatusLabel, statusTone, type RegistrySelection } from "./registry-utils";
 
 type Props = {
@@ -246,11 +247,12 @@ export function RegistryOverviewTab({ onFixIssue, onSelect, registry }: Props) {
             </a>
             <a
               className="inline-flex h-9 items-center justify-center gap-2 rounded-pill border border-border bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
-              href="/app/admin/device"
-              title="Открыть инвентарь устройств для расширенной карточки ПК"
+              href={ENDPOINT_CONSOLE_URL}
+              target="_blank"
+              rel="noreferrer"
             >
               <Monitor className="h-4 w-4" />
-              Инвентарь
+              Endpoint Console
             </a>
           </div>
         </div>

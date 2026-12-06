@@ -15,7 +15,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.no_db]
 async def test_sso_capability_exposes_only_safe_login_policy(monkeypatch, enabled):
     monkeypatch.setattr(handlers.config_module, "WEB_SELF_REGISTRATION_ENABLED", False)
     monkeypatch.setattr(handlers.config_module, "OIDC_ENABLED", enabled)
-    response = await handlers.handle_web_session_capabilities(SimpleNamespace())
+    response = await handlers.handle_web_session_capabilities(SimpleNamespace(app={}))
     assert json.loads(response.body)["data"] == {
         "self_registration_enabled": False, "sso_enabled": enabled,
     }

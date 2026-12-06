@@ -265,6 +265,31 @@ async def notify_ticket_event(
     session = getattr(ticket_repo, "session", None)
     if initiator_id and session is not None:
         initiator_ids = await ui_actor_membership_ids(session, str(initiator_id))
+
+    if event_type == "status_changed" and channel_provider is None:
+        from mail_service.config import ticket_mail_enabled
+
+        if ticket_mail_enabled():
+            external_channel_actions = [action for action in external_channel_actions if action.channel != "email"]
+    vk_enqueue = None
+    if session is not None:
+        from vk_teams.config import is_enabled
+
+        if is_enabled():
+            from vk_teams.notifications import enqueue_update, is_public_update
+
+            vk_action = next((action for action in external_channel_actions if action.channel == "vk_teams"), None)
+            event_channels = (event_policy or {}).get("channels") or {}
+            global_channels = notification_policy.get("channels") or {}
+            explicit_vk = {
+                key.replace("-", "_").lower(): enabled
+                for channels in (global_channels, event_channels) if isinstance(channels, dict)
+                for key, enabled in channels.items() if isinstance(key, str)
+            }.get("vk_teams")
+            if is_public_update(event_type, visibility, payload) and (explicit_vk is None or bool(explicit_vk)):
+                vk_enqueue = enqueue_update
+                if vk_action is not None:
+                    external_channel_actions.remove(vk_action)
     for actor_id in recipients:
         if str(actor_id) in initiator_ids:
             suppress = DEFAULT_SUPPRESS_SELF
@@ -279,12 +304,14 @@ async def notify_ticket_event(
             if event_type in muted_types:
                 continue
         try:
-            await notification_repo.create(
+            notification = await notification_repo.create(
                 actor_id=actor_id,
                 ticket_id=ticket_id,
                 event_type=event_type,
                 payload=payload,
             )
+            if vk_enqueue is not None:
+                await vk_enqueue(session, notification)
         except Exception as exc:
             if raise_on_error:
                 raise

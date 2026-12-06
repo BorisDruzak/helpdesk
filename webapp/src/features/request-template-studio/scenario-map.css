@@ -17,7 +17,7 @@
 .studio-map-node.has-issue { border-color:#d97706; background:#fffbeb; }
 .studio-map-node.is-visited { box-shadow:0 0 0 3px #dbeafe; }
 .studio-map-node.is-current { box-shadow:0 0 0 4px #86efac; }
-.studio-map-node .react-flow__handle { width:9px; height:9px; background:#64748b; }
+.studio-map-node .react-flow__handle { width:9px; height:9px; background:#64748b; z-index:8; }
 .studio-map-inspector input,.studio-map-inspector select,.studio-map-inspector textarea { max-width:100%; min-width:0; }
 .studio-map-inspector .md\:grid-cols-2,.studio-map-inspector .lg\:grid-cols-2 { grid-template-columns:minmax(0,1fr); }
 .studio-map-panel { min-width:0; border:1px solid #e2e8f0; border-radius:16px; padding:20px; background:white; }
@@ -83,6 +83,20 @@
 .studio-toolbar-help { position:absolute; z-index:20; right:20px; width:260px; padding:14px; background:white; border:1px solid #dbe5df; border-radius:12px; box-shadow:0 8px 20px #0f172a20; font-size:12px; }
 .studio-map-inspector .field-base { width:100%; }
 .studio-map-inspector h2 { font-size:18px; }
+.studio-map-workbench.is-inline { position:relative; grid-template-columns:var(--studio-explorer-width,240px) 8px minmax(0,1fr); }
+.studio-map-workbench.is-inline.is-left-collapsed { grid-template-columns:minmax(0,1fr); }
+.studio-map-node.is-expanded { width:max-content; max-width:none; z-index:12; background:#fff; }
+.studio-inline-editor { margin-top:14px; border-top:1px solid #dce9e1; padding-top:10px; cursor:default; }
+.studio-inline-editor-actions { display:flex; justify-content:flex-end; gap:6px; }
+.studio-inline-editor button,.studio-inline-editor input,.studio-inline-editor select,.studio-inline-editor textarea { max-width:100%; }
+.studio-node-edit { margin-top:8px; font-size:12px; color:#087443; text-decoration:underline; }
+.studio-map-popover { position:absolute; right:12px; top:12px; z-index:30; width:max-content; max-width:calc(100% - 24px); overflow:visible; border:0; border-radius:16px; background:transparent; padding:0; pointer-events:none; }
+.studio-map-popover > .studio-resizable-editor { border:1px solid #cadfd2; box-shadow:0 12px 40px #15372825; pointer-events:auto; }
+.studio-map-context { position:absolute; z-index:50; display:grid; width:250px; max-height:calc(100% - 12px); overflow:auto; padding:6px; border:1px solid #cadfd2; border-radius:12px; background:#fff; box-shadow:0 12px 40px #15372825; }
+.studio-map-context button { justify-content:flex-start; }
+.studio-full-editor-backdrop { position:fixed; inset:0; z-index:100; background:#12231f66; display:grid; place-items:center; padding:20px; }
+.studio-full-editor { max-width:100%; max-height:calc(100dvh - 40px); overflow:hidden; padding:0; border-radius:18px; background:white; }
+@media(max-width:650px) { .studio-map-workbench.is-inline { grid-template-columns:minmax(0,1fr); } .studio-map-workbench.is-inline > .studio-map-explorer { max-height:170px; } .studio-full-editor-backdrop { padding:8px; } }
 .studio-map-inspector label { font-size:13px; }
 .studio-map-inspector details > summary { font-size:12px; }
 
@@ -99,3 +113,89 @@
 .studio-branch-card__summary:focus-visible { outline:2px solid #087443; outline-offset:-3px; }
 .studio-branch-card__condition { color:#475569; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .studio-branch-card__target { color:#086440; font-weight:600; }
+
+.studio-route-label { display:flex; align-items:center; gap:8px; }
+.studio-route-button { border:1px solid #cce2d4; border-radius:8px; padding:5px 10px; background:white; color:#24563d; cursor:pointer; font-size:12px; }
+
+.studio-inline-editor { min-width:0; margin-top:0; padding-top:0; border:0; }
+.studio-full-editor .studio-inline-editor { max-height:none; }
+
+.studio-map-explorer [aria-label="Библиотека фрагментов"] button { display:block; width:100%; margin:6px 0; padding:9px 10px; border:1px solid #d3e4da; border-radius:8px; text-align:left; font-size:12px; background:#f8fcfa; color:#164d30; }
+.studio-map-explorer [aria-label="Библиотека фрагментов"] button:disabled { opacity:.5; cursor:default; }
+.studio-map-explorer [aria-label="Библиотека фрагментов"] input:not([type="checkbox"]),.studio-map-explorer [aria-label="Библиотека фрагментов"] select { width:100%; border:1px solid #d3e4da; border-radius:7px; padding:7px; margin:4px 0; }
+.studio-map-explorer [aria-label="Библиотека фрагментов"] h4 { font-weight:600; font-size:12px; margin:10px 0 6px; }.studio-map-explorer [aria-label="Библиотека фрагментов"] p { font-size:12px; color:#597466; }
+
+/* Local editor geometry is independent from persisted map/business geometry. */
+.studio-resizable-editor { position:relative; display:flex; flex-direction:column; box-sizing:border-box; min-width:0; max-width:100%; overflow:visible; padding:6px; border-radius:inherit; background:white; }
+.studio-resizable-editor__body { flex:1; min-width:0; min-height:0; overflow-y:auto; overflow-x:hidden; padding:6px; border-radius:inherit; scrollbar-gutter:stable; }
+.studio-resizable-editor.is-grabbable { cursor:grab; }
+.studio-resizable-editor.is-grabbable .studio-inline-editor { cursor:inherit; }
+.studio-resizable-editor.is-grabbing,.studio-resizable-editor.is-grabbing * { cursor:grabbing; user-select:none; }
+.studio-resizable-editor :is(input,textarea,[contenteditable]) { cursor:text; }
+.studio-resizable-editor :is(select,summary,label,.field-base,.studio-question-answer) { cursor:default; }
+.studio-resizable-editor :is(button,a) { cursor:pointer; }
+/* Border hit zones stay outside the inner scrollbar and do not cover fields. */
+.studio-resizable-editor .studio-editor-resize { position:absolute; z-index:5; min-width:0; min-height:0; width:var(--studio-resize-corner,28px); height:var(--studio-resize-corner,28px); padding:0; border:0; border-radius:3px; background:transparent; touch-action:none; }
+.studio-editor-resize.is-n,.studio-editor-resize.is-s { left:calc(var(--studio-resize-corner,28px)*.2); right:calc(var(--studio-resize-corner,28px)*.2); width:auto; height:var(--studio-resize-hit,20px); cursor:ns-resize; }
+.studio-editor-resize.is-n { top:calc(var(--studio-resize-hit,20px)*-.9); }.studio-editor-resize.is-s { bottom:calc(var(--studio-resize-hit,20px)*-.9); }
+.studio-editor-resize.is-e,.studio-editor-resize.is-w { top:calc(var(--studio-resize-corner,28px)*.2); bottom:calc(var(--studio-resize-corner,28px)*.2); height:auto; width:var(--studio-resize-hit,20px); cursor:ew-resize; }
+.studio-editor-resize.is-e { right:calc(var(--studio-resize-hit,20px)*-.9); }.studio-editor-resize.is-w { left:calc(var(--studio-resize-hit,20px)*-.9); }
+.studio-editor-resize.is-ne { top:calc(var(--studio-resize-corner,28px)*-.9); right:calc(var(--studio-resize-corner,28px)*-.9); cursor:nesw-resize; }.studio-editor-resize.is-sw { bottom:calc(var(--studio-resize-corner,28px)*-.9); left:calc(var(--studio-resize-corner,28px)*-.9); cursor:nesw-resize; }
+.studio-editor-resize.is-nw { top:calc(var(--studio-resize-corner,28px)*-.9); left:calc(var(--studio-resize-corner,28px)*-.9); cursor:nwse-resize; }.studio-editor-resize.is-se { bottom:calc(var(--studio-resize-corner,28px)*-.9); right:calc(var(--studio-resize-corner,28px)*-.9); cursor:nwse-resize; }
+.studio-editor-resize.is-se::after { content:""; position:absolute; top:calc(var(--studio-resize-corner,28px)*.1 - var(--studio-resize-grip,10px)); left:calc(var(--studio-resize-corner,28px)*.1 - var(--studio-resize-grip,10px)); width:var(--studio-resize-grip,10px); height:var(--studio-resize-grip,10px); border-right:var(--studio-resize-stroke,2px) solid #579c78; border-bottom:var(--studio-resize-stroke,2px) solid #579c78; opacity:.7; }
+.studio-editor-resize:hover::after,.studio-editor-resize:focus-visible::after { opacity:1; }
+.studio-resizable-editor__body :is(button,input,textarea,select,[contenteditable],summary),.studio-map-node .studio-node-edit,.studio-map-node > .studio-node-add { position:relative; z-index:6; }
+.studio-editor-resize:focus-visible { outline:2px solid #087443; outline-offset:1px; background:#cce6d6; }
+.studio-full-editor,.studio-map-popover { overflow:visible; background:transparent; }
+/* ReactFlow elevates selected node wrappers to inline z-index:1000. Keep
+   collapsed transition actions above those wrappers, native expanded editors
+   above collapsed labels, and the active transition editor above both. */
+.studio-map-canvas .react-flow__edgelabel-renderer { z-index:1001; }
+.studio-map-canvas .react-flow__node:has(> .studio-map-node.is-expanded) { z-index:1002 !important; }
+.studio-map-canvas .react-flow__edgelabel-renderer:has(.studio-route-label.is-expanded) { z-index:1003; }
+.studio-route-label { z-index:1; }
+.studio-route-label.is-expanded { z-index:20; padding:0; background:transparent; }
+.studio-route-label.is-expanded > .studio-resizable-editor { border:1px solid #b8d9c6; border-radius:12px; box-shadow:0 10px 32px #15372825; color:#172e28; font-size:13px; }
+.studio-route-label__controls { display:grid; grid-template-columns:minmax(0,auto) auto; align-items:center; justify-content:center; gap:4px; }
+.studio-route-label__controls > .studio-route-edit { grid-column:1; grid-row:2; justify-self:start; }
+.studio-route-label__controls > .studio-step-plus { grid-column:2; grid-row:1; }
+.studio-route-label.is-expanded .studio-route-label__controls { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:6px; margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid #dce9e1; }
+.studio-route-edit { padding:3px 6px; color:#087443; font-size:10px; text-decoration:underline; white-space:nowrap; }
+.studio-map-node.is-expanded > .studio-resizable-editor { margin-top:12px; border:1px solid #dce9e1; border-radius:10px; }
+.studio-map-link-card { min-height:110px; border-color:#b9d7c6; cursor:grab; }
+.studio-map-link-card:active { cursor:grabbing; }
+.studio-map-link-card__context,.studio-map-link-card__target { margin:5px 0; max-width:240px; overflow-wrap:anywhere; font-size:11px; color:#64748b; }
+.studio-map-link-card .studio-route-button,.studio-map-link-card .studio-entry-name { width:100%; max-width:100%; min-width:0; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+.studio-node-editor-content,.studio-question-card { min-width:0; overflow-wrap:anywhere; }
+.studio-node-editor-content .field-base { display:block; width:100%; min-width:0; max-width:100%; }
+.studio-node-editor-content button { max-width:100%; height:auto; min-height:30px; white-space:normal; overflow-wrap:anywhere; }
+.studio-inline-editor-actions,.studio-question-page__toolbar,.studio-question-card__actions,.studio-navigation-modes { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.studio-question-page__toolbar > label { width:150px; font-size:12px; }
+.studio-question-card { border:1px solid #d6e5dc; border-radius:12px; background:#fff; }
+.studio-question-card__actions { padding:8px; background:#f4f9f6; border-radius:12px 12px 0 0; }
+.studio-question-card > fieldset { border:0; padding:12px; }
+.studio-question-card > details { padding:0 12px 12px; }
+.studio-question-drag { cursor:grab; font-size:12px; font-weight:600; color:#38644c; }
+.studio-question-drag:active { cursor:grabbing; }
+.studio-question-card label { min-width:0; }
+.studio-question-card label:has(input[type=radio]),.studio-question-card label:has(input[type=checkbox]) { flex-wrap:wrap; }
+.studio-navigation-card { background:#f5faf7; }
+.studio-navigation-card > label:first-child input { border:1px solid #087443; border-radius:12px; color:#065f46; font-weight:600; background:white; }
+.studio-node-buttons { display:flex; gap:5px; flex-wrap:wrap; margin-top:8px; }
+.studio-node-buttons span { border:1px solid #b8dcc9; background:#edf8f1; border-radius:7px; padding:4px 7px; font-size:11px; overflow-wrap:anywhere; }
+
+/* Keep help editable on the page; reveal its formatting tools when editing it. */
+.studio-question-card .studio-rich-editable { min-height:44px; max-height:none; padding:8px 10px; }
+.studio-question-card section[aria-label="Визуальный редактор текста"] > .studio-rich-toolbar,
+.studio-question-card section[aria-label="Визуальный редактор текста"] > details,
+.studio-question-card section[aria-label="Визуальный редактор текста"] > p { display:none; }
+.studio-question-card section[aria-label="Визуальный редактор текста"]:focus-within > .studio-rich-toolbar { display:flex; }
+.studio-question-card section[aria-label="Визуальный редактор текста"]:focus-within > details,
+.studio-question-card section[aria-label="Визуальный редактор текста"]:focus-within > p { display:block; }
+.studio-question-help-heading { display:grid; gap:4px; }
+.studio-question-answer { min-width:0; }
+
+/* The author edits the label above; keep the repeated control label accessible. */
+.studio-question-answer > label > span:first-child { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+
+.studio-map-start-hint { position:absolute; top:12px; right:12px; z-index:4; max-width:min(300px,calc(100% - 24px)); padding:8px 12px; border-radius:10px; color:#456052; background:#f1faf4dd; font-size:12px; pointer-events:none; }

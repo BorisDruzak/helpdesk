@@ -338,21 +338,27 @@ class AuthService:
                 token_record = await repo.verify_ui_token(token)
                  
                 if token_record:
-                    if getattr(token_record, "auth_method", "password") not in {"password", "oidc"}:
+                    method = getattr(token_record, "auth_method", "password")
+                    if method not in {"password", "oidc", "vk_teams"}:
                         return None
                     user_repo = UiUsersRepo(session)
                     user = await user_repo.get_by_login(token_record.user_login)
                     if user is None or not user.is_active or user.actor_role not in VALID_ROLES:
                         await repo.revoke_active_ui_tokens_for_user(token_record.user_login)
                         return None
-                    if getattr(token_record, "auth_method", "password") == "password" and not getattr(user, "password_login_enabled", True):
+                    if method == "password" and not getattr(user, "password_login_enabled", True):
                         # A login authenticated just before migration may finish token
                         # issuance after the bulk revoke; never accept that authority.
                         await repo.revoke_ui_token(token)
                         return None
-                    if getattr(token_record, "auth_method", "password") == "oidc":
+                    if method == "oidc":
                         from auth.oidc import validate_oidc_session
                         if not await validate_oidc_session(session, token_record, user):
+                            return None
+                    if method == "vk_teams":
+                        from vk_teams.accounts import validate_vk_session
+                        from vk_teams.config import is_enabled
+                        if not is_enabled() or not await validate_vk_session(session, token_record, user):
                             return None
                     if user.actor_role in VALID_ROLES:
                         block = await self._registry_person_block_for_ui_user(session, token_record.user_login)
@@ -371,7 +377,7 @@ class AuthService:
                         "actor_role": user.actor_role,
                         "created_at": token_record.created_at.isoformat(),
                         "type": "ui",
-                        "login_method": getattr(token_record, "auth_method", "password"),
+                        "login_method": method,
                     }
         except Exception as exc:
             self._mark_ui_db_unavailable()
@@ -428,7 +434,7 @@ class AuthService:
             .where(UiToken.token_hash == AuthTokensRepo.hash_token(token.strip()),
                 UiToken.revoked_at.is_(None),
                 or_(UiToken.expires_at.is_(None), UiToken.expires_at > datetime.now(timezone.utc)),
-                UiToken.auth_method.in_(("password", "oidc")),
+                UiToken.auth_method.in_(("password", "oidc", "vk_teams")),
                 UiUser.is_active.is_(True), UiUser.actor_role.in_(VALID_ROLES)))).first()
         return (row[0], row[1]) if row else None
 

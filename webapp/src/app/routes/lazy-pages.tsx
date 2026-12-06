@@ -72,10 +72,6 @@ export const AdminCenterPage = lazy(() =>
   import("../../pages/admin").then((module) => ({ default: module.AdminCenterPage })),
 );
 
-export const AdminDevicePage = lazy(() =>
-  import("../../pages/admin/device-page").then((module) => ({ default: module.AdminDevicePage })),
-);
-
 export const AdminOperationDetailPage = lazy(() =>
   import("../../pages/admin/operation-detail-page").then((module) => ({ default: module.AdminOperationDetailPage })),
 );
@@ -84,13 +80,13 @@ export const AdminAiIntegrationPage = lazy(() =>
   import("../../pages/admin/ai-integration-page").then((module) => ({ default: module.AdminAiIntegrationPage })),
 );
 
-export const AdminUsersPage = lazy(async () => {
-  const [users, registry] = await Promise.all([
-    import("../../pages/admin/users-page"),
-    import("../../pages/admin/registry-page"),
-  ]);
-  return { default: () => <users.AdminUsersPage renderOperations={personId => <registry.RegistryPersonOperations personId={personId} />} /> };
-});
+export const AdminVkTeamsPage = lazy(() =>
+  import("../../pages/admin/vk-teams-page").then((module) => ({ default: module.AdminVkTeamsPage })),
+);
+
+export const AdminUsersPage = lazy(() =>
+  import("../../pages/admin/users-page").then((module) => ({ default: module.AdminUsersPage })),
+);
 
 export const AdminCapabilitiesPage = lazy(() =>
   import("../../pages/admin/capabilities-page").then((module) => ({ default: module.AdminCapabilitiesPage })),
@@ -98,10 +94,6 @@ export const AdminCapabilitiesPage = lazy(() =>
 
 export const AdminFormsPage = lazy(() =>
   import("../../pages/admin/forms-page").then((module) => ({ default: module.AdminFormsPage })),
-);
-
-export const AdminInventoryPage = lazy(() =>
-  import("../../pages/admin/inventory-page").then((module) => ({ default: module.AdminInventoryPage })),
 );
 
 export const AdminObserverPage = lazy(() =>
@@ -143,3 +135,5 @@ export const AdminRegistryPage = lazy(() =>
 export const AdminRequestTemplateStudioPage = lazy(() =>
   import("../../pages/admin/request-template-studio-page").then((module) => ({ default: module.AdminRequestTemplateStudioPage })),
 );
+
+export const ServiceSettingsPage = lazy(() => import("../../pages/settings").then(module => ({default: module.ServiceSettingsPage})));

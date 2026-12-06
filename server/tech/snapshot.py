@@ -611,12 +611,12 @@ def build_logs_snapshot(overview: dict[str, Any]) -> dict[str, Any]:
 
 def _links() -> dict[str, Any]:
     return {
-        "observer": "/app/admin/observer",
-        "inventory": "/app/admin/inventory",
-        "device_operations": "/app/admin/device",
+        "observer": "/app/admin/settings/observer",
+        "inventory": "/app/admin/users",
+        "device_operations": "https://endpoint.sosnadmin.local/admin",
         "command_center": "/app/support",
         "approval_center": "/app/support/approvals",
-        "logs": "/app/admin/tech?tab=logs",
+        "logs": "/app/admin/settings/tech?tab=logs",
     }
 
 

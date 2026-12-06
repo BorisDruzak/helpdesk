@@ -1,14 +1,19 @@
-import { LockKeyhole, ShieldCheck, Ticket } from "lucide-react";
+import { AppWindow, Eye, EyeOff, LockKeyhole, UserRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
+import koordinataEmblem from "../../assets/koordinata-white-gold.svg?no-inline";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { requestPasswordReset, WebSessionApiError } from "./api";
+import { mailRequest } from "./mail-api";
+import { MailLinkPage, pendingMailLink } from "./mail-link";
 import { useSession } from "./session-provider";
 import { resolveNextWorkspacePath } from "./workspace-access";
 import { useSessionCapabilities } from "./use-session-capabilities";
+import { VK_TEAMS_LOGIN_PATH, VkTeamsConfirmation, VkTeamsConfirmPage, VkTeamsLoginButton } from "./vk-teams-login";
 import { safeWorktimeContinuation } from "./worktime-navigation";
+import "./login-page.css";
 
 function resolveNextPath(nextParam: string | null, session: ReturnType<typeof useSession>["session"]) {
   return resolveNextWorkspacePath(nextParam, session) ?? "/app";
@@ -29,7 +34,7 @@ function registerPath(nextParam: string | null) {
 function ssoErrorMessage(code: string | null) {
   switch (code) {
     case "identity_unlinked":
-      return "Доменная учётная запись пока не связана с профилем Helpdesk. Обратитесь к администратору для проверки связи с вашим существующим профилем.";
+      return "Доменная учётная запись пока не связана с профилем в системе «КООРДИНАТА». Обратитесь к администратору для проверки связи с вашим существующим профилем.";
     case "identity_unavailable":
       return "Вход с этой доменной учётной записью недоступен. Обратитесь к администратору.";
     case "oidc_unavailable":
@@ -46,6 +51,11 @@ function ssoErrorMessage(code: string | null) {
 }
 
 export function LoginPage() {
+  const [link] = useState(pendingMailLink);
+  return link ? <MailLinkPage link={link} /> : <PasswordLoginPage />;
+}
+
+function PasswordLoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { login, session, status } = useSession();
@@ -53,6 +63,10 @@ export function LoginPage() {
   const registrationEnabled = capabilities?.self_registration_enabled ?? null;
   const [loginValue, setLoginValue] = useState("");
   const [passwordValue, setPasswordValue] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [ticketEmailConsent, setTicketEmailConsent] = useState(false);
+  const [serverRequiresConsent, setServerRequiresConsent] = useState(false);
+  const showTicketEmailConsent = capabilities?.ticket_email_login_consent_required || serverRequiresConsent;
   const [passwordResetLogin, setPasswordResetLogin] = useState("");
   const [showPasswordReset, setShowPasswordReset] = useState(searchParams.get("forgot_password") === "1");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -61,12 +75,18 @@ export function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPasswordResetSubmitting, setIsPasswordResetSubmitting] = useState(false);
 
-  const nextPath = resolveNextPath(searchParams.get("next"), session);
+  const vkTeamsHandoff = searchParams.get("vk_teams") === "1";
+  const nextParam = searchParams.get("next");
+  const nextPath = resolveNextPath(nextParam, session);
+  const continuation = vkTeamsHandoff ? VK_TEAMS_LOGIN_PATH : nextParam;
+  const oidcSearch = continuation && (vkTeamsHandoff || safeWorktimeContinuation(continuation))
+    ? "?" + new URLSearchParams({ next: continuation }).toString()
+    : "";
   const registrationComplete = searchParams.get("registered") === "1";
   const ssoError = ssoErrorMessage(searchParams.get("sso_error"));
 
   if (status === "authenticated") {
-    return <Navigate replace to={nextPath} />;
+    return vkTeamsHandoff ? <VkTeamsConfirmPage onLoginPage /> : <Navigate replace to={nextPath} />;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -77,12 +97,14 @@ export function LoginPage() {
     try {
       const nextSession = await login({
         login: loginValue,
-        password: passwordValue
+        password: passwordValue,
+        ...(ticketEmailConsent ? { ticket_email_consent: true } : {})
       });
 
-      navigate(resolveNextPath(searchParams.get("next"), nextSession), { replace: true });
+      navigate(vkTeamsHandoff ? VK_TEAMS_LOGIN_PATH : resolveNextPath(nextParam, nextSession), { replace: true });
     } catch (error) {
       if (error instanceof WebSessionApiError) {
+        if (error.errorCode === "TICKET_EMAIL_CONSENT_REQUIRED") setServerRequiresConsent(true);
         setErrorMessage(error.message);
       } else {
         setErrorMessage("Не удалось выполнить вход. Повторите попытку.");
@@ -93,6 +115,8 @@ export function LoginPage() {
   }
 
   async function handlePasswordResetSubmit(event: FormEvent<HTMLFormElement>) {
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const useMail = capabilities?.mail_recovery_enabled && submitter?.getAttribute("value") !== "manual";
     event.preventDefault();
     setPasswordResetMessage(null);
     setPasswordResetError(null);
@@ -103,8 +127,13 @@ export function LoginPage() {
     }
     setIsPasswordResetSubmitting(true);
     try {
-      await requestPasswordReset(login);
-      setPasswordResetMessage("Заявка отправлена администратору.");
+      if (useMail) {
+        await mailRequest("/api/web/session/mail/recovery", { login });
+        setPasswordResetMessage("Если для этой учётной записи доступно восстановление по почте, мы отправим ссылку. Если письма нет, обратитесь к администратору.");
+      } else {
+        await requestPasswordReset(login);
+        setPasswordResetMessage("Заявка отправлена администратору.");
+      }
     } catch (error) {
       setPasswordResetError(error instanceof Error ? error.message : "Не удалось отправить заявку.");
     } finally {
@@ -113,114 +142,101 @@ export function LoginPage() {
   }
 
   return (
-    <section className="min-h-screen bg-app px-4 py-6 md:px-6 md:py-8">
-      <div className="mx-auto grid min-h-[calc(100vh-3rem)] max-w-7xl overflow-hidden rounded-[2rem] border border-border bg-white shadow-soft lg:grid-cols-[minmax(340px,0.9fr)_minmax(0,1fr)]">
-        <div className="hidden flex-col justify-between bg-brand-700 px-6 py-8 text-white md:px-8 md:py-10 lg:flex">
-          <div>
-            <div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-white text-lg font-black tracking-[0.2em] text-brand-700 shadow-soft">
-              PC
-            </div>
-            <p className="mt-8 text-[11px] font-semibold uppercase tracking-[0.28em] text-brand-100/70">
-              Служба поддержки
-            </p>
-            <h1 className="mt-3 font-display text-3xl font-semibold leading-tight md:text-4xl">
-              Поддержка сотрудников
-            </h1>
-            <p className="mt-4 max-w-md text-sm leading-7 text-brand-50/80">
-              Создавайте обращения, следите за ответами и находите помощь в своём рабочем кабинете.
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            {[
-              {
-                icon: Ticket,
-                title: "Помощь и обращения",
-                description: "Ваши обращения, переписка и ответы специалистов."
-              },
-              {
-                icon: ShieldCheck,
-                title: "Рабочие сервисы",
-                description: "Устройства, профиль и доступные вам инструменты."
-              },
-              {
-                icon: LockKeyhole,
-                title: "Безопасный доступ",
-                description: "Вход с учётной записью вашей организации."
-              }
-            ].map((item) => {
-              const Icon = item.icon;
-
-              return (
-                <div key={item.title} className="rounded-[1.4rem] border border-white/10 bg-white/10 px-4 py-4">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/12">
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <p className="font-semibold">{item.title}</p>
-                      <p className="mt-1 text-sm leading-6 text-brand-50/75">{item.description}</p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+    <main className="koordinata-login">
+      <div className="koordinata-login__frame">
+        <div className="koordinata-login__brand">
+          <div className="koordinata-login__identity">
+            <img src={koordinataEmblem} width={320} height={260} alt="" />
+            <p className="koordinata-login__name">КООРДИНАТА</p>
+            <p className="koordinata-login__tagline">Система поддержки сотрудников</p>
           </div>
         </div>
 
-        <div className="flex items-center justify-center px-6 py-8 md:px-10">
-          <div className="w-full max-w-md space-y-8">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-brand-700">
-                Авторизация
-              </p>
-              <h2 className="mt-3 font-display text-3xl font-semibold tracking-tight text-slate-950">
-                Добро пожаловать
-              </h2>
-              <p className="mt-3 text-sm leading-7 text-slate-500">
-                Войдите, чтобы обратиться в поддержку или продолжить работу.
-              </p>
-            </div>
+        <section aria-labelledby="login-title" className="koordinata-login__panel">
+          <div className="koordinata-login__content">
+            <header>
+              <h1 id="login-title">Вход в систему</h1>
+              <p>Войдите, чтобы создать обращение или проверить ответ специалиста.</p>
+            </header>
 
             {ssoError ? <p role="alert" className="rounded-[1rem] bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-700">{ssoError}</p> : null}
 
-            {capabilities?.sso_enabled ? <div className="space-y-3">
-              <a className="flex min-h-12 items-center justify-center rounded-pill bg-brand-700 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-brand-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700" href={'/api/web/session/oidc/login'+(safeWorktimeContinuation(searchParams.get('next')) ? '?'+new URLSearchParams({next:searchParams.get('next')!}).toString() : '')}>
-                Войти через AD
-              </a>
-              <p className="text-center text-sm text-slate-600">Используйте свою доменную учётную запись.</p>
-              <p className="text-center text-sm text-slate-500">Или используйте существующий логин и пароль</p>
-            </div> : null}
+            {vkTeamsHandoff && status === "anonymous" ? <VkTeamsConfirmation context="login" /> : null}
 
-            <form className="space-y-5" onSubmit={handleSubmit}>
+            <div className="koordinata-login__providers">
+              {capabilities?.sso_enabled ? (
+                <a className="koordinata-login__primary" href={"/api/web/session/oidc/login" + oidcSearch}>
+                  <AppWindow aria-hidden="true" size={20} />
+                  Войти через AD
+                </a>
+              ) : null}
+              {capabilities?.vk_teams_enabled && !vkTeamsHandoff ? <VkTeamsLoginButton /> : null}
+            </div>
+            {capabilities?.sso_enabled ? <p className="koordinata-login__divider">или</p> : null}
+
+            <form className="koordinata-login__form" onSubmit={handleSubmit}>
               {registrationComplete ? (
                 <p aria-live="polite" className="rounded-[1rem] bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
                   Аккаунт создан. Войдите, чтобы продолжить настройку доступа.
                 </p>
               ) : null}
 
-              <label className="block space-y-2">
-                <span className="block text-sm font-medium text-slate-800">Логин</span>
-                <Input
-                  className="w-full"
-                  autoComplete="username"
-                  name="login"
-                  onChange={(event) => setLoginValue(event.target.value)}
-                  value={loginValue}
-                />
-              </label>
+              <div>
+                <label htmlFor="login-username">Логин</label>
+                <div className="koordinata-login__field">
+                  <UserRound aria-hidden="true" size={20} />
+                  <Input
+                    id="login-username"
+                    autoComplete="username"
+                    name="login"
+                    onChange={(event) => {
+                      setLoginValue(event.target.value);
+                      setTicketEmailConsent(false);
+                    }}
+                    value={loginValue}
+                  />
+                </div>
+              </div>
 
-              <label className="block space-y-2">
-                <span className="block text-sm font-medium text-slate-800">Пароль</span>
-                <Input
-                  className="w-full"
-                  autoComplete="current-password"
-                  name="password"
-                  onChange={(event) => setPasswordValue(event.target.value)}
-                  type="password"
-                  value={passwordValue}
-                />
-              </label>
+              <div>
+                <label htmlFor="login-password">Пароль</label>
+                <div className="koordinata-login__field">
+                  <LockKeyhole aria-hidden="true" size={20} />
+                  <Input
+                    id="login-password"
+                    autoComplete="current-password"
+                    name="password"
+                    onChange={(event) => setPasswordValue(event.target.value)}
+                    type={showPassword ? "text" : "password"}
+                    value={passwordValue}
+                  />
+                  <button
+                    aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
+                    className="koordinata-login__password-toggle"
+                    onClick={() => setShowPassword((current) => !current)}
+                    type="button"
+                  >
+                    {showPassword ? <EyeOff aria-hidden="true" size={20} /> : <Eye aria-hidden="true" size={20} />}
+                  </button>
+                </div>
+              </div>
+
+              {showTicketEmailConsent ? (
+                <div>
+                  <label className="koordinata-login__consent">
+                    <input
+                      aria-describedby="ticket-email-consent-hint"
+                      checked={ticketEmailConsent}
+                      onChange={(event) => setTicketEmailConsent(event.target.checked)}
+                      type="checkbox"
+                    />
+                    <span>Принимаю служебные уведомления по своим заявкам</span>
+                  </label>
+                  <p id="ticket-email-consent-hint" className="text-sm text-slate-600">
+                    Обязательно для входа заявителя по паролю. Письма отправляются на подтверждённый адрес.
+                  </p>
+                </div>
+              ) : null}
 
               {errorMessage ? (
                 <p aria-live="polite" className="rounded-[1rem] bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -228,24 +244,26 @@ export function LoginPage() {
                 </p>
               ) : null}
 
-              <Button className="w-full" disabled={isSubmitting} size="lg" type="submit">
+              <Button className="koordinata-login__primary koordinata-login__submit" disabled={isSubmitting} size="lg" type="submit">
                 {isSubmitting ? "Входим..." : "Войти"}
               </Button>
             </form>
 
-            <div className="space-y-3 rounded-[1.2rem] bg-surface-subtle px-4 py-4 text-sm text-slate-500">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span>Не получается войти?</span>
+            <div className="space-y-3 text-sm text-slate-600">
+              <div className="koordinata-login__links">
                 <button
-                  className="font-semibold text-brand-700 hover:text-brand-900"
+                  aria-expanded={showPasswordReset}
                   onClick={() => setShowPasswordReset((current) => !current)}
                   type="button"
                 >
                   Забыли пароль?
                 </button>
+                {registrationEnabled ? (
+                  <Link to={registerPath(continuation)}>Создать аккаунт</Link>
+                ) : null}
               </div>
               {showPasswordReset ? (
-                <form className="space-y-3" onSubmit={handlePasswordResetSubmit}>
+                <form className="koordinata-login__recovery space-y-3" onSubmit={handlePasswordResetSubmit}>
                   <label className="block space-y-2">
                     <span className="text-sm font-medium text-slate-800">Логин для восстановления</span>
                     <Input
@@ -266,22 +284,24 @@ export function LoginPage() {
                     </p>
                   ) : null}
                   <Button disabled={isPasswordResetSubmitting} size="sm" type="submit" variant="outline">
-                    {isPasswordResetSubmitting ? "Отправляем..." : "Отправить заявку"}
+                    {isPasswordResetSubmitting ? "Отправляем..." : capabilities?.mail_recovery_enabled ? "Отправить ссылку на почту" : "Отправить заявку"}
                   </Button>
+                  {capabilities?.mail_recovery_enabled ? (
+                    <Button disabled={isPasswordResetSubmitting} size="sm" type="submit" value="manual" variant="outline">
+                      Восстановить через администратора
+                    </Button>
+                  ) : null}
                 </form>
               ) : null}
-              {registrationEnabled === true ? <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-                <span>Еще нет аккаунта?</span>
-                <Link className="font-semibold text-brand-700 hover:text-brand-900" to={registerPath(searchParams.get("next"))}>
-                  Создать аккаунт
-                </Link>
-              </div> : <p role="status" className="border-t border-border pt-3">{registrationEnabled === null
-                ? "Проверяем доступность регистрации…"
-                : "Самостоятельная регистрация недоступна. Обратитесь к администратору."}</p>}
+              {registrationEnabled !== true ? <p role="status" className="text-center">
+                {registrationEnabled === null
+                  ? "Проверяем доступность регистрации…"
+                  : "Самостоятельная регистрация недоступна. Обратитесь к администратору."}
+              </p> : null}
             </div>
           </div>
-        </div>
+        </section>
       </div>
-    </section>
+    </main>
   );
 }

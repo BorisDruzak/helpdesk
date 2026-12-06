@@ -393,7 +393,7 @@ function renderTicketListPage(initialEntry = "/app/tickets", advanced = true) {
     },
   });
 
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[advanced ? `${initialEntry}${initialEntry.includes("?") ? "&" : "?"}advanced=1` : initialEntry]}>
         <Routes>
@@ -404,9 +404,11 @@ function renderTicketListPage(initialEntry = "/app/tickets", advanced = true) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return {...rendered,queryClient};
 }
 
 beforeEach(() => {
+  fetchTicketProblemLinksMock.mockResolvedValue([]);
   postSupportTicketReadMock.mockResolvedValue({} as Awaited<ReturnType<typeof postSupportTicketRead>>);
   fetchSupportTicketTimelineMock.mockResolvedValue(timelinePayload({ filter: "all", items: [], total: 0 }));
   fetchSupportQueueSavedViewsMock.mockResolvedValue({
@@ -467,25 +469,58 @@ describe("TicketListPage", () => {
     expect(screen.getByRole("heading", { name: "Очередь обращений" })).toBeInTheDocument();
   });
 
-  it("shows plain requester facts and SLA by default while keeping the full inspector in advanced mode", async () => {
+  it("unifies context, quality and full SLA inside the ordinary ticket without switching layouts", async () => {
     fetchSupportQueueMock.mockResolvedValue(queuePayload());
     const workspace = workspacePayload();
     workspace.detail.ticket.device_id = null;
     workspace.detail.snapshot.device.device_id = null;
     fetchSupportTicketWorkspaceMock.mockResolvedValue(workspace);
     renderTicketListPage("/app/tickets/ticket-1", false);
-    await screen.findByRole("heading", { name: "SLA · Срок решения" });
+    await screen.findByTestId("support-inspector-panel");
     expect(screen.getByText("Александр Смирнов")).toBeInTheDocument();
     expect(screen.getByText("+7 (495) 123-45-67")).toBeInTheDocument();
-    expect(screen.getByText("Без агента — обычную заявку можно обработать.")).toBeInTheDocument();
-    expect(screen.queryByTestId("support-inspector-panel")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Следующее действие" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Контекст обращения" })).toBeInTheDocument();
     expect(screen.queryByText("Observer · подробности")).not.toBeInTheDocument();
     expect(screen.queryByText("browser_no_device")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Дополнительные возможности" })).not.toBeInTheDocument();
+    const navigation = screen.getByRole("navigation", { name: "Разделы правой панели" });
+    fireEvent.click(within(navigation).getByRole("button", { name: "Качество" }));
+    expect(screen.getByText("Оценка обслуживания")).toBeInTheDocument();
+    expect(screen.queryByText("Experience signals")).not.toBeInTheDocument();
+    fireEvent.click(within(navigation).getByRole("button", { name: "SLA" }));
+    expect(screen.getByRole("tab", { name: "История сроков" })).toBeInTheDocument();
+    expect(screen.getByTestId("simple-support-workspace")).toBeInTheDocument();
+  });
+
+  it("loads actual deadline history separately from dialogue and excludes unrelated diagnostics", async () => {
+    fetchSupportQueueMock.mockResolvedValue(queuePayload());
+    fetchSupportTicketWorkspaceMock.mockResolvedValue(workspacePayload());
+    fetchSupportTicketTimelineMock.mockImplementation(async (_id, filter) => timelinePayload({ filter, items: filter === "history" ? [
+      { ...timelinePayload().items[0], event_id: 701, event_type: "sla_recalculated", event_category: "history", from_role: "system", visibility: "system", text: "Срок решения пересчитан" },
+      { ...timelinePayload().items[0], event_id: 702, event_type: "tool_call_result", event_category: "diagnostics", from_role: "system", visibility: "system", text: "Посторонняя диагностика" },
+    ] : [] }));
+    renderTicketListPage("/app/tickets/ticket-1", false);
+    const inspector = await screen.findByTestId("support-inspector-panel");
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Разделы правой панели" })).getByRole("button", { name: "SLA" }));
+    fireEvent.click(screen.getByRole("tab", { name: "История сроков" }));
+    expect(await within(inspector).findByText("Срок решения пересчитан")).toBeInTheDocument();
+    expect(within(inspector).queryByText("Посторонняя диагностика")).not.toBeInTheDocument();
+    expect(fetchSupportTicketTimelineMock).toHaveBeenCalledWith("ticket-1", "history");
+    expect(screen.getByTestId("simple-support-workspace")).toBeInTheDocument();
+  });
+
+  it("closes the ordinary ticket inspector with Escape after opening diagnostics", async () => {
+    fetchSupportQueueMock.mockResolvedValue(queuePayload());
+    fetchSupportTicketWorkspaceMock.mockResolvedValue(workspacePayload());
+    renderTicketListPage("/app/tickets/ticket-1", false);
+    await screen.findByTestId("support-inspector-panel");
     fireEvent.click(screen.getByText("Действия ▾"));
-    fireEvent.click(screen.getByRole("button", { name: "Дополнительные возможности" }));
-    expect(screen.queryByTestId("simple-support-workspace")).not.toBeInTheDocument();
-    expect(screen.getByTestId("support-inspector-panel")).toBeInTheDocument();
-    expect(screen.getByText("Observer · подробности")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
+    const facts = screen.getByRole("complementary", { name: "Сведения об обращении" });
+    expect(facts).toHaveAttribute("data-open", "true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(facts).toHaveAttribute("data-open", "false");
   });
 
   it.each(["resolved", "closed"])("keeps %s public chat read-only without losing the private note draft or attachment", async (status) => {
@@ -540,8 +575,8 @@ describe("TicketListPage", () => {
     renderTicketListPage("/app/tickets/ticket-1", false);
     fireEvent.click(await screen.findByRole("button", { name: "Решить обращение" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Доказательство решения" }));
-    expect(screen.queryByTestId("simple-support-workspace")).not.toBeInTheDocument();
-    expect(screen.getByTestId("support-workspace-root")).toHaveAttribute("data-mode", "passport");
+    expect(screen.getByTestId("simple-support-workspace")).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Разделы правой панели" })).getByRole("button", { name: "Паспорт" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it.each([true, false])("submits the server-authorized combined close flag (%s)", async (combined) => {
@@ -1489,15 +1524,8 @@ describe("TicketListPage", () => {
         reason: "operator_requested_from_support_workspace",
       });
     });
-    expect(screen.getByText("Трасса операции: trace-ru...")).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Трасса операции" })[0]).toHaveAttribute(
-      "href",
-      "/app/admin/observer?trace_id=trace-running-1",
-    );
-    expect(screen.getAllByRole("link", { name: "Root trace" })[0]).toHaveAttribute(
-      "href",
-      "/app/admin/observer?trace_id=trace-root-1",
-    );
+    expect(screen.queryByText(/Трасса операции/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Root trace" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Детали операции" })[0]).toHaveAttribute("href", "/api/operations/op-running");
     fireEvent.click(screen.getByRole("button", { name: "Отменить операцию" }));
     await waitFor(() => {
@@ -1739,28 +1767,7 @@ describe("TicketListPage", () => {
         },
       }),
     );
-    fetchTicketProblemLinksMock.mockResolvedValue([
-      {
-        problem: {
-          problem_id: "problem-1",
-          problem_key: "PRB-000001",
-          title: "Repeated VPN outage",
-          description: "Repeated VPN outage",
-          status: "investigating",
-          severity: "high",
-          priority: "high",
-          service_code: "network",
-          offering_code: "network.vpn_issue",
-        },
-        link: {
-          link_id: "problem-link-1",
-          problem_id: "problem-1",
-          ticket_id: "ticket-1",
-          link_type: "confirmed",
-          evidence_summary: "Same symptom",
-        },
-      },
-    ]);
+
 
     renderTicketListPage("/app/tickets/ticket-1");
 
@@ -1859,6 +1866,28 @@ describe("TicketListPage", () => {
   });
 
   it("shows support ticket quality signals in the active workspace", async () => {
+    fetchTicketProblemLinksMock.mockResolvedValue([
+      {
+        problem: {
+          problem_id: "problem-1",
+          problem_key: "PRB-000001",
+          title: "Repeated VPN outage",
+          description: "Repeated VPN outage",
+          status: "investigating",
+          severity: "high",
+          priority: "high",
+          service_code: "network",
+          offering_code: "network.vpn_issue",
+        },
+        link: {
+          link_id: "problem-link-1",
+          problem_id: "problem-1",
+          ticket_id: "ticket-1",
+          link_type: "confirmed",
+          evidence_summary: "Same symptom",
+        },
+      },
+    ]);
     fetchSupportQueueMock.mockResolvedValue(queuePayload());
     const baseWorkspace = workspacePayload();
     fetchSupportTicketWorkspaceMock.mockResolvedValue(
@@ -1925,13 +1954,14 @@ describe("TicketListPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Качество" }));
 
     const qualityPanel = await screen.findByTestId("support-quality-panel");
-    expect(within(qualityPanel).getByText("Latest CSAT")).toBeInTheDocument();
-    expect(within(qualityPanel).getByText("2/5 (negative)")).toBeInTheDocument();
+    expect(within(qualityPanel).getByText("Последняя оценка")).toBeInTheDocument();
+    expect(within(qualityPanel).getByText("2/5")).toBeInTheDocument();
     expect(within(qualityPanel).getByText("Problem returned after closure.")).toBeInTheDocument();
-    expect(within(qualityPanel).getAllByText("low_csat").length).toBeGreaterThan(0);
+    expect(within(qualityPanel).getAllByText("Низкая оценка пользователя").length).toBeGreaterThan(0);
     expect(within(qualityPanel).getByText("Review reopened ticket")).toBeInTheDocument();
     expect(await within(qualityPanel).findByText("PRB-000001")).toBeInTheDocument();
-    expect(within(qualityPanel).getByText("Repeated VPN outage / confirmed")).toBeInTheDocument();
+    expect(within(qualityPanel).getByText("Исследуется")).toBeInTheDocument();
+    expect(within(qualityPanel).getByText("Repeated VPN outage")).toBeInTheDocument();
   });
 
   it("opens passport focus guidance from a closure blocker action", async () => {
@@ -2462,7 +2492,7 @@ describe("TicketListPage", () => {
     expect(screen.getByText("Похожие тикеты")).toBeInTheDocument();
   });
 
-  it("renders compact observer diagnostics in the context sidebar", async () => {
+  it("keeps Observer traces out of the ticket context sidebar", async () => {
     fetchSupportQueueMock.mockResolvedValue(queuePayload());
     const payload = workspacePayload();
     payload.detail.observer = {
@@ -2516,16 +2546,10 @@ describe("TicketListPage", () => {
 
     renderTicketListPage("/app/tickets/ticket-1");
 
-    const observerSummary=await screen.findByText("Observer · подробности");
+    await screen.findByRole("heading", { name: "Устройство и агент" });
     expect(screen.queryByTestId("observer-diagnostic-card")).not.toBeInTheDocument();
-    fireEvent.click(observerSummary);
-    const card = await screen.findByTestId("observer-diagnostic-card");
-    expect(within(card).getByText("Диагностика тикета")).toBeInTheDocument();
-    expect(within(card).getByText("Есть ошибки")).toBeInTheDocument();
-    expect(within(card).getByText("HTTP 502 Bad Gateway")).toBeInTheDocument();
-    expect(within(card).getByText("Top signature")).toBeInTheDocument();
-    expect(within(card).getByText("diagnose.website")).toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "Открыть" })).toHaveAttribute("href", "/app/admin/observer?trace_id=trace-root-1");
+    expect(screen.queryByText("HTTP 502 Bad Gateway")).not.toBeInTheDocument();
+    expect(screen.queryByText("Observer · подробности")).not.toBeInTheDocument();
   });
 
   it("renders the unavailable Knowledge projection from the aggregate workspace payload", async () => {
@@ -2571,6 +2595,99 @@ describe("TicketListPage", () => {
 
 
 describe("UI-SUPPORT-001 default workspace", () => {
+  it("omits the top queue mode selector while retaining queue controls",async()=>{
+    fetchSupportQueueMock.mockResolvedValue(queuePayload());fetchSupportTicketWorkspaceMock.mockResolvedValue(workspacePayload());
+    renderTicketListPage("/app/tickets/ticket-1",false);
+    await screen.findByRole("textbox",{name:"Сообщение сотруднику"});
+    expect(screen.queryByRole("group",{name:"Режим очереди"})).not.toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Скрыть список заявок"})).toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Открыть всю очередь"})).toBeInTheDocument();
+  });
+  it("previews with the queue open and collapses only after successfully starting work",async()=>{
+    const workspace=workspacePayload();
+    workspace.detail.ticket.status="queued";workspace.detail.ticket.assignee_id=null;
+    workspace.detail.actions.status_options=[{value:"in_progress",label:"В работе"}];
+    fetchSupportQueueMock.mockResolvedValue(queuePayload());fetchSupportTicketWorkspaceMock.mockResolvedValue(workspace);
+    postSupportTicketStatusMock.mockResolvedValue({} as Awaited<ReturnType<typeof postSupportTicketStatus>>);
+    renderTicketListPage("/app/tickets/ticket-1",false);
+    await screen.findByRole("button",{name:"Взять в работу"});
+    expect(screen.getByRole("region",{name:"Моя рабочая очередь"})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Взять в работу"}));
+    await waitFor(()=>expect(postSupportTicketStatusMock).toHaveBeenCalled());
+    await waitFor(()=>expect(screen.getByRole("region",{name:"Список заявок"})).toBeInTheDocument());
+  });
+  it("keeps the adjacent queue open when previewing another ticket without starting work",async()=>{
+    const queue=queuePayload();
+    queue.tickets.push({...queue.tickets[0],ticket_id:"ticket-2",ticket_code:"T-000002",title:"Другой тикет"});
+    fetchSupportQueueMock.mockResolvedValue(queue);
+    fetchSupportTicketWorkspaceMock.mockImplementation(async id=>{const w=workspacePayload();w.detail.ticket.ticket_id=id;return w;});
+    renderTicketListPage("/app/tickets",false);
+    fireEvent.click(await screen.findByRole("button",{name:"T-000001"}));
+    await screen.findByRole("textbox",{name:"Сообщение сотруднику"});
+    expect(screen.getByRole("region",{name:"Моя рабочая очередь"})).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("region",{name:"Моя рабочая очередь"})).getByRole("button",{name:/T-000002/}));
+    await waitFor(()=>expect(fetchSupportTicketWorkspaceMock).toHaveBeenCalledWith("ticket-2"));
+    expect(screen.getByRole("region",{name:"Моя рабочая очередь"})).toBeInTheDocument();
+    expect(postSupportTicketStatusMock).not.toHaveBeenCalled();
+    expect(postSupportTicketAssignMock).not.toHaveBeenCalled();
+  });
+  it("does not read hidden messages from A when opening B from the full queue",async()=>{
+    const queue=queuePayload();
+    queue.tickets.push({...queue.tickets[0],ticket_id:"ticket-2",ticket_code:"T-000002",title:"Другой тикет"});
+    fetchSupportQueueMock.mockResolvedValue(queue);
+    fetchSupportTicketWorkspaceMock.mockImplementation(async id=>{
+      const workspace=workspacePayload();workspace.detail.ticket.ticket_id=id;
+      return workspace;
+    });
+    const {queryClient}=renderTicketListPage("/app/tickets/ticket-1",false);
+    await screen.findByRole("textbox",{name:"Сообщение сотруднику"});
+    fireEvent.click(screen.getByRole("button",{name:"Открыть всю очередь"}));
+    const value=timelinePayload({filter:"messages",items:[{...timelinePayload().items[0],event_id:845,event_type:"chat_message",from_role:"user",requester_timeline_kind:"user_message",visibility:"public",text:"Скрытое сообщение A"}]});
+    await act(async()=>{queryClient.setQueryData(["tickets-workspace-timeline","ticket-1","messages"],value);await new Promise(resolve=>setTimeout(resolve,30));});
+    fireEvent.click(screen.getByRole("button",{name:"T-000002"}));
+    await waitFor(()=>expect(fetchSupportTicketWorkspaceMock).toHaveBeenCalledWith("ticket-2"));
+    expect(postSupportTicketReadMock).not.toHaveBeenCalledWith("ticket-1",845);
+  });
+
+  it("does not mark newly arriving messages read while the full queue hides the conversation",async()=>{
+    fetchSupportQueueMock.mockResolvedValue(queuePayload());
+    fetchSupportTicketWorkspaceMock.mockResolvedValue(workspacePayload());
+    const {queryClient}=renderTicketListPage("/app/tickets/ticket-1",false);
+    await screen.findByRole("textbox",{name:"Сообщение сотруднику"});
+    fireEvent.click(screen.getByRole("button",{name:"Открыть всю очередь"}));
+    const value=timelinePayload({filter:"messages",items:[{...timelinePayload().items[0],event_id:845,event_type:"chat_message",from_role:"user",requester_timeline_kind:"user_message",visibility:"public",text:"Новое сообщение"}]});
+    fetchSupportTicketTimelineMock.mockResolvedValue(value);
+    await act(async()=>{await queryClient.refetchQueries({queryKey:["tickets-workspace-timeline","ticket-1","messages"]});});
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,30));});
+    expect(screen.getByTestId("support-workspace-root")).toHaveAttribute("data-mode","queue");
+    expect(postSupportTicketReadMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button",{name:/Вернуться к обращению/}));
+    await waitFor(()=>expect(postSupportTicketReadMock).toHaveBeenCalledWith("ticket-1",845));
+  });
+
+  it("round trips all queue modes without losing the selected ticket or unsent reply",async()=>{
+    const workspace=workspacePayload();
+    workspace.detail.ticket.status="in_progress";
+    workspace.detail.ticket.assignee_id="support-test";
+    workspace.detail.actions.can_send_public_message=true;
+    fetchSupportQueueMock.mockResolvedValue(queuePayload());
+    fetchSupportTicketWorkspaceMock.mockResolvedValue(workspace);
+    renderTicketListPage("/app/tickets/ticket-1",false);
+    const reply=await screen.findByRole("textbox",{name:"Сообщение сотруднику"});
+    fireEvent.change(reply,{target:{value:"Неотправленный ответ"}});
+    fireEvent.click(screen.getByRole("button",{name:"Открыть всю очередь"}));
+    expect(await screen.findByRole("heading",{name:"Очередь обращений"})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:/Вернуться к обращению/}));
+    expect(await screen.findByRole("textbox",{name:"Сообщение сотруднику"})).toHaveValue("Неотправленный ответ");
+    fireEvent.click(screen.getByRole("button",{name:"Скрыть список заявок"}));
+    expect(screen.getByRole("region",{name:"Список заявок"})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Показать список заявок"}));
+    expect(screen.getByRole("region",{name:"Моя рабочая очередь"})).toBeInTheDocument();
+    expect(screen.getByRole("textbox",{name:"Сообщение сотруднику"})).toHaveValue("Неотправленный ответ");
+    expect(postSupportTicketStatusMock).not.toHaveBeenCalled();
+    expect(postSupportTicketAssignMock).not.toHaveBeenCalled();
+  });
+
   it("preserves command-center deep links to advanced smart views", async () => {
     fetchSupportQueueMock.mockResolvedValue(queuePayload());
     renderTicketListPage("/app/tickets?smart_view=new_unassigned", false);
@@ -2594,6 +2711,7 @@ describe("UI-SUPPORT-001 default workspace", () => {
     fireEvent.click(take);
     await waitFor(() => expect(postSupportTicketStatusMock).toHaveBeenCalledWith("ticket-1", "in_progress", expect.any(Object)));
     expect(await screen.findByRole("alert")).toHaveTextContent("Обращение уже взято");
+    expect(screen.getByRole("region",{name:"Моя рабочая очередь"})).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Сообщение сотруднику" })).toBeDisabled();
     expect(postSupportTicketAssignMock).not.toHaveBeenCalled();
   });

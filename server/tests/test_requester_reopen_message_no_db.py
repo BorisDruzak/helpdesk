@@ -78,8 +78,7 @@ def test_same_reopen_chat_is_readable_by_requester_and_support_message_serialize
     staff=_build_timeline_message(event,ticket=ticket)
     requester=_serialize_message_for_requester(event,ticket=ticket)
     assert staff.text==payload['text']
-    # The existing requester-safe serializer collapses display whitespace.
-    assert requester['text']==' '.join(payload['text'].split())
+    assert requester['text']==payload['text']
     assert staff.visibility=='public' and staff.event_category=='message'
 
 

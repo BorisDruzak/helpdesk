@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import re
 import uuid
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -10,10 +11,40 @@ from app.db.request_scenario_models import RequestStudioAsset, RequestStudioDraf
 from tickets.request_scenario_conditions import evaluate_condition
 
 
+RASTER_MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+
+
 def safe_asset_name(value):
     name = str(value or "file").replace("\\", "/").rsplit("/", 1)[-1]
     name = re.sub(r"[\x00-\x1f\x7f]", "", name).strip(" .")[:255]
     return name or "file"
+
+
+def asset_mime_type(name: str) -> str:
+    suffix = Path(name).suffix.lower()
+    documents = {
+        ".pdf": "application/pdf",
+        ".txt": "text/plain",
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+    return RASTER_MIMES.get(suffix) or documents.get(suffix, "application/octet-stream")
+
+
+async def answer_asset_scope(repo, row, runtime, answers, field_key):
+    from app.repos.request_scenario_repo import ScenarioAdminError
+    from tickets.request_scenario_runtime import ScenarioInputError
+
+    state = runtime.preview_answers(repo._state(row), answers)
+    field = next((item for item in getattr(runtime.blocks[state.current_block_id], "fields", ())
+                  if item.key == field_key and item.type in {"text", "textarea"}
+                  and evaluate_condition(item.visible_when, state.answers)), None)
+    if field is None:
+        raise ScenarioInputError({"field_key": "Choose a visible text field in the current page"})
+    assets = await session_assets(repo.session, row.id)
+    if sum(item.block_id == state.current_block_id and item.field_key == field.key for item in assets) >= 10:
+        raise ScenarioAdminError("ATTACHMENT_LIMIT", 409)
+    return {"session_id": row.id, "block_id": state.current_block_id, "field_key": field.key}
 
 
 def asset_metadata(row):
@@ -29,8 +60,26 @@ def material_references(definition):
             yield from field.get("help_attachments", [])
 
 
+def rich_asset_nodes(definition):
+    raw = definition.model_dump(mode="json") if hasattr(definition, "model_dump") else definition
+    for block in raw.get("blocks", []):
+        pairs = [((block.get("content") or {}).get("rich_document"), (block.get("content") or {}).get("attachments", []))]
+        pairs.extend((field.get("help_document"), field.get("help_attachments", [])) for field in block.get("fields", []))
+        for document, attachments in pairs:
+            allowed = {item["asset_id"] for item in attachments}
+            stack = list((document or {}).get("content", []))
+            while stack:
+                node = stack.pop()
+                if node.get("type") == "image":
+                    yield node["attrs"], allowed
+                stack.extend(node.get("content", []))
+
+
 async def validate_material_references(session, scenario_id, definition):
     from app.repos.request_scenario_repo import ScenarioAdminError
+    for attrs, allowed in rich_asset_nodes(definition):
+        if attrs["asset_id"] not in allowed:
+            raise ScenarioAdminError("ATTACHMENT_REFERENCE_INVALID")
     for ref in material_references(definition):
         row = await session.get(RequestStudioAsset, ref["asset_id"])
         if not row or not scenario_id or row.scenario_id != scenario_id or row.removed_at or asset_metadata(row) != ref:
@@ -61,6 +110,7 @@ async def material_content_definition(session, scenario_id, definition):
     """Compare immutable contents and placement, independent of copied ids."""
     await validate_material_references(session, scenario_id, definition)
     raw = deepcopy(definition)
+    image_nodes = list(rich_asset_nodes(raw))
     indices = {}
     for ref in material_references(raw):
         asset_id = ref["asset_id"]
@@ -68,6 +118,8 @@ async def material_content_definition(session, scenario_id, definition):
         row = await session.get(RequestStudioAsset, asset_id)
         ref.clear()
         ref.update(name=row.name, mime_type=row.mime_type, size_bytes=row.size_bytes, sha256=row.sha256, material_index=index)
+    for attrs, _ in image_nodes:
+        attrs["asset_id"] = f"material:{indices[attrs['asset_id']]}"
     return raw
 
 
@@ -85,6 +137,8 @@ async def clone_material_assets(session, target_id, definition, sources, owner):
             rebindings[source_id] = asset_metadata(clone)
         ref.clear()
         ref.update(rebindings[source_id])
+    for attrs, _ in rich_asset_nodes(raw):
+        attrs["asset_id"] = rebindings[attrs["asset_id"]]["asset_id"]
     return raw, rebindings
 
 

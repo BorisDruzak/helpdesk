@@ -414,24 +414,14 @@ function buildTraceSearchParams(params: {
 export async function fetchObserverWorkbenchQuick(params: {
   deviceId?: string | null;
   lookbackHours: number;
+  storedOnly?: boolean;
 }): Promise<AdminObserverQuickPayload> {
   return fetchAdminObserverQuick(params);
 }
 
-export async function fetchObserverWorkbenchTraces(params: {
-  deviceId?: string | null;
-  lookbackHours: number;
-  statusFilter: AdminObserverTraceStatusFilter;
-  rootKindFilter: AdminObserverRootKindFilter;
-  limit?: number;
-  query?: string | null;
-  traceId?: string | null;
-  ticketId?: string | null;
-  operationId?: string | null;
-  playbookRunId?: number | null;
-  stepRunId?: number | null;
-  route?: string | null;
-}): Promise<AdminObserverTracesPayload> {
+export async function fetchObserverWorkbenchTraces(
+  params: Parameters<typeof fetchAdminObserverTraces>[0],
+): Promise<AdminObserverTracesPayload> {
   return fetchAdminObserverTraces(params);
 }
 
@@ -440,9 +430,13 @@ export async function fetchObserverWorkbenchTraceDetail(
   options?: {
     includeAgentActions?: boolean;
     actionLimit?: number;
+    storedOnly?: boolean;
   }
 ): Promise<ObserverTraceDetailPayload> {
   const params = new URLSearchParams();
+  if (options?.storedOnly) {
+    params.set("stored_only", "1");
+  }
   if (options?.includeAgentActions) {
     params.set("include_agent_actions", "1");
     params.set("action_limit", String(options.actionLimit ?? 100));
@@ -474,6 +468,7 @@ export async function fetchObserverDiagnosticsBundle(params: {
   lookbackHours?: number;
   includeAgentActions?: boolean;
   actionLimit?: number;
+  storedOnly?: boolean;
 }): Promise<ObserverDiagnosticsBundlePayload> {
   const queryString = buildTraceSearchParams({
     traceId: params.traceId,
@@ -489,6 +484,9 @@ export async function fetchObserverDiagnosticsBundle(params: {
     limit: 20,
   });
   const searchParams = new URLSearchParams(queryString);
+  if (params.storedOnly) {
+    searchParams.set("stored_only", "1");
+  }
   if (params.includeAgentActions) {
     searchParams.set("include_agent_actions", "1");
     searchParams.set("action_limit", String(params.actionLimit ?? 80));
@@ -562,6 +560,7 @@ export async function fetchObserverSignatures(params: {
   lookbackHours: number;
   rootKindFilter: AdminObserverRootKindFilter;
   limit?: number;
+  storedOnly?: boolean;
 }): Promise<ObserverSignatureListItem[]> {
   const queryString = buildTraceSearchParams({
     deviceId: params.deviceId,
@@ -569,7 +568,11 @@ export async function fetchObserverSignatures(params: {
     rootKindFilter: params.rootKindFilter,
     limit: params.limit ?? 50,
   });
-  const response = await fetch(`/api/web/admin/observer/signatures?${queryString}`, {
+  const searchParams = new URLSearchParams(queryString);
+  if (params.storedOnly) {
+    searchParams.set("stored_only", "1");
+  }
+  const response = await fetch(`/api/web/admin/observer/signatures?${searchParams.toString()}`, {
     credentials: "same-origin",
   });
   const payload = await readLegacyOk<{ signatures: ObserverSignatureListItem[] }>(

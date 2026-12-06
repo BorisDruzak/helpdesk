@@ -8,10 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Artifact, DiagnosticEvidence, EndpointOperationLink, Operation, PlaybookRun, RemoteAccessSession, Ticket
 from app.repos.diagnostics_repo import DiagnosticRepo
+from app.repos.playbook_repo import PlaybookRepo
+from app.services.endpoint_diagnostic_operation_service import ENDPOINT_DIAGNOSTIC_CAPABILITY
 from diagnostics.findings import DiagnosticFindingService
 from diagnostics.profiles import resolve_ticket_profile
 from diagnostics.projection import DiagnosticProjectionService
+from diagnostics.providers.ui_vpn import ROUTE_SUMMARIES
 from diagnostics.serialization import evidence_to_dict, finding_to_dict, operation_to_dict, remote_session_to_dict, iso
+from playbooks.vpn_diagnostics import vpn_autorun_key
+from tickets.diagnostic_policy import is_vpn_diagnostic_ticket
 
 
 EVIDENCE_STATUSES = ("ok", "warning", "error", "info", "unknown")
@@ -31,6 +36,30 @@ def _endpoint_operation_overview_projection(operation: Operation, link: Endpoint
         "status": link.remote_status,
         "result_available": link.safe_result_snapshot_json is not None,
     }
+
+
+async def _vpn_workflow_overview(session: AsyncSession, ticket: Ticket, endpoint_rows: list) -> dict | None:
+    if not is_vpn_diagnostic_ticket(ticket):
+        return None
+    repo = PlaybookRepo(session)
+    run = await repo.get_run_by_idempotency_key(vpn_autorun_key(ticket.ticket_id))
+    route = {"status": "unavailable", "summary": None}
+    if run is not None:
+        if run.status in {"pending", "running", "failed"}:
+            route["status"] = run.status
+        elif run.status == "success":
+            _, step_runs = (await repo.get_run_with_step_runs(run.id)) or (None, [])
+            output = (step_runs[0].output_json or {}) if len(step_runs) == 1 else {}
+            outcome = output.get("route_status")
+            if isinstance(outcome, str) and outcome in ROUTE_SUMMARIES:
+                route = {"status": outcome, "summary": ROUTE_SUMMARIES[outcome]}
+    endpoint = next((
+        _endpoint_operation_overview_projection(operation, link)
+        for operation, link in endpoint_rows
+        if link.capability_code == ENDPOINT_DIAGNOSTIC_CAPABILITY
+        and link.endpoint_device_ref == ticket.endpoint_device_ref
+    ), None)
+    return {"route": route, "endpoint_operation": endpoint}
 
 
 def _overview_status(evidence: list[DiagnosticEvidence]) -> str:
@@ -150,6 +179,7 @@ class DiagnosticOverviewService:
         )
         status = _overview_status(evidence)
         profile = resolve_ticket_profile(ticket)
+        vpn_workflow = await _vpn_workflow_overview(self.session, ticket, endpoint_operation_rows)
         return {
             "ticket_id": ticket_id,
             "device_id": ticket.device_id,
@@ -159,7 +189,12 @@ class DiagnosticOverviewService:
             "evidence_counts": _counts(evidence),
             "perspectives": _perspectives(evidence),
             "latest_evidence": [evidence_to_dict(item) for item in evidence[:8]],
+            "automatic_evidence": [
+                evidence_to_dict(item) for item in evidence
+                if item.kind in {"catalog.diagnostics", "catalog.endpoint_result"}
+            ],
             "latest_operations": [operation_to_dict(item) for item in operations],
+            **({"vpn_workflow": vpn_workflow} if vpn_workflow is not None else {}),
             "endpoint_operations": [
                 projection
                 for operation, link in endpoint_operation_rows

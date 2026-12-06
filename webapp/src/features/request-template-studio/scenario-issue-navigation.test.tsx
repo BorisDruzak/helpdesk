@@ -6,6 +6,12 @@ import { ScenarioWizard } from "./scenario-wizard";
 import type { ScenarioCatalog, ScenarioDetail } from "./scenario-api";
 import type { ScenarioDraftDefinition } from "./scenario-contract";
 
+// React Flow hides unmeasured nodes in JSDOM; model inline node and edge editors.
+vi.mock("./scenario-map-canvas", () => ({
+  metadataNodeId: "studio:metadata", transitionId: (source: string, index: number) => `${source}:${index}`, entranceEdgeId: (key: string | null) => `entry:${key}`,
+  ScenarioMapCanvas: ({ expandedId, inlineEditor, edgeEditor }: { expandedId?: string | null; inlineEditor?: React.ReactNode; edgeEditor?: React.ReactNode }) => <div aria-label="Визуальная карта сценария">{expandedId && inlineEditor}{edgeEditor}</div>,
+}));
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const definition: ScenarioDraftDefinition = { scenario_key: "print", service_code: "it", offering_full_code: "it.printer", title: "Печать", process_binding: { request_template_key: "print" }, entry_block_id: "first", blocks: [
   { id: "first", kind: "instruction", title: "Первый шаг", content: { body: "Проверьте бумагу" }, transitions: [{ to: "broken", when: null }] },
@@ -13,12 +19,11 @@ const definition: ScenarioDraftDefinition = { scenario_key: "print", service_cod
 ] };
 function mount(code: string, path: string) {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify({ status: "success", data: url.endsWith("/publish-preview") ? {
-    health: { health_status: "ok" }, readiness: { can_publish: false, variants_checked: 0, issues: [{ code, path, message: "Исправьте ошибку" }] }, diff: [], confirmation_token: null,
+    revision: 2, health: { health_status: "ok" }, readiness: { can_publish: false, variants_checked: 0, issues: [{ code, path, message: "Исправьте ошибку" }] }, diff: [], confirmation_token: null,
   } : { policies: {} } }), { headers: { "Content-Type": "application/json" } })));
   const change = vi.fn();
   render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><ScenarioWizard definition={definition} detail={{ scenario: { id: "scenario" }, draft: { revision: 2, definition } } as ScenarioDetail} catalog={{ offerings: [{ full_code: "it.printer", service_code: "it", public_title: "Принтер" }], categories: [], services: [], scenarios: [] } as unknown as ScenarioCatalog} dirty={false} disabled={false} onChange={change} /></QueryClientProvider></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: "Опубликовать" }));
-  fireEvent.click(screen.getByRole("button", { name: "Подготовить публикацию" }));
   return change;
 }
 it("opens the source of a broken transition and focuses its visible target", async () => {
@@ -34,23 +39,43 @@ it.each([["routing_unavailable", "Маршрут и очередь"], ["sla_unav
   const change = mount(code, "process_binding");
   fireEvent.click(await screen.findByRole("button", { name: `Исправить: ${label}` }));
   await waitFor(() => expect(screen.getByLabelText(label)).toHaveFocus());
-  expect(screen.queryByLabelText("Название услуги")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Название услуги")).not.toBeVisible();
   expect(screen.getByRole("heading", { name: "Обработка услуги" })).toBeVisible();
-  expect(screen.getAllByRole("combobox")[0]).toHaveAccessibleName(label);
-  fireEvent.click(screen.getByRole("button", { name: "К настройкам услуги" }));
-  expect(screen.getByLabelText("Название услуги")).toBeVisible();
-  // Repeating the same remediation must open processing again.
-  fireEvent.click(screen.getByRole("button", { name: "Опубликовать" }));
-  fireEvent.click(screen.getByRole("button", { name: "Подготовить публикацию" }));
-  fireEvent.click(await screen.findByRole("button", { name: `Исправить: ${label}` }));
+  expect(screen.getByRole("region", { name: "Публикация сценария" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: `Исправить: ${label}` }));
   await waitFor(() => expect(screen.getByLabelText(label)).toHaveFocus());
-  expect(screen.queryByLabelText("Название услуги")).not.toBeInTheDocument();
   expect(change).not.toHaveBeenCalled();
 });
 it("opens processing for an unavailable policy without choosing a start block", async () => {
   const change = mount("policy_reference_unavailable", "process_binding.policy_refs");
   fireEvent.click(await screen.findByRole("button", { name: "Исправить: Обработка обращения" }));
   expect(await screen.findByLabelText("Закрытие обращения")).toBeVisible();
-  expect(screen.queryByLabelText("Название услуги")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Название услуги")).not.toBeVisible();
   expect(change).not.toHaveBeenCalled();
+});
+
+it.each([["title", "Название услуги"], ["service_code", "Раздел каталога"]])("opens metadata issue %s in publication settings without a map node", async (path,label) => {
+ const change=mount("required",path);
+ fireEvent.click(await screen.findByRole("button",{name:"Исправить: Настройки услуги"}));
+ expect(screen.getByRole("region",{name:"Публикация сценария"})).toBeVisible();
+ expect(screen.getByLabelText(label)).toBeVisible();
+ expect(screen.getByRole("button",{name:"Настройки услуги"})).toHaveAttribute("aria-expanded","true");
+ expect(change).not.toHaveBeenCalled();
+});
+
+it.each([["title", "Название услуги"], ["category_id", "Категория (необязательно)"]])("keeps repeated repair focus on requested metadata %s after real processing effects",async(path,label)=>{
+ mount("required",path);
+ const repair=await screen.findByRole("button",{name:"Исправить: Настройки услуги"});
+ for(let attempt=0;attempt<2;attempt++){
+  fireEvent.click(repair);await screen.findByLabelText("Сроки обслуживания");
+  await waitFor(()=>expect(screen.getByLabelText(label)).toHaveFocus());
+  expect(screen.getByRole("region",{name:"Обработка услуги"})).not.toHaveFocus();
+  screen.getByRole("button",{name:"Настройки услуги"}).focus();
+ }
+});
+
+it("focuses the visible catalogue subsection when a requested section field is locked",async()=>{
+ mount("required","service_code");fireEvent.click(await screen.findByRole("button",{name:"Исправить: Настройки услуги"}));
+ await screen.findByLabelText("Сроки обслуживания");await waitFor(()=>expect(screen.getByText("Раздел и категория",{selector:"summary"})).toHaveFocus());
+ expect(screen.getByLabelText("Раздел каталога")).toBeDisabled();
 });

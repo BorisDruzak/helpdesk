@@ -19,8 +19,8 @@ it("opens the map directly from create service without a help-mode selector",()=
  expect(screen.queryByLabelText("Способ помощи")).not.toBeInTheDocument();
 });
 
-it("has five useful palette kinds and preserves hidden historical kinds",()=>{
- expect(mapPalette.map(item=>item.kind)).toEqual(["form_page","instruction","decision","resolution_check","submit_ticket"]);
+it("includes v4 navigation and separate attached SLA and routing settings",()=>{
+ expect(mapPalette.map(item=>item.kind)).toEqual(["form_page","instruction","decision","resolution_check","submit_ticket","navigation","sla_attachment","routing_attachment"]);
 });
 
 it("creates a catalog entrance only on a Start connection and inherits category",()=>{
@@ -31,11 +31,12 @@ it("creates a catalog entrance only on a Start connection and inherits category"
  expect(linked.blocks![0].transitions).toEqual([]);
 });
 
-it("shows entrance naming without duplicate target and category controls",()=>{
+it("edits entrance naming and destination without duplicate category controls",()=>{
  const draft=addMapBlock({...definition,schema_version:2},"form_page",{x:0,y:0});
  const next=connectStart(draft,draft.blocks![0].id);
  render(<ScenarioEntryInspector definition={next} blockId={next.blocks![0].id} catalog={data} disabled={false} onChange={vi.fn()}/>);
- expect(screen.getByLabelText("Название пункта")).toBeVisible();
- expect(screen.queryByLabelText("Начальный блок")).not.toBeInTheDocument();
+ expect(screen.getByLabelText("Название входа")).toBeVisible();
+ fireEvent.click(screen.getByText("Подключение с клавиатуры"));
+ expect(screen.getByRole("combobox",{name:"Первый блок для сотрудника"})).toBeVisible();
  expect(screen.queryByLabelText("Категория пункта")).not.toBeInTheDocument();
 });

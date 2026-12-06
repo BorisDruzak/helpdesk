@@ -31,7 +31,9 @@ from app.db.models import (
     UiUser,
 )
 from domain_ports.registry import RequesterRef, RequesterSnapshot, requester_persistence_values
+from tickets.management_visibility import MANAGEMENT_VISIBLE_TICKET, report_ticket_source
 from tickets.statuses import ACTIVE_OPERATOR_STATUSES, TERMINAL_STATUSES
+from tickets.timer_projection import pending_sla_breaches
 from tickets.ticket_context import requester_legacy_scope_clause, requester_neutral_scope_clause
 from app.repos.ui_actor_memberships import ui_actor_membership_ids
 
@@ -216,6 +218,12 @@ class TicketEventsRepo:
                 )
                 return None
         
+        from tickets.operator_feed import OPERATOR_FEED_EVENT_TYPES
+
+        # IDs are allocated before commit. Serialize feed writes for each ticket
+        # so a lower event ID cannot become visible after a higher one.
+        if event_type in OPERATOR_FEED_EVENT_TYPES:
+            await self.session.execute(select(Ticket.ticket_id).where(Ticket.ticket_id == ticket_id).with_for_update())
         resolved_trace_id = await self.resolve_ticket_trace_id(
             ticket_id,
             trace_id=trace_id,
@@ -278,6 +286,14 @@ class TicketEventsRepo:
             if event_type in {"chat_message", "status_changed"}:
                 from tickets.browser_notifications import enqueue_event_notifications
                 await enqueue_event_notifications(self, ticket_id, event_id_result, event_type, payload)
+            if event_type in {"status_changed", "chat_message"}:
+                from mail_service.config import ticket_mail_enabled
+                if ticket_mail_enabled():
+                    from mail_service.ticket_events import enqueue_ticket_mail, is_public_support_reply
+                    if event_type == "status_changed" or is_public_support_reply(payload):
+                        ticket = await self.get_ticket(ticket_id)
+                        kind = "ticket_status" if event_type == "status_changed" else "ticket_reply"
+                        await enqueue_ticket_mail(self.session, ticket, kind, str(event_id_result), payload)
             return (event_id_result, created_at_result)
         
         except IntegrityError as e:
@@ -486,7 +502,8 @@ class TicketEventsRepo:
         return list(events)
     
     async def get_recent_timeline_events(
-        self, ticket_id: str, *, limit: int = 240, chat_visibility: str | None = None
+        self, ticket_id: str, *, limit: int = 240, chat_visibility: str | None = None,
+        before: TicketEvent | None = None,
     ) -> List[TicketEvent]:
         """Bound the newest UI window; retain ascending replay semantics in get_events.
 
@@ -498,6 +515,11 @@ class TicketEventsRepo:
             visibility = func.coalesce(TicketEvent.payload["visibility"].as_string(), "public")
             stmt = stmt.where(TicketEvent.event_type == "chat_message")
             stmt = stmt.where(visibility == "internal" if chat_visibility == "internal" else visibility != "internal")
+        if before is not None:
+            stmt = stmt.where(or_(
+                TicketEvent.created_at < before.created_at,
+                and_(TicketEvent.created_at == before.created_at, TicketEvent.id < before.id),
+            ))
         stmt = stmt.order_by(TicketEvent.created_at.desc(), TicketEvent.id.desc()).limit(limit)
         result = await self.session.execute(stmt)
         return list(reversed(result.scalars().all()))
@@ -580,7 +602,7 @@ class TicketEventsRepo:
         if scope not in {"requester", "staff"}:
             raise ValueError(f"Unsupported read scope: {scope}")
 
-        actor_roles = ["user", "agent"] if scope == "requester" else ["support", "admin"]
+        actor_roles = ["user", "agent"] if scope == "requester" else ["support", "admin", "manager"]
         stmt = text(
             """
             SELECT
@@ -987,7 +1009,11 @@ class TicketEventsRepo:
         
         return ticket
 
-    async def ticket_contains_artifact(self, ticket_id: str, artifact_id: str) -> bool:
+    async def get_ticket_by_code(self, ticket_code: str) -> Optional[Ticket]:
+        result = await self.session.execute(select(Ticket).where(Ticket.ticket_code == ticket_code))
+        return result.scalar_one_or_none()
+
+    async def ticket_contains_artifact(self, ticket_id: str, artifact_id: str, *, chat_only: bool = False) -> bool:
         """
         Проверяет, есть ли в тикете событие с данным artifact_id:
         - tool_call_result: payload.artifacts[].artifact_id
@@ -1007,7 +1033,7 @@ class TicketEventsRepo:
                 SELECT 1 FROM ticket_events
                 WHERE ticket_id = :ticket_id
                   AND (
-                    ( event_type = 'tool_call_result'
+                    ( NOT :chat_only AND event_type = 'tool_call_result'
                       AND jsonb_typeof(COALESCE(payload->'artifacts', '[]'::jsonb)) = 'array'
                       AND EXISTS (
                         SELECT 1 FROM jsonb_array_elements(COALESCE(payload->'artifacts', '[]'::jsonb)) AS elem
@@ -1035,7 +1061,7 @@ class TicketEventsRepo:
                   )
             )
         """)
-        result = await self.session.execute(stmt, {"ticket_id": ticket_id, "artifact_id": artifact_id})
+        result = await self.session.execute(stmt, {"ticket_id": ticket_id, "artifact_id": artifact_id, "chat_only": chat_only})
         row = result.scalar_one()
         return bool(row)
     
@@ -1182,35 +1208,30 @@ class TicketEventsRepo:
     ) -> List[Ticket]:
         """
         Тикеты с истёкшим SLA (для watchdog).
-        Учитывает sla_paused_seconds: эффективный due = due_at + paused_seconds.
+        Использует время начала паузы и учитывает накопленные паузы.
         Исключает Resolved/Closed.
         """
-        # Выбираем тикеты не в терминальном статусе с due_at не NULL
         stmt = select(Ticket).where(
             and_(
                 Ticket.status.notin_(list(TERMINAL_STATUSES)),
                 or_(
-                    Ticket.first_response_due_at.isnot(None),
-                    Ticket.resolution_due_at.isnot(None),
+                    and_(
+                        Ticket.first_response_due_at.isnot(None),
+                        Ticket.first_response_at.is_(None),
+                        Ticket.first_response_breached_at.is_(None),
+                    ),
+                    and_(
+                        Ticket.resolution_due_at.isnot(None),
+                        Ticket.resolution_at.is_(None),
+                        Ticket.resolution_breached_at.is_(None),
+                    ),
                 ),
             )
         ).limit(limit * 2)  # берём с запасом, фильтр по времени в Python
         result = await self.session.execute(stmt)
         tickets = list(result.scalars().all())
         now = datetime.now(timezone.utc)
-        out = []
-        for t in tickets:
-            paused = t.sla_paused_seconds or 0
-            if t.first_response_due_at and t.first_response_at is None:
-                effective_fr = t.first_response_due_at + timedelta(seconds=paused)
-                if now >= effective_fr:
-                    out.append(t)
-                    continue
-            if t.resolution_due_at and t.resolution_at is None:
-                effective_res = t.resolution_due_at + timedelta(seconds=paused)
-                if now >= effective_res:
-                    out.append(t)
-        return out[:limit]
+        return [ticket for ticket in tickets if pending_sla_breaches(ticket, now)][:limit]
 
     async def get_tickets_auto_close_candidates(
         self,
@@ -1218,7 +1239,7 @@ class TicketEventsRepo:
         limit: int = 100,
     ) -> List[Ticket]:
         """
-        Тикеты в статусе Resolved с resolved_at <= resolved_before (для auto-close watchdog).
+        Просроченные ожидания подтверждения, заблокированные до конца транзакции.
         Рекомендуется индекс (status, resolved_at) для производительности.
         """
         stmt = (
@@ -1228,9 +1249,12 @@ class TicketEventsRepo:
                     Ticket.status == "resolved",
                     Ticket.resolved_at.isnot(None),
                     Ticket.resolved_at <= resolved_before,
+                    Ticket.custom_fields["resolution_confirmation"]["pending"].as_string() == "true",
                 )
             )
+            .order_by(Ticket.resolved_at, Ticket.ticket_id)
             .limit(limit)
+            .with_for_update(skip_locked=True)
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
@@ -1329,7 +1353,7 @@ class TicketEventsRepo:
                 stmt = stmt.where(Ticket.device_id == filters["device_id"])
             if "status__in" in filters:
                 stmt = stmt.where(Ticket.status.in_(filters["status__in"]))
-            if "queue_id" in filters and not unified_queue_enabled():
+            if "queue_id" in filters and (filters.get("visible_in_management") or not unified_queue_enabled()):
                 stmt = stmt.where(Ticket.queue_id == filters["queue_id"])
             if "priority" in filters:
                 stmt = stmt.where(Ticket.priority == filters["priority"])
@@ -1394,6 +1418,8 @@ class TicketEventsRepo:
                         stmt = stmt.where(Ticket.ticket_code.ilike(f"%{val}%"))
             if filters.get("exclude_archived") is True:
                 stmt = stmt.where(Ticket.archived_at.is_(None))
+            if filters.get("visible_in_management") is True:
+                stmt = stmt.where(MANAGEMENT_VISIBLE_TICKET)
         
         # Ordering
         order_field = getattr(Ticket, order_by, Ticket.created_at)
@@ -1432,7 +1458,9 @@ class TicketEventsRepo:
         self,
         ticket_id: str,
         since_event_id: int,
-        limit: int = 500
+        limit: int = 500,
+        *,
+        event_types: frozenset[str] | None = None,
     ) -> List[TicketEvent]:
         """
         Get ticket events with id > since_event_id.
@@ -1456,6 +1484,8 @@ class TicketEventsRepo:
             .order_by(TicketEvent.id.asc())
             .limit(limit)
         )
+        if event_types is not None:
+            stmt = stmt.where(TicketEvent.event_type.in_(event_types))
         result = await self.session.execute(stmt)
         events = result.scalars().all()
         
@@ -1723,7 +1753,7 @@ class TicketEventsRepo:
             )
             .outerjoin(active_count_subq, active_count_subq.c.assignee_id == UiUser.user_login)
             .where(UiUser.is_active.is_(True))
-            .where(UiUser.actor_role.in_(("admin", "support")))
+            .where(UiUser.actor_role.in_(("admin", "support", "manager")))
         )
         if queue_id is not None:
             role_expr = TicketQueueMember.role_in_queue.label("role_in_queue")
@@ -1738,7 +1768,7 @@ class TicketEventsRepo:
                 )
                 .outerjoin(active_count_subq, active_count_subq.c.assignee_id == UiUser.user_login)
                 .where(UiUser.is_active.is_(True))
-                .where(UiUser.actor_role.in_(("admin", "support")))
+                .where(UiUser.actor_role.in_(("admin", "support", "manager")))
             )
             stmt = stmt.join(
                 TicketQueueMember,
@@ -1777,7 +1807,7 @@ class TicketEventsRepo:
             stmt = select(UiUser.user_login).where(
                 UiUser.user_login.in_(membership_actor_ids),
                 UiUser.is_active.is_(True),
-                UiUser.actor_role.in_(("admin", "support")),
+                UiUser.actor_role.in_(("admin", "support", "manager")),
             )
             return (await self.session.execute(stmt)).first() is not None
         if queue_id is None or not actor_id:
@@ -1810,7 +1840,7 @@ class TicketEventsRepo:
         result = await self.session.execute(stmt)
         return result.rowcount > 0
 
-    async def select_assignee_for_update(self, max_active: int, queue_id: Optional[int] = None) -> Optional[str]:
+    async def select_assignee_for_update(self, max_active: int | None, queue_id: Optional[int] = None) -> Optional[str]:
         """Выбирает первого доступного кандидата с блокировкой FOR UPDATE SKIP LOCKED.
 
         Запрашивает упорядоченный список кандидатов, затем для каждого пытается
@@ -1820,11 +1850,15 @@ class TicketEventsRepo:
         """
         candidates = await self.list_assignable_users_with_load(queue_id=queue_id)
         for candidate in candidates:
-            if int(candidate.get("active_count") or 0) >= max_active:
+            if candidate.get("actor_role") == "manager":
+                continue  # Managers may take or receive explicitly assigned tickets.
+            if max_active is not None and int(candidate.get("active_count") or 0) >= max_active:
                 continue
             user_login = candidate["user_login"]
             if not await self.lock_assignee_for_update(user_login, skip_locked=True):
                 continue
+            if max_active is None:
+                return user_login
             actual_count = await self.count_active_tickets_for_assignee(user_login)
             if actual_count < max_active:
                 return user_login
@@ -1853,6 +1887,7 @@ class TicketEventsRepo:
     async def get_metrics_backlog(
         self,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> List[dict]:
         """Open tickets (NOT IN resolved, closed) grouped by queue_id, priority."""
         stmt = (
@@ -1861,6 +1896,8 @@ class TicketEventsRepo:
         )
         if queue_id is not None:
             stmt = stmt.where(Ticket.queue_id == queue_id)
+        if visible_only:
+            stmt = stmt.where(MANAGEMENT_VISIBLE_TICKET)
         stmt = stmt.group_by(Ticket.queue_id, Ticket.priority)
         result = await self.session.execute(stmt)
         return [{"queue_id": r[0], "priority": r[1], "count": r[2]} for r in result.all()]
@@ -1868,9 +1905,11 @@ class TicketEventsRepo:
     async def get_metrics_aging(
         self,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> List[dict]:
         """Open tickets by age buckets from created_at. Buckets: 0-1d, 2-3d, 4-7d, 8-14d, 15-30d, 31+d."""
-        stmt = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
             SELECT
                 CASE
                     WHEN (NOW() - created_at) <= interval '1 day' THEN '0-1d'
@@ -1881,7 +1920,7 @@ class TicketEventsRepo:
                     ELSE '31+d'
                 END AS bucket,
                 count(*)::int AS count
-            FROM tickets
+            FROM {tickets}
             WHERE status NOT IN ('resolved', 'closed')
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
             GROUP BY 1
@@ -1894,15 +1933,17 @@ class TicketEventsRepo:
         period_start: datetime,
         period_end: datetime,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> dict:
         """SLA compliance: tickets created in period; fr_breached_rate, resolution_breached_rate."""
         # Tickets created in period with FRT due
-        stmt_fr = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt_fr = text(f"""
             SELECT
                 count(*) FILTER (WHERE first_response_breached_at IS NOT NULL)::int AS breached,
                 count(*) FILTER (WHERE first_response_due_at IS NOT NULL AND first_response_at IS NULL AND first_response_breached_at IS NULL)::int AS pending,
                 count(*) FILTER (WHERE first_response_due_at IS NOT NULL)::int AS total_with_due
-            FROM tickets
+            FROM {tickets}
             WHERE created_at >= :start AND created_at < :end
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
         """)
@@ -1914,11 +1955,11 @@ class TicketEventsRepo:
         total_with_frt = row_fr[2] if row_fr else 0
         fr_breached_rate = (breached_frt / total_with_frt) if total_with_frt else None
 
-        stmt_res = text("""
+        stmt_res = text(f"""
             SELECT
                 count(*) FILTER (WHERE resolution_breached_at IS NOT NULL)::int AS breached,
                 count(*) FILTER (WHERE resolution_due_at IS NOT NULL)::int AS total_with_due
-            FROM tickets
+            FROM {tickets}
             WHERE created_at >= :start AND created_at < :end
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
         """)
@@ -1944,13 +1985,15 @@ class TicketEventsRepo:
         period_start: datetime,
         period_end: datetime,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> dict:
         """Reopen rate: tickets resolved or closed in period with reopen_count > 0 / total resolved_or_closed in period."""
-        stmt = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
             SELECT
                 count(*)::int AS total,
                 count(*) FILTER (WHERE reopen_count > 0)::int AS with_reopen
-            FROM tickets
+            FROM {tickets}
             WHERE (
                 (resolved_at >= :start AND resolved_at < :end)
                 OR (closed_at >= :start AND closed_at < :end)
@@ -2019,23 +2062,15 @@ class TicketEventsRepo:
     async def get_metrics_status_age(
         self,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> List[dict]:
         """For open tickets: avg(now - updated_at) per status."""
-        stmt = text("""
-            SELECT status,
-                   count(*)::int AS count,
-                   EXTRACT(EPOCH FROM (NOW() AT TIME ZONE 'UTC' - updated_at))::int AS avg_age_seconds
-            FROM tickets
-            WHERE status NOT IN ('resolved', 'closed')
-            AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
-            GROUP BY status, updated_at
-        """)
-        # Actually we need avg per status - one row per status with avg age
-        stmt = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
             SELECT status,
                    count(*)::int AS count,
                    avg(EXTRACT(EPOCH FROM (NOW() AT TIME ZONE 'UTC' - updated_at)))::int AS avg_age_seconds
-            FROM tickets
+            FROM {tickets}
             WHERE status NOT IN ('resolved', 'closed')
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
             GROUP BY status
@@ -2048,10 +2083,12 @@ class TicketEventsRepo:
         period_start: datetime,
         period_end: datetime,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> int:
         """Количество тикетов, закрытых в периоде (closed_at в [start, end))."""
-        stmt = text("""
-            SELECT count(*)::int FROM tickets
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
+            SELECT count(*)::int FROM {tickets}
             WHERE closed_at >= :start AND closed_at < :end
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
         """)
@@ -2064,11 +2101,13 @@ class TicketEventsRepo:
         period_start: datetime,
         period_end: datetime,
         queue_id: Optional[int] = None,
+        *, visible_only: bool = False,
     ) -> Optional[float]:
         """Среднее время до закрытия (closed_at - created_at) в минутах по тикетам, закрытым в периоде."""
-        stmt = text("""
+        tickets = report_ticket_source(visible_only=visible_only)
+        stmt = text(f"""
             SELECT avg(EXTRACT(EPOCH FROM (closed_at - created_at)) / 60.0)::float
-            FROM tickets
+            FROM {tickets}
             WHERE closed_at >= :start AND closed_at < :end
             AND (CAST(:qid AS bigint) IS NULL OR queue_id = :qid)
         """)

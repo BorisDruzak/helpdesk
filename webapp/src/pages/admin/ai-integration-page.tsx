@@ -43,7 +43,7 @@ export function AdminAiIntegrationPage() {
           </Button>
         }
         description="MCP, read-only диагностика Codex, runtime snapshots и инструкции по reload после deploy."
-        eyebrow="Admin workspace"
+        eyebrow="Интеграции"
         title="Интеграция ИИ"
       />
 

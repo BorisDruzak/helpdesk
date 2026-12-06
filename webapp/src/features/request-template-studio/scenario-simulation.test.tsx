@@ -7,7 +7,7 @@ it("explains a missing transition instead of blaming the answers", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: "error", error_code: "SCENARIO_INVALID", issues: [{ code: "missing_fallback", path: "blocks.check.transitions" }] }), { status: 400, headers: { "content-type": "application/json" } })));
   render(<ScenarioSimulationPanel id="scenario" revision={3} dirty={false} disabled={false} />);
   fireEvent.click(screen.getByRole("button", { name: "Начать проверку" }));
-  expect(await screen.findByText(/Не настроен переход дальше/)).toBeVisible();
+  expect(await screen.findByText(/Не настроен запасной переход «Иначе»/)).toBeVisible();
 });
 
 it("keeps a dynamic page editable when focus moves from its heading to an answer", async () => {
@@ -78,7 +78,7 @@ it.each([false, true])("shows canonical facts and processing with canonical OLA 
   fireEvent.click(screen.getByRole("button", { name: "Начать проверку" }));
   await screen.findByText("Весь отдел");
   expect(screen.getByText("Кого затронуло? → Проверка ответов → Отправка")).toBeInTheDocument();
-  expect(screen.getByText(configured ? "Подтверждение поддержки: 15 мин.; обработка: 60 мин." : "Внутренние сроки поддержки не настроены.")).toBeInTheDocument();
+  expect(screen.getByText(configured ? "Внутренние сроки поддержки: назначение исполнителя: 15 мин.; обработка группой: 60 мин." : "Внутренние сроки поддержки не настроены.")).toBeInTheDocument();
   expect(screen.getByText("При закрытии обязательны итог для сотрудника и код решения.")).toBeInTheDocument();
   expect(screen.getByText("Уведомления не отправлялись. Правила для групп: участники очереди.")).toBeInTheDocument();
 });
@@ -161,4 +161,44 @@ it("sends typed answers through the server and shows actual dry-run processing",
   expect(screen.getByText("Очередь: test-queue")).toBeInTheDocument();
   expect(screen.getByText("Срок выполнения: 60 мин.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Создать обращение" })).not.toBeInTheDocument();
+});
+
+it("refreshes conditional actions after an answer changes without waiting for blur", async () => {
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    const ready = body.preview?.answers?.summary === "ready";
+    return new Response(JSON.stringify({ status: "success", data: {
+      state: { revision: 1, results: {}, answers: {}, history: [] },
+      current_step: { id: "question", kind: "form_page", title: "Вопрос", has_dynamic_fields: true,
+        fields: [{ key: "summary", type: "text", label: "Ответ" }],
+        actions: ready ? [{ key: "proceed", label: "Дальше" }] : [] },
+    } }), { headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ScenarioSimulationPanel id="scenario" revision={1} dirty={false} disabled={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Начать проверку" }));
+  const input = await screen.findByRole("textbox", { name: "Ответ" });
+  fireEvent.change(input, { target: { value: "ready" } });
+  expect(await screen.findByRole("button", { name: "Дальше" })).toBeEnabled();
+  expect(input).toHaveValue("ready");
+  await new Promise(resolve => setTimeout(resolve, 650));
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("sends acknowledged for an optional instruction action", async () => {
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ status: "success", data: {
+      state: { revision: 1, results: {}, answers: {}, history: [] },
+      current_step: body.steps.length ? { id: "done", kind: "finish", title: "Готово" } :
+        { id: "instruction", kind: "instruction", title: "Инструкция", acknowledgment_required: false,
+          actions: [{ key: "proceed", label: "Дальше" }], content: { body: "Выполните" } },
+    } }), { headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ScenarioSimulationPanel id="scenario" revision={1} dirty={false} disabled={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Начать проверку" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Дальше" }));
+  await screen.findByRole("heading", { name: "Готово" });
+  expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)).steps[0]).toMatchObject({ action_key: "proceed", current_result: "acknowledged" });
 });

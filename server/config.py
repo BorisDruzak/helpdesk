@@ -381,6 +381,7 @@ PLAYBOOK_MAX_ACTIVE_RUNS_PER_DEVICE = int(os.getenv("PLAYBOOK_MAX_ACTIVE_RUNS_PE
 PLAYBOOK_MAX_PARALLEL_STEPS_PER_RUN = int(os.getenv("PLAYBOOK_MAX_PARALLEL_STEPS_PER_RUN", "10"))
 # Feature flags: откат без смены транспорта (канарейка 10% -> 50% -> 100%)
 PLAYBOOK_SCHEDULER_ENABLED = os.getenv("PLAYBOOK_SCHEDULER_ENABLED", "true").lower() == "true"
+REQUEST_SCENARIO_DIAGNOSTICS_ENABLED = os.getenv("REQUEST_SCENARIO_DIAGNOSTICS_ENABLED", "false").strip().lower() == "true"
 PLAYBOOK_PARALLEL_ENABLED = os.getenv("PLAYBOOK_PARALLEL_ENABLED", "true").lower() == "true"
 CAPABILITY_GATE_STRICT = os.getenv("CAPABILITY_GATE_STRICT", "true").lower() == "true"
 
@@ -406,7 +407,7 @@ TICKET_FSM_MODE = os.getenv("TICKET_FSM_MODE", "soft")
 # Принимать from_role/closed_by_role в body, но не использовать для прав; возвращать deprecation_warnings
 TICKET_LEGACY_ROLE_FIELDS = os.getenv("TICKET_LEGACY_ROLE_FIELDS", "true").lower() == "true"
 # Часы после resolved_at для авто-закрытия (Resolved -> Closed)
-TICKET_AUTO_CLOSE_HOURS = int(os.getenv("TICKET_AUTO_CLOSE_HOURS", "72"))# Stage 5: Resolution policy (warn | enforce)
+TICKET_AUTO_CLOSE_HOURS = int(os.getenv("TICKET_AUTO_CLOSE_HOURS", "24"))
 TICKET_RESOLUTION_VALIDATION_MODE = os.getenv("TICKET_RESOLUTION_VALIDATION_MODE", "warn")
 # Priorities that require root_cause when enforcing (comma-separated, e.g. P1,P2)
 TICKET_REQUIRE_ROOT_CAUSE_PRIORITIES = os.getenv("TICKET_REQUIRE_ROOT_CAUSE_PRIORITIES", "P1,P2")
@@ -430,6 +431,9 @@ if TICKET_QUEUE_MODE not in {"partitioned", "unified"}:
 TICKET_TAKE_QUEUE_MODE = (os.getenv("TICKET_TAKE_QUEUE_MODE", "common") or "common").strip().lower()
 TICKET_TAKE_QUEUE_COMMON_CODE = (os.getenv("TICKET_TAKE_QUEUE_COMMON_CODE", "servicedesk_l1") or "servicedesk_l1").strip()
 TICKET_TAKE_QUEUE_TEST_CODE = (os.getenv("TICKET_TAKE_QUEUE_TEST_CODE", "servicedesk_test") or "servicedesk_test").strip()
+TICKET_MAX_ACTIVE_PER_OPERATOR = int(os.getenv("TICKET_MAX_ACTIVE_PER_OPERATOR", "3"))
+if TICKET_MAX_ACTIVE_PER_OPERATOR < 0:
+    raise ValueError("TICKET_MAX_ACTIVE_PER_OPERATOR must be non-negative")
 
 # Stage 10: UI users from DB
 AUTH_UI_DB_USERS_ENABLED = os.getenv("AUTH_UI_DB_USERS_ENABLED", "true").lower() == "true"

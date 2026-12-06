@@ -118,3 +118,88 @@ def test_software_find_plain_text_constraint_applies_to_shared_inputs(shared):
     schema = tools.derive_recipe_inputs(recipe,metadata)
     assert tools.validate_tool_inputs(schema,{"query":"Chrome"}).inputs=={"query":"Chrome"}
     with pytest.raises(ValueError):tools.validate_tool_inputs(schema,{"query":"Chrome*"})
+
+
+def _helpdesk_probe_recipe_and_catalog():
+    recipe = {
+        "schema_version": "endpoint_recipe_module_v1",
+        "module_key": "helpdesk.connectivity.display",
+        "supported_platforms": ["windows_amd64"],
+        "inputs": [],
+        "steps": [
+            {"step_id": "helpdesk_https", "capability": "https.head", "parameters": {
+                "target": {"kind": "literal", "value": "helpdesk.example.test"},
+                "timeout_ms": {"kind": "literal", "value": 5000},
+            }},
+            {"step_id": "windows_displays", "capability": "peripheral.summary", "parameters": {
+                "kind": {"kind": "literal", "value": "display"},
+            }},
+        ],
+    }
+    catalog = {"items": [
+        {"capability": "https.head", "parameter_schema_version": "https_head_parameters_v1", "parameters": [
+            {"name": "target", "value_type": "string", "allowed_sources": ["literal"]},
+            {"name": "timeout_ms", "value_type": "integer", "allowed_sources": ["literal"],
+             "minimum": 100, "maximum": 5000},
+        ]},
+        {"capability": "peripheral.summary", "parameter_schema_version": "peripheral_summary_parameters_v1", "parameters": [
+            {"name": "kind", "value_type": "enum", "allowed_sources": ["literal"],
+             "enum_values": ["audio", "camera", "display", "imaging", "usb"]},
+        ]},
+    ]}
+    return recipe, catalog
+
+
+@pytest.mark.parametrize("peripheral_kind", ["display", "camera"])
+def test_https_and_peripheral_probes_are_fixed_ticket_inputs(peripheral_kind):
+    tools = parameters_module()
+    recipe, catalog = _helpdesk_probe_recipe_and_catalog()
+    recipe["steps"][1]["parameters"]["kind"]["value"] = peripheral_kind
+    schema = tools.derive_recipe_inputs(recipe, catalog)
+    assert schema.inputs == ()
+    assert {item.parameter: item.value for item in schema.fixed_settings} == {
+        "target": "helpdesk.example.test", "timeout_ms": 5000, "kind": peripheral_kind,
+    }
+    assert tools.validate_tool_inputs(schema, {}).inputs == {}
+    with pytest.raises(ValueError, match="exactly match"):
+        tools.validate_tool_inputs(schema, {"target": "another.example.test"})
+
+
+@pytest.mark.parametrize("parameter,value,message", [
+    ("target", "127.0.0.1", "DNS hostname"),
+    ("target", "helpdesk.example.test.", "DNS hostname"),
+    ("timeout_ms", 5001, "accepted bounds"),
+    ("kind", "unsupported", "accepted enumeration"),
+])
+def test_helpdesk_probes_reject_out_of_scope_parameters(parameter, value, message):
+    tools = parameters_module()
+    recipe, catalog = _helpdesk_probe_recipe_and_catalog()
+    step = next(item for item in recipe["steps"] if parameter in item["parameters"])
+    step["parameters"][parameter]["value"] = value
+    with pytest.raises(ValueError, match=message):
+        tools.derive_recipe_inputs(recipe, catalog)
+
+
+def test_service_path_accepts_only_a_configured_destination_key():
+    tools = parameters_module()
+    recipe, metadata = _helpdesk_probe_recipe_and_catalog()
+    recipe["steps"].append({
+        "step_id": "service_path",
+        "capability": "network.service_path",
+        "parameters": {"destination_key": {"kind": "literal", "value": "endpoint_health"}},
+    })
+    metadata["items"].append({
+        "capability": "network.service_path",
+        "parameter_schema_version": "network_service_path_parameters_v1",
+        "parameters": [{"name": "destination_key", "value_type": "string", "allowed_sources": ["literal"]}],
+    })
+
+    schema = tools.derive_recipe_inputs(recipe, metadata)
+    assert schema.inputs == ()
+    assert {item.parameter for item in schema.fixed_settings} == {
+        "target", "timeout_ms", "kind", "destination_key",
+    }
+
+    recipe["steps"][-1]["parameters"]["destination_key"]["value"] = "https://endpoint.example.test/"
+    with pytest.raises(ValueError, match="configured destination key"):
+        tools.derive_recipe_inputs(recipe, metadata)

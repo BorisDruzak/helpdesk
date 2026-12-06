@@ -9,11 +9,12 @@ from typing import Any, Dict, Optional, Tuple
 
 from loguru import logger
 
+from config import TICKET_MAX_ACTIVE_PER_OPERATOR
 from tickets.statuses import is_active_operator_status
 from tickets.queue_mode import unified_queue_enabled, unified_queue_code
 
 
-MAX_ACTIVE_TICKETS_PER_OPERATOR = 3
+MAX_ACTIVE_TICKETS_PER_OPERATOR = TICKET_MAX_ACTIVE_PER_OPERATOR or None
 
 
 class TicketAssignmentError(ValueError):
@@ -69,7 +70,7 @@ class TicketAssignmentService:
         if lock_capacity and not await self.ticket_repo.lock_assignee_for_update(assignee_id):
             raise TicketAssignmentError("Исполнитель недоступен для назначения")
         active_count = await self.ticket_repo.count_active_tickets_for_assignee(assignee_id)
-        if active_count >= MAX_ACTIVE_TICKETS_PER_OPERATOR:
+        if MAX_ACTIVE_TICKETS_PER_OPERATOR is not None and active_count >= MAX_ACTIVE_TICKETS_PER_OPERATOR:
             raise TicketAssignmentError(
                 f"Оператор {assignee_id} уже достиг лимита {MAX_ACTIVE_TICKETS_PER_OPERATOR} активных тикетов",
                 code="ASSIGNEE_CAPACITY_REACHED",
@@ -140,7 +141,7 @@ class TicketAssignmentService:
         old_assignee: Optional[str] = None,
         auto_assigned: bool = False,
         active_count: int = 0,
-        limit: int = MAX_ACTIVE_TICKETS_PER_OPERATOR,
+        limit: int | None = MAX_ACTIVE_TICKETS_PER_OPERATOR,
         db_session: Any,
         close_ola: bool = True,
     ) -> Tuple[Optional[Any], Optional[Any]]:

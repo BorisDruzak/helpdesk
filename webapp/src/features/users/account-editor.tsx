@@ -7,13 +7,13 @@ import { saveUserAccount, type UserAccount } from "./api";
 import { fieldClass, labelClass, roleLabels } from "./model";
 import { PermissionsFields } from "./permissions-fields";
 
-type Props = { personId: string; initial: UserAccount; isNew: boolean; linking: boolean; archived: boolean; accessUnavailable?: boolean; tab: string; summary: AccessSummaryPayload; onSaved: (account: UserAccount) => void; onDirty: () => void };
+type Props = { personId: string; initial: UserAccount; isNew: boolean; linking: boolean; archived: boolean; accessUnavailable?: boolean; tab: string; summary: AccessSummaryPayload; onSaved: (account: UserAccount) => void; onDirty: () => void; onPasswordReset: () => void };
 
 function snapshotKey(account: UserAccount) {
   return JSON.stringify({ ...account, queue_ids: [...account.queue_ids].sort((a, b) => a - b), group_ids: [...account.group_ids].sort((a, b) => a - b) });
 }
 
-export function AccountEditor({ personId, initial, isNew, linking, archived, accessUnavailable, tab, summary, onSaved, onDirty }: Props) {
+export function AccountEditor({ personId, initial, isNew, linking, archived, accessUnavailable, tab, summary, onSaved, onDirty, onPasswordReset }: Props) {
   const client = useQueryClient();
   const [account, setAccount] = useState<UserAccount>(() => ({ ...initial, queue_ids: [...initial.queue_ids], group_ids: [...initial.group_ids] }));
   const [password, setPassword] = useState("");
@@ -57,7 +57,7 @@ export function AccountEditor({ personId, initial, isNew, linking, archived, acc
       <div className="grid gap-4 sm:grid-cols-2">
         <label className={labelClass}>Логин<input autoComplete="off" className={fieldClass} value={account.user_login} readOnly={!isNew} onChange={(event) => change({ ...account, user_login: event.target.value })} required /></label>
         <label className={labelClass}>Роль<select aria-label="Роль" className={fieldClass} value={account.actor_role} onChange={(event) => change({ ...account, actor_role: event.target.value })}>{Object.entries(roleLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
-        {isNew ? <label className={labelClass}>Пароль для нового входа<input aria-label="Пароль для нового входа" autoComplete="new-password" className={fieldClass} type="password" value={password} onChange={(event) => { setPassword(event.target.value); setDirty(true); onDirty(); }} required /><span className="text-xs font-normal text-slate-500">Пароль проверяется по политике безопасности при сохранении.</span></label> : <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-500">Логин закреплён за этой записью. Смена забытого пароля доступна в дополнительных операциях.</div>}
+        {isNew ? <label className={labelClass}>Пароль для нового входа<input aria-label="Пароль для нового входа" autoComplete="new-password" className={fieldClass} type="password" value={password} onChange={(event) => { setPassword(event.target.value); setDirty(true); onDirty(); }} required /><span className="text-xs font-normal text-slate-500">Пароль проверяется по политике безопасности при сохранении.</span></label> : !linking ? <div><Button onClick={onPasswordReset} size="sm" type="button" variant="outline">Сменить пароль</Button></div> : null}
         <label className="flex items-center gap-2 text-sm text-slate-700"><input className="accent-brand-600" type="checkbox" checked={account.is_active} onChange={(event) => change({ ...account, is_active: event.target.checked })} />Учётная запись активна</label>
       </div>
       <p className="text-xs leading-5 text-slate-500">Роль, состояние входа, прямые очереди и группы сохраняются вместе.</p>

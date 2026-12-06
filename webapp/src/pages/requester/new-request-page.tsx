@@ -4,6 +4,7 @@ import { useSession } from "../../features/auth/session-provider";
 import { pendingCreateKey, clearCreateKey } from "../../features/requester/create-intent";
 import { ScenarioEntrances } from "../../features/requester/scenario-entrances";
 import { CatalogSearch } from "../../features/requester/catalog-search";
+import { CatalogFunnel,useCatalogEvent } from "../../features/requester/catalog-funnel";
 
 import { createRequesterTicket, previewRequesterTicket, RequesterApiError, searchRequesterOnBehalfPeople } from "../../features/requester/api";
 import {
@@ -42,6 +43,7 @@ import {
   resolveRecommendedCategoryKey,
 } from "./new-request-workflow";
 import type {
+  CatalogGuideInput,
   RequestFormDefinition,
   RequestFormField,
   RequesterOnBehalfPerson,
@@ -51,6 +53,12 @@ import type {
 import { useQueryClient } from "@tanstack/react-query";
 
 const REQUEST_DRAFT_STORAGE_KEY_PREFIX = "pc_client.requester.new_request.draft.v1";
+
+type NewRequestLocationState = {
+  installationComputer?: string | null;
+  requestDeviceId?: string;
+  catalogGuideLaunch?: { owner: string; offering: string; entry: string; input: CatalogGuideInput };
+};
 
 type NewRequestDraft = {
   fieldValues?: DynamicFormValues;
@@ -321,37 +329,51 @@ function uniqueMessages(messages: string[]): string[] {
 export function RequesterNewRequestPage() {
   const location = useLocation();
   const parameters = new URLSearchParams(location.search);
+  const intent = parameters.get("intent") || "";
+  const installationComputer = intent === "endpoint_install" ? stringMessage(location.state?.installationComputer) : null;
   // Each URL selection owns its restoration lifecycle and persistence key.
-  return <RequesterNewRequestContent key={JSON.stringify([parameters.get("intent") || "", parameters.get("offering") || ""])} />;
+  const selectionKey = JSON.stringify([intent, parameters.get("offering"), parameters.get("form"), installationComputer]);
+  return <CatalogFunnel><RequesterNewRequestContent key={selectionKey} installationComputer={installationComputer} /></CatalogFunnel>;
 }
 
-function RequesterNewRequestContent() {
+function RequesterNewRequestContent({ installationComputer }: { installationComputer: string | null }) {
+  const recordCatalogEvent=useCatalogEvent();
   const { session } = useSession();
   const [createConflict, setCreateConflict] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const routeState = location.state as NewRequestLocationState | null;
   const queryClient = useQueryClient();
   const requestIntent = useMemo(() => new URLSearchParams(location.search).get("intent") || "", [location.search]);
   const linkedOffering = useMemo(() => new URLSearchParams(location.search).get("offering") || "", [location.search]);
+  const linkedForm = new URLSearchParams(location.search).get("form") || "";
   const bootstrapQuery = useRequesterBootstrapQuery();
   const formPackQuery = useRequesterFormPackQuery();
   const catalogQuery = useRequesterServiceCatalogQuery();
   const bootstrap = bootstrapQuery.data ?? null;
   const forms = formPackQuery.data?.forms ?? [];
   const services = catalogQuery.data?.services ?? [];
+  const catalogGuide = catalogQuery.data?.catalog_guide ?? undefined;
   const profileComplete = bootstrap?.profile_completion ? bootstrap.profile_completion.complete !== false : Boolean(bootstrap?.profile);
   const profileAllowsCreate = bootstrap?.profile_completion?.blocks?.ticket_create !== undefined
     ? !bootstrap.profile_completion.blocks.ticket_create
     : profileComplete;
   const devices = bootstrap?.devices ?? [];
-  const [deviceChoice, setSelectedDeviceId] = useState<string | null>(null);
+  const [deviceChoice, setSelectedDeviceId] = useState<string | null>(() => {
+    const deviceId = routeState?.requestDeviceId;
+    return typeof deviceId === "string" ? deviceId : installationComputer ? "" : null;
+  });
   const defaultDeviceId = isResolvedPrimaryDeviceStatus(String(bootstrap?.primary_device_resolution?.status ?? ""))
     ? bootstrap?.primary_device?.device_id ?? "" : "";
   const selectedDeviceId = deviceChoice ?? defaultDeviceId;
   const primaryDevice = devices.find((device) => device.device_id === selectedDeviceId) ?? null;
   const hasAgentContext = Boolean(primaryDevice);
-  const requestDraftStorageKey = bootstrap ? draftStorageKey(bootstrap.profile?.person_id, linkedOffering ? `${requestIntent}:offering:${linkedOffering}` : requestIntent) : null;
-  const [requestSeed, setRequestSeed] = useState(() => (requestIntent === OWNER_CHANGE_INTENT ? OWNER_CHANGE_PROBLEM : ""));
+  const draftIntent = installationComputer ? `${requestIntent}:${JSON.stringify(installationComputer)}` : requestIntent;
+  const requestDraftStorageKey = bootstrap ? draftStorageKey(bootstrap.profile?.person_id, linkedOffering ? `${draftIntent}:offering:${linkedOffering}` : linkedForm ? `${draftIntent}:form:${linkedForm}` : draftIntent) : null;
+  const [requestSeed, setRequestSeed] = useState(() => {
+    if (installationComputer) return `Прошу установить Endpoint Agent на компьютер ${installationComputer}.`;
+    return requestIntent === OWNER_CHANGE_INTENT ? OWNER_CHANGE_PROBLEM : "";
+  });
   const [fieldValues, setFieldValues] = useState<DynamicFormValues>({});
   const [fieldServerErrors, setFieldServerErrors] = useState<Record<string, string>>({});
   const [previousPrefill, setPreviousPrefill] = useState<DynamicFormValues>({});
@@ -369,7 +391,16 @@ function RequesterNewRequestContent() {
   const [validationAttempted, setValidationAttempted] = useState(false);
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [selectedCategoryKey, setSelectedCategoryKey] = useState("");
-  const [selectedSearchEntry, setSelectedSearchEntry] = useState<string | undefined>();
+  const selectedSearchEntry = linkedOffering ? new URLSearchParams(location.search).get("entry") || undefined : undefined;
+  const owner = session?.user_login || "";
+  const guideLaunch = routeState?.catalogGuideLaunch;
+  const catalogGuidePrefill = useMemo(() => {
+    if (!catalogGuide || !guideLaunch || guideLaunch.owner !== owner ||
+        guideLaunch.offering !== linkedOffering || guideLaunch.entry !== selectedSearchEntry ||
+        catalogGuide.offering_full_code !== linkedOffering || catalogGuide.entry_point_key !== selectedSearchEntry) return undefined;
+    return { ...guideLaunch.input, descriptionFieldKey: catalogGuide.description_field_key, launchKey: location.key };
+  }, [catalogGuide, guideLaunch, owner, linkedOffering, selectedSearchEntry, location.key]);
+  const [catalogBrowsing, setCatalogBrowsing] = useState(false);
   const restoredDraftRef = useRef(false);
 
   const categoryOptions = useMemo(
@@ -388,6 +419,7 @@ function RequesterNewRequestContent() {
   const shouldAutoSelectRecommendedCategory = Boolean(recommendedCategoryKey && recommendation?.confident);
   const autoSelectCategoryKey =
     categoryOptions.find(option => linkedOffering && option.offering?.full_code === linkedOffering)?.key ??
+    categoryOptions.find(option => !linkedOffering && linkedForm && !option.offering && option.form.key === linkedForm)?.key ??
     (requestIntent === OWNER_CHANGE_INTENT ? recommendedCategoryKey : shouldAutoSelectRecommendedCategory ? recommendedCategoryKey : null);
   const selectedCategory = useMemo(
     () => categoryOptions.find((option) => option.key === selectedCategoryKey) ?? null,
@@ -511,6 +543,8 @@ function RequesterNewRequestContent() {
       removeNewRequestDraft(requestDraftStorageKey);
       return;
     }
+    // A stale draft must never redirect an explicit public catalog link.
+    if ((linkedOffering || linkedForm) && draft.selectedCategoryKey !== autoSelectCategoryKey) return;
     setSelectedCategoryKey(draft.selectedCategoryKey ?? "");
     setFieldValues(draft.fieldValues ?? {});
     setOnBehalfEnabled(Boolean(draft.onBehalfEnabled));
@@ -521,7 +555,7 @@ function RequesterNewRequestContent() {
     setFieldServerErrors({});
     setCategoryError(null);
     setError(null);
-  }, [categoryOptions, formPackQuery.data, catalogQuery.isLoading, requestDraftStorageKey, requestIntent]);
+  }, [categoryOptions, formPackQuery.data, catalogQuery.isLoading, requestDraftStorageKey, requestIntent, linkedOffering, linkedForm, autoSelectCategoryKey]);
 
   useEffect(() => {
     if (!requestDraftStorageKey || !formPackQuery.data || !restoredDraftRef.current) {
@@ -657,24 +691,41 @@ function RequesterNewRequestContent() {
     }
   }
 
-  function resetOnBehalfState() {
-    setOnBehalfEnabled(false);
-    setOnBehalfQuery("");
-    setOnBehalfPeople([]);
-    setSelectedOnBehalfPerson(null);
-    setOnBehalfReason("");
+  function selectCategoryKey(key: string) {
+    // Reselecting the current form must retain even a pre-release base-URL draft.
+    if (key === selectedCategoryKey && !selectedSearchEntry) return;
+    const option = categoryOptions.find(item => item.key === key);
+    if (option) {
+      if(selectedCategoryKey&&key!==selectedCategoryKey)recordCatalogEvent('service_changed');
+      const parameters = new URLSearchParams(location.search);
+      parameters.delete("entry");
+      parameters.delete("offering");
+      parameters.delete("form");
+      if (option?.offering) parameters.set("offering", option.offering.full_code);
+      else if (option) parameters.set("form", option.form.key);
+      navigate({ pathname: location.pathname, search: parameters.toString() }, { state: { requestDeviceId: selectedDeviceId, installationComputer } });
+      return;
+    }
   }
 
-  function selectCategoryKey(key: string) {
-    setSelectedSearchEntry(undefined);
-    if (key !== selectedCategoryKey) {
-      resetOnBehalfState();
-      setFieldServerErrors({});
-      setPreviewResult(null);
+  function openCatalogEntrance(offeringCode: string, entry?: string, guideInput?: CatalogGuideInput) {
+    const option = categoryOptions.find(item => item.offering?.full_code === offeringCode);
+    if (!option) return;
+    if (!option.offering?.guided_scenario_enabled) {
+      selectCategoryKey(option.key);
+      return;
     }
-    setCategoryError(null);
-    setError(null);
-    setSelectedCategoryKey(key);
+    if(selectedCategoryKey&&selectedOffering?.full_code!==offeringCode)recordCatalogEvent('service_changed');
+    const parameters = new URLSearchParams(location.search);
+    parameters.delete("form");
+    parameters.set("offering", offeringCode);
+    if (entry) parameters.set("entry", entry);
+    else parameters.delete("entry");
+    const state: NewRequestLocationState = { requestDeviceId: selectedDeviceId, installationComputer };
+    if (guideInput && entry && owner) {
+      state.catalogGuideLaunch = { owner, offering: offeringCode, entry, input: guideInput };
+    }
+    navigate({ pathname: location.pathname, search: parameters.toString() }, { state });
   }
 
   async function createTicket() {
@@ -708,6 +759,7 @@ function RequesterNewRequestContent() {
     try {
       const actor = session?.user_login || "";
       const result = await createRequesterTicket(buildCreatePayload(), pendingCreateKey(actor, requestIntent));
+      recordCatalogEvent('submitted');
       clearCreateKey(actor, requestIntent);
       setCreateConflict(false);
       removeNewRequestDraft(requestDraftStorageKey);
@@ -812,20 +864,28 @@ function RequesterNewRequestContent() {
             }}>Начать отдельное обращение</button>
           </div>
         ) : null}
-        <CatalogSearch categories={categoryOptions.map(option=>({key:option.key,title:option.label,
+        <CatalogSearch key={JSON.stringify([selectedSearchEntry ?? null])} categories={categoryOptions.map(option=>({key:option.key,title:option.label,supplemental:!option.offering,
           offeringFullCode:option.offering?.full_code,items:option.offering?.guided_scenario_enabled ? option.offering.catalog_items ?? [] : []}))}
-          selectedKey={selectedCategoryKey} selectedTitle={selectedCategory?.label} onCategorySelect={selectCategoryKey}
+          selectedKey={selectedCategoryKey} selectedTitle={selectedCategory?.label} onCategorySelect={selectCategoryKey} onBrowsingChange={setCatalogBrowsing}
           error={categoryError} inputRef={element=>{categorySelectRef.current=element;}}
           availableOfferings={categoryOptions.flatMap(option => option.offering ? [option.offering.full_code] : [])}
+          guide={catalogGuide}
+          guideIntakeOpen={Boolean(catalogGuide && selectedOffering?.full_code === catalogGuide.offering_full_code && selectedSearchEntry === catalogGuide.entry_point_key)}
+          onGuideFallback={catalogGuide && categoryOptions.some(option => option.offering?.full_code === catalogGuide.offering_full_code && option.offering.guided_scenario_enabled)
+            ? input => openCatalogEntrance(catalogGuide.offering_full_code, catalogGuide.entry_point_key, input) : undefined}
           fallbackOffering={categoryOptions.find(option => option.offering?.full_code === catalogQuery.data?.fallback?.full_code)?.offering?.full_code}
           fallbackEntryPointKey={catalogQuery.data?.fallback?.entry_point_key ?? undefined}
-          onSelect={(offeringCode, entry) => {
-            const option = categoryOptions.find(item => item.offering?.full_code === offeringCode);
-            if (option) { selectCategoryKey(option.key); setSelectedSearchEntry(entry); }
-          }} />
+          onSelect={openCatalogEntrance} />
+        <div hidden={catalogBrowsing}>
+        {selectedCategory && !selectedOffering?.guided_scenario_enabled ? <button type="button" className="mb-3 text-left underline" onClick={()=>categorySelectRef.current?.focus()}>Другой пункт каталога</button> : null}
         {selectedOffering?.guided_scenario_enabled ? <>
           <ScenarioEntrances key={`${selectedOffering.full_code}:${selectedSearchEntry ?? "default"}`} initialEntryPointKey={selectedSearchEntry}
-            onBrowse={()=>{setSelectedSearchEntry(undefined);categorySelectRef.current?.focus();}} offering={selectedOffering} owner={session?.user_login || ""} deviceId={primaryDevice?.device_id || ""} />
+            initialPrefill={catalogGuidePrefill}
+            onSelectEntry={entry=>openCatalogEntrance(selectedOffering.full_code, entry)}
+            onBrowse={()=>{
+              if (selectedSearchEntry) openCatalogEntrance(selectedOffering.full_code);
+              else categorySelectRef.current?.focus();
+            }} offering={selectedOffering} owner={owner} deviceId={primaryDevice?.device_id || ""} />
         </> : <DetailsStepPanel
           clearFieldServerError={clearFieldServerError}
           contextualFields={contextualFields}
@@ -859,6 +919,7 @@ function RequesterNewRequestContent() {
           validationAttempted={validationAttempted}
           valueValidation={valueValidation}
         />}
+        </div>
       </RequestWizardShell>
       <RequestSummaryAside
         bootstrap={bootstrap}

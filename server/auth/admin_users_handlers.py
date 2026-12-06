@@ -5,14 +5,13 @@ RBAC: только admin. Требуется AUTH_UI_DB_USERS_ENABLED.
 from typing import Optional
 
 from aiohttp import web
-from loguru import logger
-
 from config import AUTH_UI_DB_USERS_ENABLED
 from auth.middleware import require_auth
 from app.db import get_session
 from app.repos.ui_users_repo import DEFAULT_USER_ROLE, VALID_ROLES, UiUsersRepo
 from app.repos import TicketEventsRepo
 from auth.password_service import PasswordPolicyError, hash_password, validate_password_policy
+from tickets.assignment_service import MAX_ACTIVE_TICKETS_PER_OPERATOR
 
 
 def _check_db_users_enabled() -> Optional[web.Response]:
@@ -55,7 +54,8 @@ async def handle_admin_users_list(request: web.Request) -> web.Response:
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
             "last_ticket_assigned_at": u.last_ticket_assigned_at.isoformat() if u.last_ticket_assigned_at else None,
             "active_count": int(operator_loads.get(u.user_login, {}).get("active_count") or 0),
-            "assignment_available": bool(int(operator_loads.get(u.user_login, {}).get("active_count") or 0) < 3),
+            "assignment_available": MAX_ACTIVE_TICKETS_PER_OPERATOR is None
+            or int(operator_loads.get(u.user_login, {}).get("active_count") or 0) < MAX_ACTIVE_TICKETS_PER_OPERATOR,
             "created_at": u.created_at.isoformat(),
             "updated_at": u.updated_at.isoformat(),
         }

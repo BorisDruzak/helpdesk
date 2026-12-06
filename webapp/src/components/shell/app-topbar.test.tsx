@@ -45,5 +45,6 @@ it("keeps ticket notifications without polling retired agent enrollment routes",
   await screen.findByRole("heading", { name: "Уведомления" });
   await waitFor(() => expect(requested).toContain("/api/web/notifications?limit=30&unread_only=true"));
   expect(requested).not.toContain("/api/web/admin/connection_requests");
+  expect(requested).not.toContain("/api/web/session/vk-teams/link");
   view.unmount(); client.clear();
 });

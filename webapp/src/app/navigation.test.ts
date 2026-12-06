@@ -29,6 +29,7 @@ const fullAdminPermissions = [
   "admin.playbooks.view",
   "admin.registry.view",
   "settings.view",
+  "workspace.admin.view",
 ];
 
 const fullSession = {
@@ -37,7 +38,7 @@ const fullSession = {
   auth_type: "ui_token",
   default_workspace: "admin",
   available_workspaces: ["admin", "support"],
-  permissions: ["ticket.queue.view", "workspace.support.view", ...fullAdminPermissions],
+  permissions: ["reports.view", "ticket.queue.view", "workspace.support.view", ...fullAdminPermissions],
 };
 
 describe("navigation helpers", () => {
@@ -55,7 +56,8 @@ describe("navigation helpers", () => {
     expect(items.find(item => item.isWorkspaceHome)?.to).toBe("/app/tickets");
     expect(items.filter(item => ["/app/tickets", "/app/support"].includes(item.to))).toHaveLength(1);
     expect(getActiveNavItem("/app/support")?.label).toBe("Очередь обращений");
-    expect(items.find(item => item.to === "/app/support/advanced")?.label).toBe("Расширенный центр");
+    expect(items.some(item => item.to === "/app/support/advanced")).toBe(false);
+    expect(getActiveNavItem("/app/support/advanced")?.label).toBe("Очередь обращений");
     expect(getActiveWorkspace("/app/support/advanced")).toBe("support");
   });
   it("hides expert form and policy entry points while retaining permission-checked deep links", () => {
@@ -66,19 +68,19 @@ describe("navigation helpers", () => {
   });
   it("detects workspace and active nav item for nested routes without query/hash noise", () => {
     expect(getActiveWorkspace("/app/tickets/T-1/passport/print?mode=full#top")).toBe("support");
-    expect(getActiveWorkspace("/app/admin/inventory?panel=requests")).toBe("admin");
+    expect(getActiveWorkspace("/app/admin/settings/observer?status=failed")).toBe("admin");
     expect(getActiveWorkspace("/app/kb")).toBeNull();
     expect(getActiveWorkspace("/app/help")).toBeNull();
 
     expect(getActiveNavItem("/app/tickets/T-1/passport/print")?.label).toBe("Очередь обращений");
-    expect(getActiveNavItem("/app/admin/inventory?panel=requests")?.label).toBe("Устройства");
+    expect(getActiveNavItem("/app/admin/users?person=p1&card_tab=devices")?.label).toBe("Пользователи");
     expect(getActiveNavItem("/app/admin/policy-health?service=mail")?.label).toBe("Проверка политик");
   });
 
   it("filters admin domain groups by permissions and hides empty groups", () => {
     const domains = getVisibleNavigationDomains("admin", ["admin.access.view"]);
 
-    expect(domains.map((domain) => domain.label)).toEqual(["Система"]);
+    expect(domains.map((domain) => domain.label)).toEqual(["Техническая поддержка"]);
     expect(domains[0]?.items.map((item) => item.label)).toEqual(["Пользователи"]);
   });
 
@@ -89,36 +91,47 @@ describe("navigation helpers", () => {
     expect(findFirstVisibleDomainItem("catalog-intake", [])).toBeNull();
   });
 
-  it("removes device operations while keeping the remaining devices navigation ordered", () => {
-    const devicesDomain = getVisibleNavigationDomains("admin", fullAdminPermissions).find(
-      (domain) => domain.id === "devices-agents",
-    );
-
-    expect(devicesDomain?.items.map((item) => item.to)).toEqual([
-      "/app/admin/inventory",
-      "/app/admin/device",
-      "/app/admin/observer",
-      "/app/admin/tech",
-    ]);
-    expect(devicesDomain?.items.map((item) => item.label)).not.toContain("Операции устройства");
-  });
-
-  it("recognizes the migrated tech panel as an admin navigation item", () => {
-    const activeItem = getActiveNavItem("/app/admin/tech?panel=logs", fullAdminPermissions);
-
-    expect(activeItem?.to).toBe("/app/admin/tech");
-    expect(activeItem?.label).toBe("Техпанель");
-    expect(activeItem?.domainId).toBe("devices-agents");
-  });
-
-  it("exposes AI integration as a dedicated admin navigation domain", () => {
+  it("groups admin tools under technical support, services and settings", () => {
     const domains = getVisibleNavigationDomains("admin", fullAdminPermissions);
-    const aiDomain = domains.find((domain) => domain.id === "ai-integration");
-    const activeItem = getActiveNavItem("/app/admin/ai-integration?tab=mcp", fullAdminPermissions);
+    expect(domains.map(({ label }) => label)).toEqual(["Техническая поддержка", "Услуги", "Настройки"]);
+    expect(domains[0]?.items.map(({ label }) => label)).toEqual([
+      "Пользователи", "Реестры", "Качество", "Проблемы", "Изменения",
+    ]);
+    expect(domains[1]?.items.map(({ label }) => label)).toEqual([
+      "Студия обращений", "Возможности", "Сценарии",
+    ]);
+    expect(getVisibleNavigationItems("admin", fullAdminPermissions, { includeWorkspaceHome: true })
+      .find(({ isWorkspaceHome }) => isWorkspaceHome)?.label).toBe("Состояние системы");
+  });
 
-    expect(aiDomain?.label).toBe("Интеграция ИИ");
-    expect(aiDomain?.items.map((item) => item.to)).toEqual(["/app/admin/ai-integration"]);
-    expect(activeItem?.label).toBe("MCP сервер");
+  it("gives technical settings one active item per route", () => {
+    const domains = getVisibleNavigationDomains("admin", fullAdminPermissions);
+    const settings = domains.find(({ label }) => label === "Настройки");
+    expect(settings?.items.map(({ label }) => label)).toEqual([
+      "Состояние", "Техпанель", "Журнал Observer", "Интеграции", "Настройки службы",
+    ]);
+    expect(getActiveNavItem("/app/admin/settings/tech?tab=logs", fullAdminPermissions)?.label).toBe("Техпанель");
+    expect(getActiveNavItem("/app/admin/settings/integrations/mail", fullAdminPermissions)?.label).toBe("Интеграции");
+    expect(getActiveNavItem("/app/admin/settings?tab=mail", fullAdminPermissions)?.label).toBe("Настройки службы");
+  });
+
+  it("links a manager to the shared support tools and scoped authoring/settings surfaces", () => {
+    const permissions = ["workspace.support.view", "service.catalog.author", "reports.view", "ticket.queue.view", "ticket.detail.view", "settings.view", "settings.manage_queues", "settings.manage_routing"];
+    const items = getVisibleNavigationItems("support", permissions, { includeWorkspaceHome: true, isManager: true });
+    expect(items.map(({ to }) => to)).toEqual([
+      "/app/tickets", "/app/admin/request-template-studio", "/app/reports", "/app/settings", "/app/admin/settings",
+    ]);
+    expect(getVisibleNavigationItems("admin", permissions, { isManager: true })).toEqual([]);
+  });
+
+  it("preserves old manager bookmarks as login destinations on the shared screens", () => {
+    const session = { ...fullSession, actor_role: "manager", default_workspace: "support", available_workspaces: ["support"],
+      permissions: ["workspace.support.view", "ticket.queue.view", "ticket.detail.view", "reports.view", "service.catalog.author"] };
+    expect(resolveNextWorkspacePath("/app/management?ticket=T-17#history", session)).toBe("/app/tickets/T-17#history");
+    expect(resolveNextWorkspacePath("/app/management/reports", session)).toBe("/app/reports");
+    expect(resolveNextWorkspacePath("/app/management/services?service=it", session)).toBe("/app/admin/request-template-studio?service=it");
+    expect(resolveNextWorkspacePath("/app/admin/request-template-studio/services/new", session)).toBe("/app/admin/request-template-studio/services/new");
+    expect(resolveNextWorkspacePath("/app/admin/settings/observer", session)).toBe(SUPPORT_HOME_PATH);
   });
 
   it("recognizes workspace-owned paths without including public requester routes", () => {
@@ -172,7 +185,7 @@ describe("navigation helpers", () => {
       "/app/admin/forms#routing",
     );
 
-    writeWorkspaceHistoryPath("admin", "/app/admin/observer", localStorageLike);
+    writeWorkspaceHistoryPath("admin", "/app/admin/settings/observer", localStorageLike);
     expect(resolveWorkspaceSwitchPath("admin", { ...fullSession, permissions: [] }, localStorageLike)).toBe(
       ADMIN_HOME_PATH,
     );

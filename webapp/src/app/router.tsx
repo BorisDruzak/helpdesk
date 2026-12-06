@@ -1,5 +1,6 @@
 import { AdminTemplateCreatePage } from "../pages/admin/template-create-page";
 import { AdminServiceCreatePage } from "../pages/admin/service-create-page";
+import { AdminIntegrationsLayout, AdminMailIntegrationPage } from "../pages/admin/integrations-page";
 import { Suspense, type ReactNode } from "react";
 import { Link, Navigate, Outlet, useLocation, type RouteObject } from "react-router-dom";
 
@@ -7,12 +8,11 @@ import { AppShell } from "./layouts/app-shell";
 import {
   AdminCenterPage,
   AdminAiIntegrationPage,
+  AdminVkTeamsPage,
   AdminChangesPage,
   AdminCapabilitiesPage,
-  AdminDevicePage,
   AdminUsersPage,
   AdminFormsPage,
-  AdminInventoryPage,
   AdminObserverPage,
   AdminOperationDetailPage,
   AdminPlaybooksPage,
@@ -35,22 +35,30 @@ import {
   RequesterTicketsPage,
   RequesterTicketChatPage,
   SettingsPage,
-  SupportCommandCenterPage,
+  ServiceSettingsPage,
   TicketDetailPage,
   TicketListPage,
   TicketPassportPrintPage,
 } from "./routes/lazy-pages";
 import { LoginPage } from "../features/auth/login-page";
+import { VkTeamsConfirmPage } from "../features/auth/vk-teams-login";
 import { WorktimeConnectPage } from "../features/auth/worktime-connect-page";
 import { RegisterPage } from "../features/auth/register-page";
 import { useSession } from "../features/auth/session-provider";
 import {
+  hasManagerStudioAccess,
   hasWorkspaceAccess,
+  managerServiceSettingsSections,
   resolveDefaultWorkspacePath,
+  resolveLegacyManagementPath,
   type AppWorkspace
 } from "../features/auth/workspace-access";
 import { hasPermission } from "../features/auth/permissions";
 import {
+  ADMIN_INTEGRATIONS_PATH,
+  ADMIN_OBSERVER_PATH,
+  ADMIN_TECH_PATH,
+  ADMIN_USERS_PATH,
   REQUESTER_DEVICES_PATH,
   REQUESTER_HOME_PATH,
   REQUESTER_NEW_PATH,
@@ -157,14 +165,17 @@ function WorkspaceIndexRedirect() {
 
 type WorkspaceAccessGateProps = {
   permission?: string;
+  managerAccess?: string | false;
   workspace: AppWorkspace;
   children: ReactNode;
 };
 
-function WorkspaceAccessGate({ permission, workspace, children }: WorkspaceAccessGateProps) {
+function WorkspaceAccessGate({ permission, managerAccess, workspace, children }: WorkspaceAccessGateProps) {
   const { session } = useSession();
+  const managerAllowed = session?.actor_role !== "manager" || managerAccess === undefined ||
+    (managerAccess !== false && hasPermission(session, managerAccess));
 
-  if (hasWorkspaceAccess(session, workspace) && (!permission || hasPermission(session, permission))) {
+  if (managerAllowed && hasWorkspaceAccess(session, workspace) && (!permission || hasPermission(session, permission))) {
     return <>{children}</>;
   }
 
@@ -176,17 +187,32 @@ function WorkspaceAccessGate({ permission, workspace, children }: WorkspaceAcces
   return <Navigate replace to={defaultPath} />;
 }
 
-function RequesterLegacyRedirect({ target }: { target: string }) {
+function LegacyRouteRedirect({ target }: { target: string }) {
   const location = useLocation();
   return <Navigate replace to={`${target}${location.search}${location.hash}`} />;
 }
 
-function ScenarioStudioAccessGate({ children }: { children: ReactNode }) {
+function AdminUsersRoute() {
   const { session } = useSession();
-  // The canonical Studio API grants auditors read access, without assigning
-  // the admin workspace. All editing remains admin-only in UI and server RBAC.
-  if (session?.actor_role === "auditor") return <>{children}</>;
+  return <AdminUsersPage canManageInvitations={session?.actor_role === "admin"} />;
+}
+
+function ScenarioStudioAccessGate({ children, authoring = false }: { children: ReactNode; authoring?: boolean }) {
+  const { session } = useSession();
+  if (hasManagerStudioAccess(session) || (!authoring && session?.actor_role === "auditor")) return <>{children}</>;
   return <WorkspaceAccessGate workspace="admin">{children}</WorkspaceAccessGate>;
+}
+
+function LegacyManagementRedirect() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate replace to={resolveLegacyManagementPath(pathname + search + hash) ?? "/app/tickets"} />;
+}
+
+function ServiceSettingsRoute() {
+  const { session } = useSession();
+  const sections = managerServiceSettingsSections(session);
+  if (sections.length) return <ServiceSettingsPage sections={sections} />;
+  return <WorkspaceAccessGate workspace="admin"><ServiceSettingsPage /></WorkspaceAccessGate>;
 }
 
 function RequesterNotFoundPage() {
@@ -211,6 +237,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: "login",
         element: <LoginPage />
+      },
+      {
+        path: "auth/vk-teams",
+        element: <VkTeamsConfirmPage />
       },
       {
         path: "register",
@@ -312,7 +342,7 @@ export const appRoutes: RouteObject[] = [
             path: "requester/create",
             element: (
               <WorkspaceAccessGate workspace="requester">
-                <RequesterLegacyRedirect target={REQUESTER_NEW_PATH} />
+                <LegacyRouteRedirect target={REQUESTER_NEW_PATH} />
               </WorkspaceAccessGate>
             )
           },
@@ -320,7 +350,7 @@ export const appRoutes: RouteObject[] = [
             path: "requester/dashboard",
             element: (
               <WorkspaceAccessGate workspace="requester">
-                <RequesterLegacyRedirect target={REQUESTER_HOME_PATH} />
+                <LegacyRouteRedirect target={REQUESTER_HOME_PATH} />
               </WorkspaceAccessGate>
             )
           },
@@ -328,7 +358,7 @@ export const appRoutes: RouteObject[] = [
             path: "requester/device",
             element: (
               <WorkspaceAccessGate workspace="requester">
-                <RequesterLegacyRedirect target={REQUESTER_DEVICES_PATH} />
+                <LegacyRouteRedirect target={REQUESTER_DEVICES_PATH} />
               </WorkspaceAccessGate>
             )
           },
@@ -336,7 +366,7 @@ export const appRoutes: RouteObject[] = [
             path: "requester/overview",
             element: (
               <WorkspaceAccessGate workspace="requester">
-                <RequesterLegacyRedirect target={REQUESTER_HOME_PATH} />
+                <LegacyRouteRedirect target={REQUESTER_HOME_PATH} />
               </WorkspaceAccessGate>
             )
           },
@@ -344,7 +374,7 @@ export const appRoutes: RouteObject[] = [
             path: "requester/requests",
             element: (
               <WorkspaceAccessGate workspace="requester">
-                <RequesterLegacyRedirect target={REQUESTER_TICKETS_PATH} />
+                <LegacyRouteRedirect target={REQUESTER_TICKETS_PATH} />
               </WorkspaceAccessGate>
             )
           },
@@ -367,15 +397,15 @@ export const appRoutes: RouteObject[] = [
           {
             path: "support/advanced",
             element: (
-              <WorkspaceAccessGate workspace="support">
-                <SupportCommandCenterPage />
+              <WorkspaceAccessGate workspace="support" managerAccess={false}>
+                <Navigate to="/app/tickets?view=actions" replace />
               </WorkspaceAccessGate>
             )
           },
           {
             path: "support/approvals",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={false}>
                 <ApprovalConsentCenterPage />
               </WorkspaceAccessGate>
             )
@@ -383,7 +413,7 @@ export const appRoutes: RouteObject[] = [
           {
             path: "tickets",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={"ticket.queue.view"}>
                 <TicketListPage />
               </WorkspaceAccessGate>
             )
@@ -391,7 +421,7 @@ export const appRoutes: RouteObject[] = [
           {
             path: "tickets/:ticketId",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={"ticket.detail.view"}>
                 <TicketDetailPage />
               </WorkspaceAccessGate>
             )
@@ -399,7 +429,7 @@ export const appRoutes: RouteObject[] = [
           {
             path: "tickets/:ticketId/passport/print",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={false}>
                 <TicketPassportPrintPage />
               </WorkspaceAccessGate>
             )
@@ -407,11 +437,15 @@ export const appRoutes: RouteObject[] = [
           {
             path: "reports",
             element: (
-              <WorkspaceAccessGate workspace="support">
+              <WorkspaceAccessGate workspace="support" managerAccess={"reports.view"}>
                 <ReportsPage />
               </WorkspaceAccessGate>
             )
           },
+          ...["management", "management/services", "management/reports"].map((path) => ({
+            path,
+            element: <LegacyManagementRedirect />,
+          })),
           {
             path: "settings",
             element: (
@@ -428,22 +462,10 @@ export const appRoutes: RouteObject[] = [
               </WorkspaceAccessGate>
             )
           },
-          {
-            path: "admin/inventory",
-            element: (
-              <WorkspaceAccessGate workspace="admin">
-                <AdminInventoryPage />
-              </WorkspaceAccessGate>
-            )
-          },
-          {
-            path: "admin/device",
-            element: (
-              <WorkspaceAccessGate workspace="admin">
-                <AdminDevicePage />
-              </WorkspaceAccessGate>
-            )
-          },
+          ...["admin/inventory", "admin/device"].map((path) => ({
+            path,
+            element: <WorkspaceAccessGate workspace="admin"><Navigate replace to={ADMIN_USERS_PATH} /></WorkspaceAccessGate>,
+          })),
           {
             path: "admin/operations/:operationId",
             element: (
@@ -462,7 +484,7 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: "admin/users",
-            element: <WorkspaceAccessGate workspace="admin"><AdminUsersPage /></WorkspaceAccessGate>
+            element: <WorkspaceAccessGate workspace="admin" permission="admin.access.view"><AdminUsersRoute /></WorkspaceAccessGate>
           },
           {
             path: "admin/registry",
@@ -502,7 +524,7 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: "admin/request-template-studio/services/new",
-              element: <WorkspaceAccessGate workspace="admin"><AdminServiceCreatePage /></WorkspaceAccessGate>
+              element: <ScenarioStudioAccessGate authoring><AdminServiceCreatePage /></ScenarioStudioAccessGate>
             },
             {
               path: "admin/request-template-studio/services/:offeringCode",
@@ -527,6 +549,10 @@ export const appRoutes: RouteObject[] = [
                 <AdminPolicyHealthPage />
               </WorkspaceAccessGate>
             )
+          },
+          {
+            path: "admin/inventory-invitations",
+            element: <WorkspaceAccessGate workspace="admin"><Navigate replace to={`${ADMIN_USERS_PATH}?action=invitation`} /></WorkspaceAccessGate>,
           },
           {
             path: "admin/quality",
@@ -560,37 +586,43 @@ export const appRoutes: RouteObject[] = [
               </WorkspaceAccessGate>
             )
           },
+          ...[
+            ["admin/observer", ADMIN_OBSERVER_PATH],
+            ["admin/tech", ADMIN_TECH_PATH],
+            ["admin/ai-integration", `${ADMIN_INTEGRATIONS_PATH}/mcp`],
+            ["admin/vk-teams", `${ADMIN_INTEGRATIONS_PATH}/vk-teams`],
+          ].map(([path, target]) => ({
+            path,
+            element: <WorkspaceAccessGate workspace="admin"><LegacyRouteRedirect target={target} /></WorkspaceAccessGate>,
+          })),
           {
-            path: "admin/observer",
-            element: (
-              <WorkspaceAccessGate workspace="admin">
-                <AdminObserverPage />
-              </WorkspaceAccessGate>
-            )
+            path: "admin/settings/status",
+            element: <WorkspaceAccessGate workspace="admin"><AdminCenterPage /></WorkspaceAccessGate>,
           },
           {
-            path: "admin/tech",
-            element: (
-              <WorkspaceAccessGate workspace="admin">
-                <AdminTechPage />
-              </WorkspaceAccessGate>
-            )
+            path: "admin/settings/observer",
+            element: <WorkspaceAccessGate workspace="admin" permission="admin.observer.view"><AdminObserverPage /></WorkspaceAccessGate>,
           },
           {
-            path: "admin/ai-integration",
-            element: (
-              <WorkspaceAccessGate workspace="admin">
-                <AdminAiIntegrationPage />
-              </WorkspaceAccessGate>
-            )
+            path: "admin/settings/tech",
+            element: <WorkspaceAccessGate workspace="admin" permission="admin.observer.view"><AdminTechPage /></WorkspaceAccessGate>,
+          },
+          {
+            path: "admin/settings/integrations",
+            element: <WorkspaceAccessGate workspace="admin"><AdminIntegrationsLayout /></WorkspaceAccessGate>,
+            children: [
+              { index: true, element: <LegacyRouteRedirect target={`${ADMIN_INTEGRATIONS_PATH}/vk-teams`} /> },
+              { path: "vk-teams", element: <AdminVkTeamsPage /> },
+              { path: "mail", element: <AdminMailIntegrationPage /> },
+              {
+                path: "mcp",
+                element: <WorkspaceAccessGate workspace="admin" permission="admin.observer.view"><AdminAiIntegrationPage /></WorkspaceAccessGate>,
+              },
+            ],
           },
           {
             path: "admin/settings",
-            element: (
-              <WorkspaceAccessGate workspace="admin">
-                <SettingsPage />
-              </WorkspaceAccessGate>
-            )
+            element: <ServiceSettingsRoute />,
           }
         ]
       }

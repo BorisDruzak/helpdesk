@@ -3636,7 +3636,12 @@ async def test_requester_ticket_message_rejects_foreign_attachment_ref(test_clie
             operation_id=None,
             expires_at=None,
         )
-        session.add(foreign_artifact)
+        pending_artifact_id = str(uuid.uuid4())
+        pending = Artifact(
+            artifact_id=pending_artifact_id, storage_path="pending.txt", original_name="pending.txt",
+            mime_type="text/plain", size_bytes=20, sha256="b" * 64, kind="file", device_id=owned_device_id,
+        )
+        session.add_all([pending, foreign_artifact])
         ticket_id = created["ticket_id"]
         ticket_ref = created["ticket"].ticket_code
         artifact_id = foreign_artifact.artifact_id
@@ -3645,11 +3650,13 @@ async def test_requester_ticket_message_rejects_foreign_attachment_ref(test_clie
     response = await test_client.post(
         f"/api/web/requester/tickets/{ticket_ref}/message",
         headers=_headers(f"{TEST_UI_USER_PREFIX}{login}"),
-        json={"text": "", "attachment_refs": [artifact_id]},
+        json={"text": "", "attachment_refs": [pending_artifact_id, artifact_id]},
     )
     payload = await response.json()
     assert response.status == 400, payload
     assert payload["details"]["attachment_refs"]
+    async with session_maker() as session:
+        assert (await session.get(Artifact, pending_artifact_id)).ticket_id is None
 
 
 @pytest.mark.asyncio

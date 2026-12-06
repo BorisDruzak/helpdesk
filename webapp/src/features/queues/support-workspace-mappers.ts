@@ -16,8 +16,6 @@ import type {
   SupportWorkspaceClosurePlan,
   SupportWorkspaceKnowledge,
   SupportWorkspaceNextAction,
-  SupportWorkspaceObserverDiagnostic,
-  SupportWorkspaceObserverTrace,
   SupportWorkspaceOperationSummary,
   SupportWorkspacePassport,
   SupportWorkspaceQueue,
@@ -141,59 +139,6 @@ function formatDurationMs(value: number | null | undefined): string | null {
   return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 
-function compactId(value: string | null | undefined): string | null {
-  if (!value) {
-    return null;
-  }
-  return value.length > 12 ? `${value.slice(0, 8)}...` : value;
-}
-
-function observerHealthLabel(value: string | null | undefined): string {
-  switch (value) {
-    case "ok":
-      return "Норма";
-    case "running":
-      return "Есть активные операции";
-    case "error":
-      return "Есть ошибки";
-    case "empty":
-      return "Трасса не создана";
-    default:
-      return "Состояние уточняется";
-  }
-}
-
-function observerHealthTone(value: string | null | undefined): TicketBadgeTone {
-  switch (value) {
-    case "ok":
-      return "success";
-    case "running":
-      return "info";
-    case "error":
-      return "danger";
-    default:
-      return "neutral";
-  }
-}
-
-function observerStatusLabel(value: string | null | undefined): string {
-  switch (value) {
-    case "running":
-      return "В работе";
-    case "completed":
-    case "succeeded":
-    case "ok":
-      return "Завершена";
-    case "failed":
-    case "error":
-      return "Ошибка";
-    case "empty":
-      return "Нет трассы";
-    default:
-      return value || "Неизвестно";
-  }
-}
-
 function errorCategoryLabel(value: string | null | undefined): string | null {
   switch (value) {
     case "consent":
@@ -267,7 +212,6 @@ function operationMetaLabels(operation: {
       : null,
     operation.error_code ? `Код: ${operation.error_code}` : null,
     category ? `Категория: ${category}` : null,
-    compactId(operation.trace_id) ? `${operationTraceRelationLabel(operation.trace_relation)}: ${compactId(operation.trace_id)}` : null,
     operation.details_url ? "Детали API" : null,
   ].filter((label): label is string => Boolean(label));
 }
@@ -318,6 +262,16 @@ function timerTone(status: SupportWorkspaceTimer["status"]): TicketBadgeTone {
     return "success";
   }
   return "neutral";
+}
+
+function formatTimerRemaining(seconds: number | null, status: SupportWorkspaceTimer["status"]): string {
+  if (status === "paused") {
+    return seconds !== null && seconds >= 0 ? `На паузе · ${formatRemainingSeconds(seconds)}` : "На паузе";
+  }
+  if (status === "breached" && (seconds === null || seconds >= 0)) {
+    return "Просрочено";
+  }
+  return formatRemainingSeconds(seconds);
 }
 
 const activeOperationStatuses = new Set(["accepted", "in_progress", "queued", "running", "sent", "waiting_consent"]);
@@ -480,10 +434,17 @@ export function mapWorkspaceTicketItems(
       nextActionOwner: ticket.next_action_owner,
       statusReason: ticket.status_reason,
     });
+    const awaitingConfirmation = ticket.status === "resolved"
+      && (ticket.next_action_owner || getNextActionOwnerForStatus(ticket.status)) === "requester";
     const firstResponseDueAt = ticket.first_response_at ? null : ticket.first_response_due_at;
-    const dueAt = ticket.next_action_due_at || firstResponseDueAt || ticket.resolution_due_at || null;
-    const remainingSeconds = secondsUntil(dueAt, now);
-    const status = timerStatus(remainingSeconds);
+    const nextActionDueAt = ticket.first_response_at && ticket.next_action_due_at === ticket.first_response_due_at
+      ? null
+      : ticket.next_action_due_at;
+    const sla = ticket.sla_timer;
+    const useSla = !awaitingConfirmation && sla && (!nextActionDueAt || nextActionDueAt === sla.due_at);
+    const dueAt = awaitingConfirmation ? null : nextActionDueAt || firstResponseDueAt || ticket.resolution_due_at || null;
+    const remainingSeconds = useSla ? sla.remaining_seconds ?? null : secondsUntil(dueAt, now);
+    const status = useSla ? normalizeTimerPayloadStatus(sla.status) : timerStatus(remainingSeconds);
     const priority = normalizePriority(ticket.priority_class ?? ticket.priority);
     return {
       id: ticket.ticket_id,
@@ -498,7 +459,7 @@ export function mapWorkspaceTicketItems(
       assigneeLabel: ticket.assignee_display_name ?? ticket.assignee_id ?? "Не назначен",
       updatedLabel: formatDateTime(ticket.updated_at ?? ticket.created_at),
       unread: ticket.unread_user_messages > 0,
-      nextDueLabel: formatRemainingSeconds(remainingSeconds),
+      nextDueLabel: awaitingConfirmation ? "Ожидает подтверждения" : formatTimerRemaining(remainingSeconds, status),
       slaRisk: status === "at_risk" || status === "breached",
       hiddenFromWorkspace: Boolean(ticket.hidden_from_workspace),
       archivedAt: ticket.archived_at ?? null,
@@ -551,7 +512,8 @@ function buildCompactTimer(
     label,
     dueAt: timer.due_at ?? null,
     remainingSeconds,
-    remainingLabel: completed ? (key === "first_response" ? "Ответ получен" : "Завершено") : formatRemainingSeconds(remainingSeconds),
+    remainingLabel: completed ? (key === "first_response" ? "Ответ получен" : "Завершено")
+      : formatTimerRemaining(remainingSeconds, normalizeTimerPayloadStatus(timer.status)),
     status: completed && timer.completed_within_target === false ? "completed_late" : normalizeTimerPayloadStatus(timer.status),
     progress: completed ? 100 : progress,
     completedAt: timer.completed_at ?? null,
@@ -577,14 +539,17 @@ export function mapNextAction(
 ): SupportWorkspaceNextAction {
   const owner = ticket.next_action_owner || getNextActionOwnerForStatus(ticket.status);
   const ownerLabel = getNextActionOwnerLabel(owner);
+  const awaitingConfirmation = ticket.status === "resolved" && owner === "requester";
   const firstResponseSatisfied = Boolean(ticket.first_response_at);
   const nextActionDueAt =
     firstResponseSatisfied && ticket.next_action_due_at === ticket.first_response_due_at ? null : ticket.next_action_due_at;
   const firstResponseDueAt = firstResponseSatisfied ? null : ticket.first_response_due_at;
-  const dueAt = nextActionDueAt || firstResponseDueAt || ticket.resolution_due_at || null;
-  const remainingSeconds = secondsUntil(dueAt, now);
-  const status = timerStatus(remainingSeconds);
-  const timerType = timers.some((timer) => timer.key.startsWith("ola") && timer.dueAt === dueAt) ? "ola" : dueAt ? "sla" : "none";
+  const sla = timers.find((timer) => timer.key === (firstResponseDueAt ? "first_response" : "resolution"));
+  const dueAt = awaitingConfirmation ? null : nextActionDueAt || (sla ? sla.dueAt : firstResponseDueAt || ticket.resolution_due_at) || null;
+  const selectedTimer = timers.find((timer) => dueAt && timer.dueAt === dueAt);
+  const remainingSeconds = selectedTimer ? selectedTimer.remainingSeconds : secondsUntil(dueAt, now);
+  const status = selectedTimer ? selectedTimer.status : timerStatus(remainingSeconds);
+  const timerType = selectedTimer?.key.startsWith("ola") ? "ola" : dueAt ? "sla" : "none";
   const presentation = getTicketStatusPresentation({
     status: ticket.status,
     statusLabel: ticket.status_label,
@@ -603,7 +568,7 @@ export function mapNextAction(
     hint,
     dueAt,
     remainingSeconds,
-    remainingLabel: formatRemainingSeconds(remainingSeconds),
+    remainingLabel: formatTimerRemaining(remainingSeconds, status),
     timerType,
     tone: timerTone(status),
   };
@@ -821,11 +786,11 @@ export function mapWorkspaceContext(
       lastSeenLabel: formatDateTime(device.last_seen_at),
     },
     classification: {
-      ticketType: detail.ticket.ticket_type ?? detail.request_form?.request_kind ?? "Не указан",
-      category: detail.ticket.category_id ? String(detail.ticket.category_id) : "Не указана",
-      service: registry?.service_name ?? (detail.ticket.service_id ? String(detail.ticket.service_id) : "Не указан"),
+      ticketType: ({ incident: "Инцидент", request: "Запрос на обслуживание", service_request: "Запрос на обслуживание" } as Record<string, string>)[detail.ticket.ticket_type ?? detail.request_form?.request_kind ?? ""] ?? "Не указан",
+      category: "Не указана",
+      service: registry?.service_name?.trim() || detail.request_form?.form_title?.trim() || "Услуга не указана",
       serviceOwner: registry?.service_owner_queue_name ?? (registry?.service_owner_queue_id ? `Очередь #${registry.service_owner_queue_id}` : "Не указан"),
-      serviceSourceLabel: serviceSourceLabel(registry?.service_source),
+      serviceSourceLabel: registry?.service_source ? serviceSourceLabel(registry.service_source) : detail.request_form?.form_title ? "Форма обращения" : "Не указан",
       source: detail.request_form?.form_title ?? detail.request_form?.form_key ?? "Не указан",
       similarTicketsCount,
     },
@@ -930,80 +895,6 @@ export function mapWorkspaceOperations(detail: SupportTicketDetailPayload | unde
       finishedLabel: operation.finished_at ? formatDateTime(operation.finished_at) : null,
     };
   });
-}
-
-type ObserverTracePayload = NonNullable<SupportTicketDetailPayload["observer"]["related_traces"]>[number];
-
-function supportObserverTraceUrl(traceId: string | null | undefined, candidate: string | null | undefined): string | null {
-  if (traceId) {
-    const encodedTraceId = encodeURIComponent(traceId);
-    if (candidate?.includes("/app/admin/observer") && candidate.includes("trace_id=")) {
-      return candidate;
-    }
-    return `/app/admin/observer?trace_id=${encodedTraceId}`;
-  }
-  return candidate?.includes("/app/tickets") ? null : candidate ?? null;
-}
-
-function mapObserverTrace(trace: ObserverTracePayload): SupportWorkspaceObserverTrace {
-  return {
-    id: trace.trace_id,
-    compactId: compactId(trace.trace_id) ?? trace.trace_id,
-    title: trace.title ?? trace.tool_name ?? trace.playbook_id ?? trace.operation_id ?? trace.root_kind ?? "Observer trace",
-    status: trace.status ?? "unknown",
-    statusLabel: observerStatusLabel(trace.status),
-    rootKind: trace.root_kind ?? "unknown",
-    errorCount: trace.error_count ?? 0,
-    timeLabel: formatDateTime(trace.finished_at ?? trace.started_at),
-    traceUrl: supportObserverTraceUrl(trace.trace_id, trace.trace_url),
-  };
-}
-
-export function mapWorkspaceObserver(detail: SupportTicketDetailPayload | undefined): SupportWorkspaceObserverDiagnostic {
-  const observer = detail?.observer;
-  const summary = observer?.summary;
-  const rootTraceId = summary?.root_trace_id ?? observer?.root_trace?.trace_id ?? null;
-  const health = summary?.health_label ?? (summary?.error_trace_count ? "error" : summary?.active_trace_count ? "running" : rootTraceId ? "ok" : "empty");
-  const topSignature = summary?.top_signature ?? null;
-  return {
-    health,
-    healthLabel: observerHealthLabel(health),
-    healthTone: observerHealthTone(health),
-    summaryEndpoint: observer?.ticket_summary_endpoint ?? "",
-    rootTraceId,
-    rootTraceCompactId: compactId(rootTraceId) ?? "Нет trace",
-    rootTraceUrl: supportObserverTraceUrl(rootTraceId, summary?.root_trace_url ?? observer?.root_trace?.trace_url),
-    rootTraceStatusLabel: observerStatusLabel(summary?.root_trace_status ?? observer?.root_trace?.status),
-    rootKind: summary?.root_kind ?? observer?.root_trace?.root_kind ?? "ticket",
-    traceCount: summary?.trace_count ?? 0,
-    activeTraceCount: summary?.active_trace_count ?? 0,
-    errorTraceCount: summary?.error_trace_count ?? 0,
-    signatureCount: summary?.signature_count ?? 0,
-    latestTraceLabel: formatDateTime(summary?.latest_trace_at),
-    latestErrorLabel: summary?.latest_error_label ?? null,
-    latestErrorStage: summary?.latest_error_stage ?? null,
-    latestErrorAtLabel: summary?.latest_error_at ? formatDateTime(summary.latest_error_at) : null,
-    topSignature: topSignature
-      ? {
-          title: topSignature.title ?? topSignature.error_signature ?? "Ошибка без названия",
-          severity: topSignature.severity ?? "unknown",
-          ticketOccurrences: topSignature.ticket_occurrences_count,
-          globalOccurrences: topSignature.global_occurrences_count ?? null,
-          lastSeenLabel: topSignature.last_seen_at ? formatDateTime(topSignature.last_seen_at) : null,
-        }
-      : null,
-    activeTraces: (observer?.active_traces ?? []).map(mapObserverTrace),
-    errorTraces: (observer?.error_traces ?? []).map(mapObserverTrace),
-    relatedTraces: (observer?.related_traces ?? []).map(mapObserverTrace),
-    recentOccurrences: (observer?.recent_occurrences ?? []).map((item) => ({
-      signature: item.error_signature ?? "unknown",
-      message: item.message ?? "Ошибка без сообщения",
-      stage: item.stage ?? "unknown",
-      severity: item.severity ?? "unknown",
-      timeLabel: formatDateTime(item.created_at),
-      traceUrl: item.trace_url ?? null,
-    })),
-  };
 }
 
 export function mapWorkspaceKnowledge(knowledge: SupportTicketKnowledgeSuggestionsPayload | undefined): SupportWorkspaceKnowledge {
@@ -1286,7 +1177,6 @@ export function mapSupportWorkspaceViewModel({
       tools: mapWorkspaceTools(tools, context?.device.online ?? true),
       playbooks: mapWorkspacePlaybooks(playbooks),
       operations: mapWorkspaceOperations(detail),
-      observer: mapWorkspaceObserver(detail),
       knowledge: knowledgeModel,
       passport: mapWorkspacePassport(passport, detail?.ticket.ticket_id ?? selectedTicketId, passportReadiness),
     },

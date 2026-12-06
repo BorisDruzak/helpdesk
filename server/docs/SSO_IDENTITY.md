@@ -233,9 +233,10 @@ authentication/observer audit events and ordinary error diagnostics remain.
 `deploy/helpdesk/helpdesk.nginx.conf` defines its own `helpdesk_path_only`
 format in the nginx HTTP context. Both HTTP redirect and HTTPS servers write
 `/var/log/nginx/helpdesk.access.log` using `$uri`, without query or header fields.
-Only `/api/web/session/oidc/callback` discards nginx's unformatted upstream error
-messages, which otherwise contain raw request URLs. The safe access outcome
-still records callback failure; other nginx error logging stays unchanged.
+The authentication callbacks `/api/web/session/oidc/callback` and
+`/api/web/session/vk-teams/open` discard nginx's unformatted upstream errors,
+which otherwise contain raw request URLs. The safe access log records the
+callback path and outcome.
 
 Deploy the application through the normal reviewed release procedure; merely
 updating nginx does not replace an already running aiohttp logger. A bounded

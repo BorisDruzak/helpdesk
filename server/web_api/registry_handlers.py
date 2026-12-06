@@ -8,6 +8,7 @@ from loguru import logger
 from sqlalchemy import select
 
 from app.db import get_session
+from app.repos.inventory_binding_authority import STORED_ACTIVE_BINDING_STATES
 from app.db.models import DeviceUserBinding, RegistryPerson, RegistryPersonIdentity, UiUser, UiUserAudit
 from app.repos.auth_tokens_repo import AuthTokensRepo
 from auth.middleware import ensure_server_request_id, require_auth
@@ -18,7 +19,7 @@ from observer.web_event_writer import write_web_cabinet_observer_event
 from registry.admin_operations_service import RegistryAdminOperationsService
 from registry.audience_group_service import RegistryAudienceService
 from registry.effective_identity_service import EffectiveIdentityService
-from registry.password_reset_service import PasswordResetRequestService
+from registry.password_reset_service import PasswordResetRequestNotFound, PasswordResetRequestService
 from registry.registration_form_service import build_lightweight_registry_options
 from registry.registration_service import RegistrationConflictError, RegistrationService, RegistrationValidationError
 from registry.service import RegistrySnapshotService
@@ -484,8 +485,11 @@ async def handle_web_admin_registry_password_reset_requests(request: web.Request
         limit = int(request.query.get("limit") or "100")
     except ValueError:
         limit = 100
+    filters = {name: request.query[name].strip() for name in ("person_id", "user_login", "request_id") if name in request.query}
+    if len(filters) > 1 or any(not value for value in filters.values()):
+        return web.json_response({"status": "error", "error": "Выберите один профиль, логин или заявку.", "error_code": "VALIDATION_ERROR"}, status=400)
     async with get_session() as session:
-        items = await PasswordResetRequestService(session).list_requests(status=status, limit=limit)
+        items = await PasswordResetRequestService(session).list_requests(status=status, limit=limit, **filters)
     return _success({"items": items})
 
 
@@ -495,28 +499,31 @@ async def handle_web_admin_registry_password_reset_request_complete(request: web
     request_id = str(request.match_info.get("request_id") or "").strip()
     try:
         data = await request.json() if request.can_read_body else {}
+        if not isinstance(data, dict):
+            raise ValueError
     except Exception:
         return web.json_response({"status": "error", "error": "Некорректный JSON", "error_code": "INVALID_JSON"}, status=400)
     password = str(data.get("password") or "")
     if not password:
         return web.json_response({"status": "error", "error": "Введите новый пароль", "error_code": "VALIDATION_ERROR"}, status=400)
     reason = str(data.get("reason") or "").strip() or None
-    async with get_session() as session:
-        try:
+    target = {name: str(data[name]).strip() for name in ("target_login", "person_id") if data.get(name)}
+    if data.get("manual_match") is True:
+        target["manual_match"] = True
+    try:
+        async with get_session() as session:
             payload = await PasswordResetRequestService(session).complete_request(
                 request_id=request_id,
                 password=password,
                 actor_id=auth_context.actor_id,
                 reason=reason,
+                **target,
             )
-            commit = getattr(session, "commit", None)
-            if commit:
-                await commit()
-        except PasswordPolicyError as exc:
-            return web.json_response({"status": "error", "error": str(exc), "error_code": "PASSWORD_POLICY_ERROR"}, status=400)
-        except ValueError as exc:
-            status_code = 404 if "not found" in str(exc).lower() else 400
-            return web.json_response({"status": "error", "error": str(exc), "error_code": "VALIDATION_ERROR"}, status=status_code)
+    except PasswordPolicyError as exc:
+        return web.json_response({"status": "error", "error": str(exc), "error_code": "PASSWORD_POLICY_ERROR"}, status=400)
+    except ValueError as exc:
+        status_code = 404 if isinstance(exc, PasswordResetRequestNotFound) else 400
+        return web.json_response({"status": "error", "error": str(exc), "error_code": "VALIDATION_ERROR"}, status=status_code)
     return _success(payload)
 
 
@@ -957,7 +964,7 @@ async def handle_web_admin_registry_person_update(request: web.Request) -> web.R
                 await session.execute(
                     select(DeviceUserBinding).where(
                         DeviceUserBinding.person_id == person.person_id,
-                        DeviceUserBinding.status == "active",
+                        DeviceUserBinding.status.in_(STORED_ACTIVE_BINDING_STATES),
                     )
                 )
             ).scalars().all()
@@ -1043,7 +1050,7 @@ async def handle_web_admin_registry_person_archive(request: web.Request) -> web.
             await session.execute(
                 select(DeviceUserBinding).where(
                     DeviceUserBinding.person_id == person.person_id,
-                    DeviceUserBinding.status == "active",
+                    DeviceUserBinding.status.in_(STORED_ACTIVE_BINDING_STATES),
                 )
             )
         ).scalars().all()
