@@ -7,6 +7,72 @@ const item={module_key:"helpdesk.dns",version:"1.0.0",title:"Проверка DN
   fixed_settings:[{step_id:"dns",parameter:"family",value:"ipv4"}],capabilities:["dns.resolve"]};
 function response(data:unknown){return new Response(JSON.stringify({status:"success",data}),{headers:{"content-type":"application/json"}});}
 afterEach(()=>{vi.restoreAllMocks();sessionStorage.clear();});
+
+it("compares a saved application event with ticket registration and an incomplete process scan", async () => {
+  const { EndpointToolsPanel } = await import("./endpoint-tools-panel");
+  const { TicketRegistrationTimeContext } = await import("./application-timing");
+  const registration = "2026-12-04T10:05:00Z";
+  const scanTime = "2026-12-04T10:10:00Z";
+  const baseRun = {
+    schema_version: "endpoint_tool_run_v1", ticket_id: "ticket", device_ref: "device", kind: "module",
+    version: "1.0.0", profile: null, inputs: {}, error_code: null, remote_ref: null, safe_result: null,
+    created_at: scanTime, batch_id: "application-check",
+  };
+  const process = {...baseRun, run_id: "process-scan", module_key: "process.presence.check",
+    inputs: {name: "example.exe"}, status: "failed"};
+  const events = {...baseRun, run_id: "application-events", module_key: "diagnostics.application.events",
+    status: "succeeded"};
+  const details = (run: typeof process | typeof events, capability: string, facts: unknown) => ({
+    ...run, safe_result: {schema_version: "endpoint_module_operation_v1", steps: [
+      {sequence: 0, capability, status: run.status, safe_result: facts},
+    ]},
+  });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/module-batches/application-check")) {
+      return response({schema_version: "endpoint_tool_module_batch_v1", ticket_id: "ticket", batch_id: "application-check",
+        status: "partial", runs: [process, events]});
+    }
+    if (url.endsWith("/runs/process-scan")) {
+      return response(details(process, "process.find", {schema_version: "process_find_result_v1", collected_at: scanTime,
+        status: "failed", present: false, error_code: "process_find_timed_out", process_count: 0, matches: []}));
+    }
+    if (url.endsWith("/runs/application-events")) {
+      return response(details(events, "eventlog.metadata", {schema_version: "eventlog_metadata_result_v1",
+        status: "succeeded", source: "windows_event_log", profile: "application", completeness: "complete",
+        collected_at: scanTime, event_count: 4,
+        events: [{provider: "Application Error", event_id: 1000, timestamp: "2026-12-04T10:00:00Z",
+          message_code: "application_error", severity: "error"},
+        {provider: "Application Error", event_id: 1001, timestamp: "2026-12-04T10:12:30Z",
+          message_code: "application_error", severity: "error"},
+        {provider: "Application Error", event_id: 1002, timestamp: scanTime,
+          message_code: "application_error", severity: "error"},
+        {provider: "Application Error", event_id: 1003, timestamp: "2026-12-04T10:09:59.600Z",
+          message_code: "application_error", severity: "error"}]}));
+    }
+    if (url.endsWith("/runs")) return response({schema_version: "endpoint_tool_run_history_v1", items: [process, events]});
+    return new Response(null, {status: 503});
+  }));
+  const query = new QueryClient();
+  render(<QueryClientProvider client={query}>
+    <TicketRegistrationTimeContext value={registration}>
+      <EndpointToolsPanel ticketId="ticket"/>
+    </TicketRegistrationTimeContext>
+  </QueryClientProvider>);
+  fireEvent.click(await screen.findByText("История запусков"));
+  fireEvent.click(await screen.findByRole("button", {name: /process\.presence\.check/}));
+
+  const comparison = await screen.findByRole("region", {name: "Сопоставление по времени"});
+  expect(comparison).toHaveTextContent("Application Error · 1000");
+  expect(comparison).toHaveTextContent("За 5 мин до регистрации заявки");
+  expect(comparison).toHaveTextContent("За 10 мин до поиска процесса");
+  expect(comparison).toHaveTextContent("Через 2 мин 30 с после поиска процесса");
+  expect(comparison).toHaveTextContent("Время совпадает со временем поиска процесса");
+  expect(comparison).toHaveTextContent("За менее 1 с до поиска процесса");
+  expect(comparison).toHaveTextContent("example.exe · Не удалось установить");
+  expect(comparison).toHaveTextContent("Причина сбоя требует отдельной проверки");
+});
+
 it("renders literal settings and does not enable an unavailable published tool",async()=>{
   const module=await import("./endpoint-tools-panel").catch(()=>null);
   expect(module).not.toBeNull();

@@ -1,5 +1,6 @@
 import {expect,test,type Page} from "playwright/test";
 import {installEndpointToolsFixture} from "./fixtures/endpoint-tools";
+import type {ModuleOperationStepV1} from "../src/features/endpoint-tools/endpoint-module-types.generated";
 async function login(page:Page) {
  const ticket = "/app/tickets/ticket-1?advanced=1";
  await page.goto("/app/login?next=" + encodeURIComponent(ticket));
@@ -16,6 +17,53 @@ async function openTools(page:Page) {
  const inspector=page.getByTestId("support-inspector-panel");if(!await inspector.isVisible())await page.getByRole("button",{name:"Inspector",exact:true}).click();
  await page.getByRole("button",{name:"Инструменты",exact:true}).click();await page.getByRole("tab",{name:"Диагностика",exact:true}).click();await expect(page.getByRole("heading",{name:"Инструменты Endpoint"})).toBeVisible();
 }
+test("operator can reopen application timing from the ticket history", async ({ page }) => {
+  const {catalog, runs} = await installEndpointToolsFixture(page);
+  const collected = "2026-12-04T10:10:00Z";
+  const common = {
+    schema_version: "endpoint_tool_run_v1", ticket_id: "ticket-1", device_ref: catalog.device_ref!,
+    kind: "module", version: "1.0.1", profile: null, inputs: {}, status: "succeeded", remote_ref: null,
+    created_at: collected, error_code: null, safe_result: null, batch_id: "application-timing",
+  } as const;
+  const process = {...common, run_id: "process", module_key: "process.presence.check", inputs: {name: "example.exe"}};
+  const application = {...common, run_id: "application", module_key: "diagnostics.application.events"};
+  const record = (run: typeof process | typeof application, step: ModuleOperationStepV1) => {
+    runs.set(run.run_id, {...run, safe_result: {
+      schema_version: "endpoint_module_operation_v1", operation_id: run.run_id, device_id: run.device_ref,
+      module_key: run.module_key, version: run.version, status: "succeeded", created_at: collected,
+      deadline_at: collected, expected_step_count: 1, steps: [step],
+    }});
+  };
+  record(process, {sequence: 0, capability: "process.find", status: "succeeded", safe_result: {
+    schema_version: "process_find_result_v1", status: "succeeded", collected_at: collected,
+    present: false, process_count: 0, matches: [],
+  }});
+  record(application, {sequence: 0, capability: "eventlog.metadata", status: "succeeded", safe_result: {
+    schema_version: "eventlog_metadata_result_v1", status: "succeeded", collected_at: collected,
+    source: "windows_event_log", profile: "application", completeness: "complete", event_count: 1,
+    events: [{provider: "Application Error", event_id: 1000, timestamp: "2026-12-04T10:00:00Z",
+      severity: "error", message_code: "event_1000"}],
+  }});
+  await page.route("**/endpoint-tools/module-batches/application-timing", route => route.fulfill({json: {
+    status: "success",
+    data: {schema_version: "endpoint_tool_module_batch_v1", ticket_id: "ticket-1", batch_id: "application-timing",
+      status: "succeeded", runs: [process, application]},
+  }}));
+  const verifyTiming = async () => {
+    await openTools(page);
+    await page.getByText("История запусков", {exact: true}).click();
+    await page.getByRole("button", {name: /^process\.presence\.check/}).click();
+    const comparison = page.getByRole("region", {name: "Сопоставление по времени"});
+    await expect(comparison.getByText(/Заявка зарегистрирована/)).toBeVisible();
+    await expect(comparison.getByText("За 10 мин до поиска процесса · example.exe")).toBeVisible();
+    await expect(comparison.getByText(/Причина сбоя требует отдельной проверки/)).toBeVisible();
+  };
+  await login(page);
+  await verifyTiming();
+  await page.reload();
+  await verifyTiming();
+});
+
 test("operator can distinguish an incomplete process scan after a reload", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

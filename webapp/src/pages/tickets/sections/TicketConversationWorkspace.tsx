@@ -47,7 +47,8 @@ export function TicketConversationWorkspace({ controller }: { controller: Return
 
         {<TicketDialogTab controller={controller} />}
 
-        {detail && activeTab === "diagnostics" ? <DiagnosticCenterPanel ticketId={ticketId} /> : null}
+        {detail && activeTab === "diagnostics" ?
+          <DiagnosticCenterPanel ticketId={ticketId} ticketCreatedAt={detail.ticket.created_at} /> : null}
 
         {<TicketInfoTab controller={controller} />}
 

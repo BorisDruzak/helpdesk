@@ -1159,6 +1159,11 @@ Endpoint. The generated DTOs and `endpoint-tools/tool-result.tsx` preserve TLS,
 HTTP status, device class and counts through the ticket result view.
 The same ticket flow accepts fixed service-path destinations, resource samples,
 printer queue facts and event metadata from the linked Endpoint contract.
+For a completed group with process and application-event checks,
+`endpoint-tools/application-timing.tsx` reads the existing authorized run
+details and compares event times with ticket registration and process
+collection. The panel preserves an incomplete search as unknown and treats
+the time difference as an observation.
 `endpoint_adapter/context_http.py` reads Gateway presence and session facts for
 the confirmed device. The device/agent panel shows service, interactive session
 and Browser Sensor observations with their own sources and collection times.

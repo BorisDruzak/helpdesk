@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { EndpointContextSnapshot } from "../admin/endpoint-context-types";
 import type { EndpointDiagnosticDeliveryV1, EndpointPrimitiveResult } from "./endpoint-module-types.generated";
 import { fixedValue } from "./tool-inputs";
-import { STATUS_LABELS,activeStatus,reasonText,type ToolRun } from "./types";
+import { STATUS_LABELS,activeStatus,processSearchIncomplete,reasonText,type ToolRun } from "./types";
 type Fact=readonly [string,ReactNode];
 const state=(value:string|null|undefined)=>({running:"Работает",stopped:"Остановлено",paused:"Приостановлено",failed:"Ошибка",not_found:"Не найдено",unknown:"Неизвестно",up:"Подключён",down:"Отключён",automatic:"Автоматически",manual:"Вручную",disabled:"Отключено",ready:"Готов",offline:"Не в сети",error:"Ошибка",missing:"Отсутствует"} as Record<string,string>)[value??""]??value??"Нет данных";
 const yes=(value:boolean)=>value?"Да":"Нет";
@@ -69,7 +69,7 @@ export function primitiveFacts(r:EndpointPrimitiveResult):Fact[] {
     case "system_resource_snapshot_result_v1":return [["Время работы, сек",r.uptime_seconds],["CPU, %",r.cpu_percent],["Память всего",bytes(r.memory_total_bytes)],["Память доступна",bytes(r.memory_available_bytes)],["Свободно на системном диске",bytes(r.system_drive_free_bytes)]];
     case "process_list_result_v1":return [["Процессов",r.process_count],...(r.processes??[]).map(p=>[`${p.name} · PID ${p.pid}`,`${state(p.state)} · CPU ${p.cpu_percent??"Нет данных"}% · ${bytes(p.memory_bytes)}`] as Fact)];
     case "process_find_result_v1": {
-      const incomplete = r.status === "failed" || r.error_code === "process_find_name_unavailable";
+      const incomplete = processSearchIncomplete(r);
       const count = incomplete
         ? r.process_count > 0 ? `Не менее ${r.process_count}` : "Не удалось установить"
         : r.process_count;

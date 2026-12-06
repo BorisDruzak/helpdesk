@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { useSession } from "../auth/session-provider";
 import { acceptedToolKey, createModuleBatch, getModuleBatch, hasPendingToolKey, pendingToolKey, toolReadAccessLost } from "./api";
+import { ApplicationTiming } from "./application-timing";
 import { STATUS_LABELS, type ModuleRecipeSelection, type ToolItem, type ToolRun } from "./types";
 import { useVisiblePage } from "./use-endpoint-tools";
 
@@ -102,6 +103,7 @@ export function ModuleBatchPanel({ticketId, device, canRun, allowReplay = false,
           <span>{STATUS_LABELS[run.status]}</span>
         </button></li>;
       })}</ul>
+      {group.status !== "running" && <ApplicationTiming group={group} account={account} device={device} />}
     </>}
   </section>;
 }
