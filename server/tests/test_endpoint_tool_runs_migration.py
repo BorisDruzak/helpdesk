@@ -40,7 +40,8 @@ def test_delivery_snapshot_upgrade_from_each_deployed_revision(
 ):
     server = Path(__file__).parents[1]
     output = StringIO()
-    config = Config(str(server / "alembic.ini"), output_buffer=output)
+    # An ini file would reconfigure logging for the entire pytest process.
+    config = Config(output_buffer=output)
     config.set_main_option("script_location", str(server / "app/db/migrations"))
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://localhost/unused_offline")
 
