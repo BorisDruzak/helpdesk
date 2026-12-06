@@ -1,6 +1,7 @@
 """
 Stage 9: HTTP handlers для Admin Config API.
 """
+from functools import wraps
 from typing import Optional
 
 from aiohttp import web
@@ -59,6 +60,17 @@ def _permission_denied(permission_code: str) -> web.Response:
     )
 
 
+def _require_service_settings(handler):
+    @wraps(handler)
+    @require_auth("admin", "support", "auditor", "manager")
+    async def guarded(request: web.Request) -> web.Response:
+        if request["auth_context"].actor_role == "manager" and not request.path.startswith("/api/web/settings/"):
+            return _permission_denied("settings.view")
+        return await handler(request)
+
+    return guarded
+
+
 async def _check_permission(session, request: web.Request, permission_code: str) -> Optional[web.Response]:
     if await can(session, request["auth_context"], permission_code):
         return None
@@ -83,7 +95,7 @@ def _get_trace_id(request: web.Request) -> Optional[str]:
 
 
 # --- Queues ---
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_queues_list(request: web.Request) -> web.Response:
     if not TICKET_AUDITOR_ROLE_ENABLED and request.get("auth_context").actor_role == "auditor":
         return web.json_response(
@@ -112,7 +124,7 @@ async def handle_admin_queues_list(request: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "queues": items})
 
 
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_queues_post(request: web.Request) -> web.Response:
     r = _check_api_enabled() or _check_write_enabled()
     if r:
@@ -180,7 +192,7 @@ async def handle_admin_queues_post(request: web.Request) -> web.Response:
     )
 
 
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_queues_get(request: web.Request) -> web.Response:
     if not TICKET_AUDITOR_ROLE_ENABLED and request.get("auth_context").actor_role == "auditor":
         return web.json_response(
@@ -215,7 +227,7 @@ async def handle_admin_queues_get(request: web.Request) -> web.Response:
     )
 
 
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_queues_patch(request: web.Request) -> web.Response:
     r = _check_api_enabled() or _check_write_enabled()
     if r:
@@ -625,7 +637,7 @@ async def handle_admin_resolution_codes_delete(request: web.Request) -> web.Resp
 
 
 # --- Routing rules ---
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_routing_rules_list(request: web.Request) -> web.Response:
     if not TICKET_AUDITOR_ROLE_ENABLED and request.get("auth_context").actor_role == "auditor":
         return web.json_response(
@@ -653,7 +665,7 @@ async def handle_admin_routing_rules_list(request: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "routing_rules": items})
 
 
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_routing_rules_post(request: web.Request) -> web.Response:
     r = _check_api_enabled() or _check_write_enabled()
     if r:
@@ -727,7 +739,7 @@ async def handle_admin_routing_rules_post(request: web.Request) -> web.Response:
     )
 
 
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_routing_rules_patch(request: web.Request) -> web.Response:
     r = _check_api_enabled() or _check_write_enabled()
     if r:
@@ -1347,7 +1359,7 @@ async def handle_admin_calendars_patch(request: web.Request) -> web.Response:
 
 
 # --- Stage 11: OLA targets ---
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_ola_targets_get(request: web.Request) -> web.Response:
     if not TICKET_AUDITOR_ROLE_ENABLED and request.get("auth_context").actor_role == "auditor":
         return web.json_response(
@@ -1373,7 +1385,7 @@ async def handle_admin_ola_targets_get(request: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "queue_id": queue_id, "ola_targets": items})
 
 
-@require_auth("admin", "support", "auditor")
+@_require_service_settings
 async def handle_admin_ola_targets_put(request: web.Request) -> web.Response:
     r = _check_api_enabled() or _check_write_enabled()
     if r:

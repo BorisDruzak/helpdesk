@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.db.models import Operation, TicketEvidenceItem
+from playbooks.vpn_diagnostics import VPN_PLAYBOOK_KEY, matches_vpn_diagnostic_workflow
 from tickets.diagnostic_target import resolve_ticket_diagnostic_target
 from tickets.statuses import extract_priority_class
 
@@ -64,6 +65,12 @@ def get_template_diagnostic_policy(ticket: Any) -> dict[str, Any]:
 
     policy = request_template.get("diagnostic_policy") or request_template.get("diagnostics") or {}
     return policy if isinstance(policy, dict) else {}
+
+
+def is_vpn_diagnostic_ticket(ticket: Any) -> bool:
+    return matches_vpn_diagnostic_workflow(
+        ticket, get_template_diagnostic_policy(ticket), getattr(ticket, "custom_fields", None) or {},
+    )
 
 
 def should_materialize_diagnostic_evidence(ticket: Any) -> bool:
@@ -194,9 +201,13 @@ def collect_diagnostic_policy_auto_run_triggers(
     playbooks = _diagnostic_policy_playbooks(policy)
     if not playbooks:
         return [], []
+    vpn_policy = policy.get("id") == VPN_PLAYBOOK_KEY
+    if vpn_policy:
+        if not matches_vpn_diagnostic_workflow(ticket, policy, fields) or VPN_PLAYBOOK_KEY not in playbooks:
+            return [], []
+        playbooks = [VPN_PLAYBOOK_KEY]
 
     diagnostic_target = resolve_ticket_diagnostic_target(ticket, fields)
-    device_id = diagnostic_target.dispatch_device_id or ""
     priority_class = extract_priority_class(ticket)
     allowed_priorities = _normalize_priority_list(auto_run.get("only_for_priorities"))
     consent_required = _policy_requires_requester_device_consent(policy)
@@ -207,11 +218,13 @@ def collect_diagnostic_policy_auto_run_triggers(
     triggers: list[dict[str, Any]] = []
     skips: list[dict[str, Any]] = []
     for playbook_key in playbooks:
+        if playbook_key == VPN_PLAYBOOK_KEY and not vpn_policy:
+            continue
         reason: str | None = None
         target_skip_reason = diagnostic_target.skip_reason
-        if target_skip_reason:
+        if not vpn_policy and target_skip_reason:
             reason = target_skip_reason
-        elif _target_is_explicitly_offline(diagnostic_target.agent_status):
+        elif not vpn_policy and _target_is_explicitly_offline(diagnostic_target.agent_status):
             reason = "target_agent_offline"
         elif allowed_priorities and priority_class not in allowed_priorities:
             reason = "priority_not_allowed"
@@ -241,6 +254,7 @@ def collect_diagnostic_policy_auto_run_triggers(
                 "enabled": True,
                 "source": "diagnostic_policy",
                 "trigger_type": "diagnostic_policy_auto_run",
+                **({"server_only": True} if vpn_policy else {}),
                 "auto_run": dict(auto_run),
                 "diagnostic_policy": {
                     "id": policy.get("id"),

@@ -18,7 +18,7 @@ pytestmark = [pytest.mark.no_db, pytest.mark.asyncio]
 
 @pytest.fixture
 def websocket_auth(monkeypatch):
-    auth = SimpleNamespace(role="admin", active=True, queue_allowed=True, assignee_id=None, unavailable=False, reads=0)
+    auth = SimpleNamespace(role="admin", active=True, queue_allowed=True, assignee_id=None, unavailable=False, reads=0, hidden=False)
 
     async def verify_token(self, token):
         auth.reads += 1
@@ -37,7 +37,10 @@ def websocket_auth(monkeypatch):
             pass
 
         async def get_ticket(self, ticket_id):
-            return SimpleNamespace(ticket_id=ticket_id, queue_id="queue-1", assignee_id=auth.assignee_id)
+            return SimpleNamespace(
+                ticket_id=ticket_id, queue_id="queue-1", assignee_id=auth.assignee_id,
+                custom_fields={"support_workspace_visibility": {"hidden": auth.hidden}},
+            )
 
         async def is_actor_in_queue(self, queue_id, actor_id):
             return auth.queue_allowed
@@ -84,6 +87,27 @@ async def test_ticket_subscription_enforces_support_queue_scope(websocket_auth):
     async with connected_ui() as (ws, state):
         await ws.send_json({"type": "subscribe_ticket", "ticket_id": "ticket-1", "skip_catchup": True})
         assert (await ws.receive_json(timeout=2))["type"] == "error"
+        assert "ticket-1" not in state.subscription_registry.ticket_subscribers
+
+
+async def test_manager_gets_only_ticket_invalidation_and_loses_hidden_ticket_access(websocket_auth):
+    websocket_auth.role = "manager"
+    async with connected_ui() as (ws, state):
+        for channel in ("subscribe_chat", "subscribe_device"):
+            await ws.send_json({"type": channel})
+            assert (await ws.receive_json(timeout=2))["type"] == "error"
+        await ws.send_json({"type": "subscribe_ticket", "ticket_id": "ticket-1"})
+        assert (await ws.receive_json(timeout=2))["type"] == "catchup_done"
+        assert (await ws.receive_json(timeout=2))["type"] == "subscribe_ack"
+        event = {"type": "ticket_event_committed", "ticket_id": "ticket-1", "event_type": "tool_call_result",
+                 "event_id": 45, "payload": {"private": "do not deliver"}}
+        await state.subscription_registry.broadcast_to_ticket("ticket-1", event)
+        assert await ws.receive_json(timeout=2) == {
+            "type": "ticket_event_committed", "ticket_id": "ticket-1", "event_id": 45, "event_type": "ticket_updated",
+        }
+        websocket_auth.hidden = True
+        await state.subscription_registry.broadcast_to_ticket("ticket-1", event)
+        assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
         assert "ticket-1" not in state.subscription_registry.ticket_subscribers
 
 

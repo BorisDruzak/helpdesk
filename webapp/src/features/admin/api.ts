@@ -436,6 +436,9 @@ export type AdminRegistrationTimelineItem = {
 export type AdminPasswordResetRequest = {
   request_id: string;
   login: string;
+  target_login?: string | null;
+  person_id?: string | null;
+  manual_match_allowed?: boolean;
   status: string;
   requested_at: string | null;
   completed_at: string | null;
@@ -714,11 +717,14 @@ export async function fetchAdminDeviceRegistrationTimeline(deviceId: string): Pr
   return readSuccessResponse(response, "Не удалось загрузить историю регистрации");
 }
 
-export async function fetchAdminPasswordResetRequests(status?: string): Promise<{ items: AdminPasswordResetRequest[] }> {
+export async function fetchAdminPasswordResetRequests(status?: string, scope?: { person_id?: string; user_login?: string; request_id?: string }): Promise<{ items: AdminPasswordResetRequest[] }> {
   const params = new URLSearchParams();
   if (status) {
     params.set("status", status);
   }
+  if (scope?.person_id) params.set("person_id", scope.person_id);
+  if (scope?.user_login) params.set("user_login", scope.user_login);
+  if (scope?.request_id) params.set("request_id", scope.request_id);
   const response = await fetch(`/api/web/admin/registry/password-reset-requests${params.toString() ? `?${params}` : ""}`, {
     credentials: "same-origin",
   });
@@ -727,7 +733,7 @@ export async function fetchAdminPasswordResetRequests(status?: string): Promise<
 
 export async function completeAdminPasswordResetRequest(
   requestId: string,
-  payload: { password: string; reason: string },
+  payload: { password: string; reason: string; target_login: string; person_id?: string; manual_match?: true },
 ): Promise<AdminPasswordResetRequest> {
   const response = await fetch(`/api/web/admin/registry/password-reset-requests/${encodeURIComponent(requestId)}/complete`, {
     method: "POST",

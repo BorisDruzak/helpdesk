@@ -28,7 +28,7 @@ class RequestScenarioSessionRepo:
         if actor.actor_role not in {"user", "admin"} or not self.owner:
             raise SessionAccessError("FORBIDDEN", 403)
 
-    async def _visible(self, scenario):
+    async def _visible(self, scenario, category_id):
         if scenario.archived or not scenario.enabled:
             raise SessionAccessError("SCENARIO_UNAVAILABLE")
         try:
@@ -37,7 +37,7 @@ class RequestScenarioSessionRepo:
             )
         except ServiceCatalogResolutionError:
             raise SessionAccessError("SCENARIO_UNAVAILABLE") from None
-        category_id, visited = scenario.category_id, set()
+        visited = set()
         while category_id:
             if category_id in visited or len(visited) >= 16:
                 raise SessionAccessError("SCENARIO_UNAVAILABLE")
@@ -93,11 +93,12 @@ class RequestScenarioSessionRepo:
         ).with_for_update().execution_options(populate_existing=True))
         if not scenario:
             raise SessionAccessError("SCENARIO_UNAVAILABLE")
-        await self._visible(scenario)
         version = await self.session.get(RequestStudioScenarioVersion, scenario.published_version_id)
         if not version or version.state != "published" or version.scenario_id != scenario.id:
             raise SessionAccessError("SCENARIO_UNAVAILABLE")
-        runtime = ScenarioRuntime(ScenarioDefinition.model_validate(version.definition))
+        definition = ScenarioDefinition.model_validate(version.definition)
+        await self._visible(scenario, definition.category_id)
+        runtime = ScenarioRuntime(definition)
         entry = next((item for item in runtime.definition.entry_points if item.key == entry_point_key), None)
         if entry_point_key is not None:
             if not entry or not entry.enabled or entry.visibility != "public":
@@ -139,7 +140,8 @@ class RequestScenarioSessionRepo:
             raise SessionAccessError("SESSION_NOT_FOUND")
         version = await self.session.get(RequestStudioScenarioVersion, row.version_id)
         scenario = await self.session.get(RequestStudioScenario, version.scenario_id)
-        await self._visible(scenario)
+        definition = ScenarioDefinition.model_validate(version.definition)
+        await self._visible(scenario, definition.category_id)
         entry = row.results.get("_entry_point")
         if entry:
             from tickets.request_scenario_catalog import category_path_is_public
@@ -151,7 +153,7 @@ class RequestScenarioSessionRepo:
         if row.expires_at <= datetime.now(timezone.utc):
             raise SessionAccessError("SESSION_EXPIRED", 410)
         # A retired version remains pinned; never substitute the active definition.
-        return row, ScenarioRuntime(ScenarioDefinition.model_validate(version.definition))
+        return row, ScenarioRuntime(definition)
 
     async def read(self, identifier):
         row, runtime = await self.load(identifier)
@@ -172,11 +174,11 @@ class RequestScenarioSessionRepo:
             raise ScenarioConflict("Scenario revision changed")
         state = self._state(row)
         source = None
-        if runtime.definition.schema_version == 3:
+        if (runtime.definition.schema_version == 3 or runtime.definition.schema_version == 4 and runtime.definition.processing is not None):
             version = await self.session.get(RequestStudioScenarioVersion, row.version_id)
             source = version.source_snapshot
         data, snapshot = build_scenario_submission(runtime.definition, state, session_id=row.id, version_id=row.version_id,
-            **({"source_snapshot": source} if runtime.definition.schema_version == 3 else {}))
+            **({"source_snapshot": source} if (runtime.definition.schema_version == 3 or runtime.definition.schema_version == 4 and runtime.definition.processing is not None) else {}))
         for key in state.history:
             if runtime.blocks[key].kind == "form_page":
                 checked = deepcopy(state)

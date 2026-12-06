@@ -17,6 +17,7 @@ class PermissionDefinition:
 ROLE_LABELS: dict[str, str] = {
     "admin": "Администратор",
     "support": "Поддержка",
+    "manager": "Руководитель",
     "auditor": "Аудитор",
     "user": "Пользователь",
     "agent": "Агент",
@@ -44,6 +45,20 @@ PERMISSION_CATALOG: tuple[PermissionDefinition, ...] = (
         "Authenticated requester workspace /app/requester.",
         "workspaces",
         "Workspaces",
+    ),
+    PermissionDefinition(
+        "reports.view",
+        "Смотреть отчёты",
+        "Просмотр операционных показателей Helpdesk.",
+        "reports",
+        "Отчёты",
+    ),
+    PermissionDefinition(
+        "service.catalog.author",
+        "Создавать черновики услуг",
+        "Подготовка черновика для Студии услуг.",
+        "services",
+        "Услуги",
     ),
     PermissionDefinition(
         "requester.ticket.view",
@@ -263,6 +278,13 @@ PERMISSION_CATALOG: tuple[PermissionDefinition, ...] = (
         "Тикеты",
     ),
     PermissionDefinition(
+        "ticket.watch",
+        "Следить за заявкой",
+        "Подписка на уведомления по доступной заявке.",
+        "tickets",
+        "Тикеты",
+    ),
+    PermissionDefinition(
         "ticket.comment.public",
         "Писать публичные комментарии",
         "Ответы, которые видит requester.",
@@ -365,12 +387,14 @@ ROLE_DEFAULTS: dict[str, frozenset[str]] = {
     "support": frozenset(
         {
             "workspace.support.view",
+            "reports.view",
             "settings.view",
             "ticket.queue.view",
             "ticket.detail.view",
             "ticket.status.change",
             "ticket.queue.change",
             "ticket.assign",
+            "ticket.watch",
             "ticket.comment.public",
             "ticket.comment.internal",
             "ticket.passport.manage",
@@ -382,6 +406,24 @@ ROLE_DEFAULTS: dict[str, frozenset[str]] = {
             "monitoring.zabbix.view",
             "observer.trace.view",
             "control.server.view",
+        }
+    ),
+    "manager": frozenset(
+        {
+            "workspace.support.view",
+            "service.catalog.author",
+            "reports.view",
+            "settings.view",
+            "settings.manage_queues",
+            "settings.manage_routing",
+            "ticket.queue.view",
+            "ticket.detail.view",
+            "ticket.assign",
+            "ticket.watch",
+            "ticket.status.change",
+            "ticket.queue.change",
+            "ticket.comment.public",
+            "ticket.comment.internal",
         }
     ),
     "auditor": frozenset(

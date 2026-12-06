@@ -563,7 +563,7 @@ def _empty_settings_payload(*, actor_role: str) -> WebSettingsPayload:
     )
 
 
-@require_auth("admin", "support", "auditor")
+@require_auth("admin", "support", "auditor", "manager")
 async def handle_web_settings_payload(request: web.Request) -> web.Response:
     auth_context = request["auth_context"]
     actor_role = str(auth_context.actor_role or "")
@@ -597,7 +597,10 @@ async def handle_web_settings_payload(request: web.Request) -> web.Response:
             for queue in queues:
                 members = await repo.list_queue_members(queue.id)
                 ola_targets = await repo.list_ola_targets(queue.id)
-                open_tickets_count = await repo.count_open_tickets_in_queue(queue.id)
+                if actor_role == "manager":
+                    open_tickets_count = await repo.count_open_tickets_in_queue(queue.id, visible_in_management=True)
+                else:
+                    open_tickets_count = await repo.count_open_tickets_in_queue(queue.id)
                 enabled_routing_rules_count = await repo.count_enabled_rules_targeting_queue(queue.id)
                 queue_items.append(
                     WebSettingsQueueItem(

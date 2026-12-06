@@ -33,6 +33,6 @@ describe("fetchOperationDetail", () => {
     expect(payload.operation.operation_id).toBe("op-1");
     expect(payload.links.device_operations).toBe("/app/admin/registry");
     expect(payload.links.ticket).toBe("/app/tickets/ticket-1");
-    expect(payload.links.observer).toBe("/app/admin/observer?trace_id=trace-1");
+    expect(payload.links.observer).toBe("/app/admin/settings/observer?trace_id=trace-1");
   });
 });

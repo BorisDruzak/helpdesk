@@ -1,3 +1,161 @@
+# 2026-12-03 — Helpdesk administration and management
+
+- The admin homepage shows host measurements and dependency state. Support
+  administration contains users, registration invitations and registries.
+  Services contains Studio, capabilities and scenarios. Settings contains
+  service settings, Tech Panel, the Observer journal and integrations.
+- Active device associations open from the person's card, with an Endpoint
+  Console link for the fleet. Old standalone URLs lead to the users workspace.
+- The Observer journal and the Server Debug MCP read projected traces using
+  shared filters. The ordinary ticket workspace skips the diagnostic
+  projection. Production release `4769fe43` had a healthy projector and recently
+  persisted traces on 3 December. The connected Codex MCP used a separate
+  database. Target selection and reload are documented in
+  [MCP_SERVER_DEBUG.md](docs/MCP_SERVER_DEBUG.md).
+- The management role has read-only visible ticket progress and reports, and
+  can create a service draft. Migration `170` follows SMTP migration `169`.
+  Unavailable report data returns HTTP 503 with `REPORTS_UNAVAILABLE`.
+- Workspace verification and the web build passed. The focused run passed 142
+  server/MCP and 278 frontend tests. Fifteen Playwright scenarios passed on
+  the isolated browser fixture, including responsive admin and management
+  flows. The Observer smoke used stdio to query a seeded trace and span after
+  upgrading an isolated PostgreSQL database from `169` to `170`.
+- DEV-SCANNER was occupied during the SonarQube attempts. This candidate
+  requires the reviewed release procedure for deployment.
+
+# 2026-12-02 — Координата admin and staging recovery
+
+- Restored the existing Helpdesk staging service after its post-validation stop.
+- Extended the Координата visual identity to the admin landing page and navigation.
+- Workspace verification, the production build, 42 frontend tests and four Chromium
+  checks passed. Browser checks cover keyboard navigation and 1366, 1920 and 390 px.
+
+# 2026-11-30 Helpdesk and VK Teams
+
+Goal: sign in to Helpdesk from its VK Teams login button, administer bot
+activity, and file and manage requester tickets in the bot.
+
+Scope: persistent account links, login proofs, bot state, activity and
+delivery; requester scenarios from all supported Studio schema versions;
+existing tickets, requester comments and notifications; admin dashboard.
+
+Decisions: use the work account from an authenticated private Bot API event.
+The bot sends the one-use proof back to that private chat. Helpdesk binds or
+signs in only after server-side validation and explicit browser confirmation.
+Existing corporate authentication requirements govern privileged and SSO-only
+accounts. Scenario sessions, validation, submission and visibility use the
+same services as the requester web app. Storage and logs exclude raw secrets.
+
+Current state: staging and production reported release `003590ff` at the
+initial check. Local implementation includes database migrations 162–166,
+browser and profile entry points, the poller, canonical Studio submission,
+existing requester tickets/replies, notification outbox and admin dashboard.
+Preserve unrelated local edits. Use `Sosn_help_bot` (`1011946761`) for live
+acceptance.
+
+Requester conversation: deliver the public reply written by support in
+Helpdesk, show the active ticket before and after each message, and let the
+requester switch tickets or read earlier messages in the private VK chat.
+Keep the canonical ticket scope and public timeline projection on every action.
+Keep one editable screen per requester link, including search for published
+topics and ticket titles, clickable results, and public updates. The existing
+conversation row stores the provider message ID. Support files are retrieved
+on request in the chat.
+
+Verification: verify one-use and revocation semantics in PostgreSQL, role and
+requester isolation with two accounts, existing and new tickets, supported
+Studio versions, delivery after restart, and admin access. Verify the browser
+and live bot together on the isolated Helpdesk staging environment.
+
+
+# 2026-11-18 Registration search with multiple matches
+
+The registration wizard lists up to five matching employees and asks for a
+more specific name if further results exist. Existing Helpdesk accounts remain
+visible with "Аккаунт уже создан" and cannot be selected. Account hints use
+verified local login aliases; they do not approve inventory ownership.
+Verified with 13 component tests and 11 Chromium scenarios at widths 390,
+1366 and 1920, using fixture responses, plus TypeScript and a production build.
+Seventeen focused API/adapter tests, one isolated PostgreSQL regression and
+workspace verification passed. Live release acceptance remains separate.
+
+# 2026-11-16 Shared employee department catalog
+
+The requester and administrator profile forms use the active Helpdesk
+department catalog. Registry quality reports missing and archived departments
+and links to the employee profile. Historical locations and workplaces stay
+available to existing Registry integrations.
+
+# 2026-11-16 Helpdesk registration search
+
+The first step offers a single search field, a selectable result when exactly
+one employee matches, and manual name fields after an empty result or lookup
+failure. The invitation flow remains available.
+Verified with 12 component tests, nine Chromium tests including widths 390,
+1366 and 1920, and the frontend build. Browser tests used fixture responses.
+Live staging and production deployment are pending.
+
+# 2026-11-12 Unified employee and device inventory
+
+Goal: connect Helpdesk registration and support workflows to verified inventory
+assignments and the existing Endpoint agent lifecycle on staging.
+Scope: web_ovpn employee and asset records, Helpdesk requester and operator
+views, and Windows and ALT Linux install and heartbeat verification.
+Constraints: staging only. Preserve existing registrations, ticket ACL and
+diagnostic consent. Use separate service credentials and the current installers.
+Decisions: ticket inventory reads use the standard queue ACL and the recorded
+requester. The administrator profile loads assignments on demand. Readiness
+comes from the existing capabilities API for the ticket's Endpoint target.
+Current State: invitation, automatic binding and operator inventory changes are
+implemented locally. Staging still serves Helpdesk 8045e4bb and has 131 MiB free.
+Helpdesk account status is implemented locally in both repositories. The read
+contract uses a separate scoped credential and exact inventory employee UUIDs.
+PC cards link to the existing Endpoint binding actions and Windows installer
+console. ALT has an inventory-scoped component-plan entry with a fresh identity
+check at both plan and apply.
+The web_ovpn controller catalog includes the signed ALT 3.2.183 native
+kit as a standalone component. The ALT plan includes a private installation
+ID bound to the asset and controller machine. A replay of the same request
+reuses the ID. The role uses the upstream coordinator and requires the staging
+CA and service drop-in before apply.
+Next Steps: prepare isolated web_ovpn staging, publish the catalog, enforce
+the installation assignment at Endpoint, consume its registration and
+heartbeat evidence in inventory, and validate the Windows and ALT flows.
+Verification: 18 pytest, 20 Vitest and three Chromium scenarios passed. Ticket
+screenshots at 1366 and 1920, user profile at 1366. Webapp build and workspace
+verification passed. Account status passed 15 Helpdesk pytest, eight web_ovpn
+pytest and a local Chromium run. The signed ALT kit and release manifest
+passed detached signature verification. Linux controller and real Ansible
+fixtures passed 236 tests for the scoped plan. The web_ovpn API and panel
+suite passed 39 tests. The approved ALT test VM did not answer SSH, so live
+agent installation and registration remain pending.
+Handoff: docs/HELPDESK_INVENTORY_STAGING.md.
+
+# 2026-11-06 Requester catalog funnel
+
+Goal: continue approved requester improvements and stage verified follow-up.
+Scope: bounded anonymous flow UUID metrics, report and complete catalog audit.
+Constraints: preserve shared checkout/index and existing staging changes; no real
+requests, new dependencies/schema, production changes or Endpoint actions.
+Current State: 199 entrances / 5738 terminal variants / 33600 Back checks pass
+read-only on ab672ef8. Auth/body/rate/privacy and lifecycle tests added.
+Next Steps: freeze task-only delta over current staging; verify, commit, backup,
+canonical guarded deploy and live acceptance. Staging remains available to user.
+Handoff: docs/REQUESTER_CATALOG_METRICS.md. GitNexus unavailable in tool inventory.
+
+# 2026-11-06 Requester catalog unification
+
+Goal: execute approved catalog/search recommendations and deploy immediately to staging.
+Scope: requester catalog/search/forms, bounded ranking and safe publication cleanup.
+Constraints: preserve mixed checkout/index, production and Endpoint; no new dependencies/schema.
+Decisions: group by published offering; retain legacy templates/history and canonical submission.
+Current State: fresh staging baseline2573425f1b85f0e5dd83450e357f0e4d36b5e061/schema156,
+Helpdesk and Endpoint active. GitNexus unavailable; bounded source/test review.
+Next Steps: inventory public catalog/forms, implement regressions/UI/ranking, freeze only task
+paths over fresh staging baseline, backup, canonical guarded install and browser acceptance.
+Verification: previous turn40frontend/46search/3browser passed; new delta pending.
+Handoff: docs/superpowers/plans/2026-11-06-requester-catalog-unification.md.
+
 # 2026-11-06 Unified user administration
 
 Goal: separate Users (profile/account/role/queues) from reference Registries.
@@ -4040,3 +4198,55 @@ Handoff: docs/ACCESS_USERS_ACCEPTANCE_2026-11-05.md and display/cleanup procedur
 - Verified:1072frontend/173files;32browser cases;175focusedPython/1Linux-onlyskip;95DB cases before separate schema-layer setup errors; separate8schema cases pass; final50notificationDB/policy cases pass; workspace/build/inventory/cleanup-profile/diff checks pass. Red-before/green-after identity and frontend regressions recorded. Independent frozen review has no findings.
 - Git-only scope: no deployment or remote service changes; owned local fixtures/PostgreSQL stopped. FullCI/live staging/production signoff not requested. GitNexus unavailable; source/tests reviewed. Machine-local config/temp artifacts remain untracked.
 - Exact commands, migration156/config implications and complete164path snapshot manifest: docs/HELPDESK_GIT_PUBLICATION_2026-11-06.md.
+
+## Unified support ticket — 2026-11-09
+
+- User's nine browser comments: merge ordinary dialogue with queue/next action,
+  service/requester/device context, Russian quality, full SLA/tools/passport inspector.
+- Keep existing mutations and authorization; preserve parallel Studio/catalog changes.
+- Implemented inspector composition, compact action, collapse/risk queue, profile/device
+  merge and deadline-specific history. Verification and staging receipt:
+  `docs/UNIFIED_TICKET_2026_11_09.md` (updated after checks).
+
+### Studio entry-first editor — in progress (2026-11-09)
+
+- User requests catalogue entrances as map roots, metadata/settings in publication, no redundant incoming card for standalone navigation blocks, and simplified toolbar. Preserve schema1–4, existing services/drafts and staging-only release; no migration/runtime change.
+- UI implementation and native1366/1920 regression are being verified over installed90fe32ec; task source baseline and73existing maps/drafts,111versions captured. Exact acceptance and final SHA will be recorded in docs/STUDIO_ENTRY_FIRST_STAGING_ACCEPTANCE_2026_11_09.md.
+
+### Support queue actions — in progress (2026-11-09)
+
+- Integrate compact localized action list/detail into the primary queue with shared search, wrapping filters and compatible advanced-route redirect. Preserve approvals, operations, assignees, services and Studio edits.
+- Verification and staging receipt will be recorded in docs/SUPPORT_QUEUE_ACTIONS_STAGING_ACCEPTANCE_2026_11_09.md.
+
+
+## Studio automatic readiness — 2026-11-09
+
+- User requested removing editor create/save portal and ordering publication settings.
+- Implemented five live readiness points, saved-revision checks, highlight-only action,
+  generic autosave retry and preserved explicit publication consent. Kept map/assessment
+  state across navigation; source-policy repair refreshes without editing the draft.
+- Focused regressions, full Studio checks and1366/1920 browser evidence; immutable
+  staging candidate preserves parallel work. Receipt:
+  `docs/STUDIO_READINESS_STAGING_ACCEPTANCE_2026_11_09.md`.
+
+### Support layout modes — in progress (2026-11-09)
+
+- Three reversible queue modes retain the selected ticket/draft; support navigation previews on hover with an independent pin; SLA inspector uses width-based typography/layout. Existing schemas, operations and other workspaces remain intact.
+- Checks and staging receipt: docs/SUPPORT_LAYOUT_MODES_STAGING_ACCEPTANCE_2026_11_09.md.
+
+### Support queue rows — complete on staging (2026-11-10)
+
+- Support List+Detail: remove top mode selector/action column; whole-row and keyboard preview keep business actions in ticket. Preserve mobile access, draft and services. Verify component/native/browser behavior and staging-only release.
+- Plan and OLA contract explanation: `docs/SUPPORT_QUEUE_ROW_OPEN.md`.
+
+
+## Settings separation — 2026-11-10
+
+Goal: fix audited settings defects, separate personal/service configuration, deploy and verify staging. Plan: docs/SETTINGS_REFACTOR_2026_11_10.md. Preserve unrelated dirty checkout; create task-only immutable candidate over live staging parent. Next: regression RED/GREEN, split components/routes, checks, review, staging/browser.
+
+### Studio OLA blocks
+- 2026-11-10: Add v4 OLA policy attachments, retained-route/terminal precedence, published-rule or manual calendar-minute targets, typed fragments, server simulation/publication and guarded staging enablement. Preserve old schemas, services, drafts and support UI. Focused/backend/frontend/native/browser validation recorded in tmp/studio-ola-block-20261110 and docs/STUDIO_OLA_BLOCKS.md.
+
+# Unified processing deadlines — 2026-11-10
+
+One Russian «Сроки обработки» attachment combines employee and internal support settings independently. Existing SLA/OLA JSON, published services, drafts and user browser tabs are preserved. Plan: `docs/superpowers/plans/2026-11-10-unified-timing.md`. Focused checks:479 backend,445 frontend and4 native browser tests passed. Staging install and live save/reload/compatibility verification pending; production excluded.

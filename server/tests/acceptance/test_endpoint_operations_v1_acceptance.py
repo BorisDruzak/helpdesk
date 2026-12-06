@@ -569,7 +569,10 @@ async def test_real_endpoint_module_catalog_and_parent_acceptance(tmp_path: Path
         try:
             assert isinstance(await narrow.list_device_modules(ref), EndpointForbidden)
             metadata = await adapter.list_primitives()
-            assert len(metadata.items) == 21
+            capability_schemas = {item.capability: item.result_schema_version for item in metadata.items}
+            assert len(metadata.items) == len(capability_schemas) == 23
+            assert capability_schemas["https.head"] == "https_head_result_v1"
+            assert capability_schemas["peripheral.summary"] == "peripheral_summary_result_v1"
             offline = await adapter.list_device_modules(ref)
             assert [(item.version, item.availability) for item in offline.items] == [("1.0.0", "unavailable")]
             await app.state.gateway_connection_registry.register(GatewayConnection(device_id, uuid4(), object(),

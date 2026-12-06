@@ -485,7 +485,7 @@ def _build_alerts_from_metrics(
                 entity_id="devices",
                 summary=f"Найдены env_uuid-дубли hostname: {env_uuid_duplicate_groups} групп.",
                 details={"duplicate_groups": env_uuid_duplicate_groups},
-                link="/app/admin/inventory",
+                link="/app/admin/registry",
             )
         )
     if devices_without_location > 0:
@@ -1519,7 +1519,8 @@ async def handle_tech_diagnostics_bundle(request: web.Request) -> web.Response:
             {"status": "error", "error": "Provide trace_id, ticket_id, operation_id, device_id or q."},
             status=400,
         )
-    include_agent_actions = _parse_bool(request.query.get("include_agent_actions"))
+    stored_only = _parse_bool(request.query.get("stored_only"))
+    include_agent_actions = not stored_only and _parse_bool(request.query.get("include_agent_actions"))
     action_limit = _parse_query_limit(request.query.get("action_limit"), default=80, cap=200)
     trace_limit = _parse_query_limit(request.query.get("trace_limit"), default=20, cap=100)
     primary_detail: Optional[dict[str, Any]] = None
@@ -1532,7 +1533,7 @@ async def handle_tech_diagnostics_bundle(request: web.Request) -> web.Response:
     primary_trace: Optional[dict[str, Any]] = None
 
     async with get_session() as session:
-        service = ObserverOverlayService(session)
+        service = ObserverOverlayService(session, project_on_read=not stored_only)
         related_traces = await service.search_traces(filters, limit=trace_limit)
         primary_trace_id = filters.trace_id or (related_traces[0]["trace_id"] if related_traces else None)
         if primary_trace_id:
@@ -1577,11 +1578,15 @@ async def handle_tech_diagnostics_bundle(request: web.Request) -> web.Response:
             audit_conditions.append(AgentRuntimeAudit.operation_id == operation_id)
         if audit_conditions:
             audit_stmt = audit_stmt.where(or_(*audit_conditions))
-        audit_rows = (
-            await session.execute(audit_stmt.order_by(AgentRuntimeAudit.created_at.desc()).limit(30))
-        ).scalars().all()
-        agent_audit = [_serialize_agent_audit_item(item) for item in audit_rows]
-        await session.commit()
+        if audit_conditions or not stored_only:
+            audit_rows = (
+                await session.execute(audit_stmt.order_by(AgentRuntimeAudit.created_at.desc()).limit(30))
+            ).scalars().all()
+            agent_audit = [_serialize_agent_audit_item(item) for item in audit_rows]
+        if stored_only:
+            await session.rollback()
+        else:
+            await session.commit()
 
     agent_actions: list[dict[str, Any]] = []
     agent_actions_error: Optional[str] = (
@@ -1599,7 +1604,7 @@ async def handle_tech_diagnostics_bundle(request: web.Request) -> web.Response:
         or filters.error_signature
     )
     recent_logs = [_serialize_problem_log(item) for item in list_log_records(levels=["error", "warning"], limit=30, contains=log_filter)]
-    if not recent_logs:
+    if not recent_logs and not stored_only:
         recent_logs = [_serialize_problem_log(item) for item in list_log_records(levels=["error", "warning"], limit=15)]
 
     error_occurrences = primary_detail.get("error_occurrences", []) if primary_detail else []
@@ -1706,10 +1711,14 @@ async def handle_tech_trace_detail(request: web.Request) -> web.Response:
 async def handle_tech_signatures_search(request: web.Request) -> web.Response:
     limit = _parse_query_limit(request.query.get("limit"), default=50, cap=200)
     filters = _trace_filters_from_request(request)
+    stored_only = _parse_bool(request.query.get("stored_only"))
     async with get_session() as session:
-        service = ObserverOverlayService(session)
+        service = ObserverOverlayService(session, project_on_read=not stored_only)
         signatures = await service.search_signatures(filters, limit=limit)
-        await session.commit()
+        if stored_only:
+            await session.rollback()
+        else:
+            await session.commit()
         return web.json_response(
             {
                 "status": "ok",

@@ -25,7 +25,7 @@ REQUESTER_IDENTITY_PERSON_STATUSES = {"active", "self_reported"}
 
 def _normalize_role(actor_role: str | None) -> str:
     role = str(actor_role or "").strip().lower()
-    return role if role in {"admin", "support", "auditor", "user", "agent"} else "user"
+    return role if role in {"admin", "support", "auditor", "user", "manager", "agent"} else "user"
 
 
 def _warning(code: str, message: str, *, source: str = "effective_identity") -> WarningItem:
@@ -66,7 +66,7 @@ class EffectiveIdentityService:
         warnings: list[WarningItem] = []
         identity_source = "registry_identity" if person is not None else "ui_actor"
         if person is None:
-            if role in {"admin", "support", "auditor"}:
+            if role in {"admin", "support", "auditor", "manager"}:
                 warnings.append(
                     _warning(
                         "registry_person_optional_for_privileged_actor",

@@ -7,6 +7,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import yaml
+
 FILES = (
     "endpoint-device-modules-v1.json", "module-capability-catalog-v1.json",
     "endpoint-module-version-view-v1.json", "endpoint-module-operation-create-v1.json",
@@ -46,6 +48,8 @@ def annotation(schema):
     if kind == "string":
         return bounded_type("AwareDatetime" if schema.get("format") == "date-time" else "UUID" if schema.get("format") == "uuid" else "StrictStr", schema)
     if kind == "array":
+        if "prefixItems" in schema:
+            return "tuple[" + ", ".join(annotation(item) for item in schema["prefixItems"]) + "]"
         return f"list[{annotation(schema['items'])}]"
     if kind == "object":
         patterns = schema.get("patternProperties", {})
@@ -57,6 +61,50 @@ def annotation(schema):
             return f"dict[{key}, {annotation(value)}]"
         return f"dict[str, {annotation(schema.get('additionalProperties', {}))}]"
     return bounded_type({"integer": "StrictInt", "number": "StrictFloat", "boolean": "StrictBool", "null": "None"}[kind], schema)
+
+
+DELIVERY_SCHEMA_NAMES = (
+    "EndpointDiagnosticDeliveryV1", "EndpointDiagnosticDeliveryStepV1",
+    "EndpointDiagnosticObservationV1",
+)
+DELIVERY_SCHEMA_DIGEST = "openapi:endpoint_diagnostic_delivery_v1"
+SESSION_SCHEMA_NAMES = (
+    "EndpointDiagnosticSessionV1", "EndpointDiagnosticPresenceV1",
+    "InteractiveDiagnosticObservationV1", "BrowserDiagnosticObservationV1",
+)
+SESSION_SCHEMA_DIGEST = "openapi:endpoint_diagnostic_session_v1"
+
+
+def diagnostic_schemas(provider_root):
+    raw = subprocess.check_output([
+        "git", "-C", str(provider_root), "show", "HEAD:contracts/openapi/endpoint-platform-v1.yaml",
+    ])
+    schemas = yaml.safe_load(raw)["components"]["schemas"]
+
+    def convert(value, allowed):
+        if isinstance(value, list):
+            return [convert(item, allowed) for item in value]
+        if not isinstance(value, dict):
+            return value
+        result = {key: convert(item, allowed) for key, item in value.items()}
+        if "$ref" in result:
+            reference = result["$ref"]
+            prefix = "#/components/schemas/"
+            if not reference.startswith(prefix) or reference[len(prefix):] not in allowed:
+                raise ValueError(f"unapproved diagnostic schema reference: {reference}")
+            result["$ref"] = "#/$defs/" + reference[len(prefix):]
+        return result
+
+    return {
+        digest: {name: convert(schemas[name], names) for name in names}
+        for digest, names in (
+            (DELIVERY_SCHEMA_DIGEST, DELIVERY_SCHEMA_NAMES), (SESSION_SCHEMA_DIGEST, SESSION_SCHEMA_NAMES),
+        )
+    }
+
+
+def diagnostic_schema_digest(schemas):
+    return hashlib.sha256(json.dumps(schemas, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def render(provider_root):
@@ -72,6 +120,11 @@ def render(provider_root):
             definitions[name] = definition
         roots[schema["title"]] = schema
     models = {**definitions, **roots}
+    for digest, diagnostic in diagnostic_schemas(provider_root).items():
+        digests[digest] = diagnostic_schema_digest(diagnostic)
+        if diagnostic.keys() & models.keys():
+            raise ValueError("conflicting diagnostic definition")
+        models.update(diagnostic)
     lines = [
         '"""Generated public-contract DTOs. Regenerate with generate_endpoint_tool_contracts.py."""',
         "from __future__ import annotations", "from typing import Annotated, Literal",

@@ -223,9 +223,13 @@ _OBSERVER_ERROR_STATUSES = {"failed", "timed_out", "error"}
 _OBSERVER_TRACE_STATUS_OPTIONS = [
     AdminFilterOption(value="all", label="Все статусы"),
     AdminFilterOption(value="running", label="В работе"),
-    AdminFilterOption(value="failed", label="С ошибкой"),
-    AdminFilterOption(value="succeeded", label="Успешно"),
+    AdminFilterOption(value="failed", label="Не выполнено"),
+    AdminFilterOption(value="error", label="Ошибка"),
+    AdminFilterOption(value="warning", label="Предупреждение"),
+    AdminFilterOption(value="succeeded", label="Выполнено"),
+    AdminFilterOption(value="ok", label="Норма"),
     AdminFilterOption(value="timed_out", label="Таймаут"),
+    AdminFilterOption(value="canceled", label="Отменено"),
 ]
 _OBSERVER_TRACE_ROOT_KIND_OPTIONS = [
     AdminFilterOption(value="all", label="Все потоки"),
@@ -615,7 +619,7 @@ def _compact_query_value(value: str | None) -> str | None:
 
 def _normalize_observer_status_filter(value: str | None) -> str:
     normalized = str(value or "").strip().lower()
-    if normalized in {"running", "failed", "succeeded", "timed_out"}:
+    if any(option.value == normalized for option in _OBSERVER_TRACE_STATUS_OPTIONS):
         return normalized
     return "all"
 
@@ -905,7 +909,7 @@ def _observer_next_actions(*, error_code: str | None, device: Device | None) -> 
     normalized = str(error_code or "").strip().upper()
     if normalized == "AGENT_NOT_CONNECTED":
         actions = ["Проверить подключение агента"]
-        actions.append("Открыть устройство в inventory")
+        actions.append("Открыть Endpoint Console")
         return actions
     if normalized == "TIMEOUT":
         return ["Проверить нагрузку агента и повторить запуск", "Открыть trace agent actions"]
@@ -1457,9 +1461,10 @@ async def _build_admin_observer_quick_payload(
 ) -> AdminObserverQuickPayload:
     runtime = _observer_runtime_summary_from_app(request)
 
+    stored_only = _truthy_query_flag(request.query.get("stored_only"))
     try:
         async with get_session() as session:
-            service = ObserverOverlayService(session)
+            service = ObserverOverlayService(session, project_on_read=not stored_only)
             raw_payload = await service.get_quick_diagnosis(
                 TraceOverlayFilters(lookback_hours=lookback_hours, device_id=device_id),
                 hot_limit=5,
@@ -1471,7 +1476,10 @@ async def _build_admin_observer_quick_payload(
                 session,
                 [item for item in raw_payload.get("hot_traces") or [] if isinstance(item, dict)],
             )
-            await session.commit()
+            if stored_only:
+                await session.rollback()
+            else:
+                await session.commit()
     except Exception as exc:
         logger.warning(
             "[web_admin_observer_quick] returning empty payload for "
@@ -1563,70 +1571,6 @@ def _build_observer_trace_filters(
     )
 
 
-def _empty_admin_observer_traces_payload(
-    *,
-    device_id: str | None,
-    lookback_hours: int,
-    status_filter: str,
-    root_kind_filter: str,
-    limit: int,
-    query: str | None = None,
-    trace_id: str | None = None,
-    ticket_id: str | None = None,
-    operation_id: str | None = None,
-    tool_name: str | None = None,
-    module_name: str | None = None,
-    error_signature: str | None = None,
-    min_duration_ms: int | None = None,
-    playbook_run_id: int | None = None,
-    step_run_id: int | None = None,
-    route: str | None = None,
-    source: str | None = None,
-    person_id: str | None = None,
-    error_code: str | None = None,
-    event_type: str | None = None,
-) -> AdminObserverTracesPayload:
-    return AdminObserverTracesPayload(
-        query=AdminObserverTracesQuery(
-            device_id=device_id,
-            lookback_hours=lookback_hours,
-            status_filter=status_filter,
-            root_kind_filter=root_kind_filter,
-            limit=limit,
-            query=query,
-            trace_id=trace_id,
-            ticket_id=ticket_id,
-            operation_id=operation_id,
-            tool_name=tool_name,
-            module_name=module_name,
-            error_signature=error_signature,
-            min_duration_ms=min_duration_ms,
-            playbook_run_id=playbook_run_id,
-            step_run_id=step_run_id,
-            route=route,
-            source=source,
-            person_id=person_id,
-            error_code=error_code,
-            event_type=event_type,
-        ),
-        summary=AdminObserverTracesSummary(
-            visible_count=0,
-            active_count=0,
-            error_count=0,
-            selected_trace_id=None,
-        ),
-        filters=AdminObserverTracesFilters(
-            status_options=_OBSERVER_TRACE_STATUS_OPTIONS,
-            root_kind_options=_OBSERVER_TRACE_ROOT_KIND_OPTIONS,
-        ),
-        traces=[],
-        links=AdminObserverTracesLinks(
-            detail_endpoint_template=_OBSERVER_TRACE_DETAIL_TEMPLATE,
-            runtime_endpoint=_OBSERVER_RUNTIME_ENDPOINT,
-        ),
-    )
-
-
 async def _build_admin_observer_traces_payload(
     *,
     request: web.Request,
@@ -1672,43 +1616,18 @@ async def _build_admin_observer_traces_payload(
         error_code=error_code,
         event_type=event_type,
     )
-    try:
-        async with get_session() as session:
-            service = ObserverOverlayService(session)
-            raw_traces = await service.search_traces(filters, limit=limit)
-            raw_traces = await _enrich_admin_observer_trace_items(
-                session,
-                [item for item in raw_traces if isinstance(item, dict)],
-            )
+    stored_only = _truthy_query_flag(request.query.get("stored_only"))
+    async with get_session() as session:
+        service = ObserverOverlayService(session, project_on_read=not stored_only)
+        raw_traces = await service.search_traces(filters, limit=limit)
+        raw_traces = await _enrich_admin_observer_trace_items(
+            session,
+            [item for item in raw_traces if isinstance(item, dict)],
+        )
+        if stored_only:
+            await session.rollback()
+        else:
             await session.commit()
-    except Exception as exc:
-        logger.warning(
-            "[web_admin_observer_traces] returning empty payload for "
-            f"device_id={device_id}, lookback_hours={lookback_hours}, "
-            f"status_filter={status_filter}, root_kind_filter={root_kind_filter}: {exc}"
-        )
-        return _empty_admin_observer_traces_payload(
-            device_id=device_id,
-            lookback_hours=lookback_hours,
-            status_filter=status_filter,
-            root_kind_filter=root_kind_filter,
-            limit=limit,
-            query=query,
-            trace_id=trace_id,
-            ticket_id=ticket_id,
-            operation_id=operation_id,
-            tool_name=tool_name,
-            module_name=module_name,
-            error_signature=error_signature,
-            min_duration_ms=min_duration_ms,
-            playbook_run_id=playbook_run_id,
-            step_run_id=step_run_id,
-            route=route,
-            source=source,
-            person_id=person_id,
-            error_code=error_code,
-            event_type=event_type,
-        )
 
     traces = [
         _map_admin_observer_trace_item(item)
@@ -1767,9 +1686,10 @@ async def _build_admin_observer_trace_detail_payload(
     request: web.Request,
     trace_id: str,
 ) -> AdminObserverTraceDetailPayload:
+    stored_only = _truthy_query_flag(request.query.get("stored_only"))
     try:
         async with get_session() as session:
-            service = ObserverOverlayService(session)
+            service = ObserverOverlayService(session, project_on_read=not stored_only)
             raw_detail = await service.get_trace_detail(trace_id)
             if raw_detail is None:
                 await session.rollback()
@@ -1782,12 +1702,14 @@ async def _build_admin_observer_trace_detail_payload(
                 trace_payload=raw_detail["trace"],
                 raw_detail=raw_detail,
             )
-            await session.commit()
+            if stored_only:
+                await session.rollback()
+            else:
+                await session.commit()
     except LookupError:
         raise
     except Exception as exc:
-        logger.error(f"[web_admin_observer_trace_detail] Failed to load trace_id={trace_id}: {exc}")
-        logger.exception(exc)
+        logger.warning("[web_admin_observer_trace_detail] unavailable ({})", type(exc).__name__)
         raise
 
     trace_payload = raw_detail.get("trace") if isinstance(raw_detail.get("trace"), dict) else {}
@@ -2618,6 +2540,7 @@ async def _build_admin_playbooks_payload(state: object | None = None) -> AdminPl
         for capability in await CapabilityRegistry(
             state=state,
             endpoint_cutover_only=True,
+            include_playbook_connectors=True,
         ).list_capabilities(device_id=None):
             entry = normalize_capability_catalog_entry(capability, source=capability.source or "diagnostic_capability")
             capability_id = str(entry.get("capability_id") or entry.get("tool") or "")
@@ -2887,29 +2810,40 @@ async def handle_web_admin_observer_traces(request: web.Request):
     person_id = _compact_query_value(request.query.get("person_id"))
     error_code = _compact_query_value(request.query.get("error_code"))
     event_type = _compact_query_value(request.query.get("event_type"))
-    payload = await _build_admin_observer_traces_payload(
-        request=request,
-        device_id=device_id,
-        lookback_hours=lookback_hours,
-        status_filter=status_filter,
-        root_kind_filter=root_kind_filter,
-        limit=limit,
-        query=query,
-        trace_id=trace_id,
-        ticket_id=ticket_id,
-        operation_id=operation_id,
-        tool_name=tool_name,
-        module_name=module_name,
-        error_signature=error_signature,
-        min_duration_ms=min_duration_ms,
-        playbook_run_id=playbook_run_id,
-        step_run_id=step_run_id,
-        route=route,
-        source=source,
-        person_id=person_id,
-        error_code=error_code,
-        event_type=event_type,
-    )
+    try:
+        payload = await _build_admin_observer_traces_payload(
+            request=request,
+            device_id=device_id,
+            lookback_hours=lookback_hours,
+            status_filter=status_filter,
+            root_kind_filter=root_kind_filter,
+            limit=limit,
+            query=query,
+            trace_id=trace_id,
+            ticket_id=ticket_id,
+            operation_id=operation_id,
+            tool_name=tool_name,
+            module_name=module_name,
+            error_signature=error_signature,
+            min_duration_ms=min_duration_ms,
+            playbook_run_id=playbook_run_id,
+            step_run_id=step_run_id,
+            route=route,
+            source=source,
+            person_id=person_id,
+            error_code=error_code,
+            event_type=event_type,
+        )
+    except Exception as exc:
+        logger.warning("[web_admin_observer_traces] unavailable ({})", type(exc).__name__)
+        return web.json_response(
+            {
+                "status": "error",
+                "error": "Журнал Observer временно недоступен",
+                "error_code": "OBSERVER_TRACES_UNAVAILABLE",
+            },
+            status=503,
+        )
     return json_model_response(SuccessResponse[AdminObserverTracesPayload](data=payload))
 
 

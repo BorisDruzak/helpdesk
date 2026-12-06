@@ -79,32 +79,18 @@ kept distinct. The first six deterministic active bindings are returned with
 an explicit truncation flag; no historical presence or inventory table is read.
 Canonical business edits remain in Registry preview/apply/audit flows.
 
-## Browser devices workspace
+## Device associations in the browser
 
-`/app/admin/inventory` is the Devices fleet view. It uses one paginated BFF
-read; page-level metrics/search/status/department filters are explicitly scoped
-to that page. Unmapped Endpoint devices remain visible. Links contain the exact
-Endpoint UUID. Loading and provider failure do not produce false offline counts.
-Successful device rows and the status filter use only ONLINE/OFFLINE, matching
-Endpoint's boolean `device.online`. UNKNOWN is a page-level degraded state on
-provider failure, including a failed refresh of previously loaded data; no
-UNKNOWN row filter or fixed UNKNOWN=0 metric is offered.
+The Helpdesk administrator opens «Пользователи» → the person's card →
+«Устройства». The list and the detail show active Registry associations for
+the selected person. An unassigned or revoked device ID cannot open a card in
+that person's context. The former fleet and device URLs lead to «Пользователи».
+Endpoint Console owns the fleet, technical inventory and collection history.
 
-`/app/admin/device?device=UUID` reads that exact device only; invalid/missing or
-unknown UUID never selects the first fleet item or rewrites the URL. Tabs appear
-only for actual safe observations: overview, system, network, baseline software,
-health, session, supported history and Registry. Observed Endpoint login and
-Registry person relationships are kept distinct. No Agent version, printers,
-daily presence or module data is invented.
-
-`endpoint-context-api.ts` is the same-origin client; `endpoint-context-types.ts`
-mirrors bounded safe BFF DTOs. Read requests consume React Query AbortSignal.
-Collection refresh is visible above profile content, allows at most five safe
-profiles, sends no service token or provider idempotency key from the browser,
-and preserves partial/failed requests. Polling is bounded to two minutes per
-collection, stops at completed/failed/expired or read failure, and can be retried
-explicitly. Completed rereads exact context, fleet and history. Historical diffs
-are reset whenever the selected snapshot pair changes.
+Helpdesk retains its bounded Endpoint context BFF and the ticket workspace's
+read-only context. The workspace shows the Endpoint presence signal when
+available and explicitly distinguishes an unknown signal from an offline one.
+Registry edits use the canonical assignment workflows in «Реестры».
 
 Legacy device workspace/panel and browser API methods for connections, tokens,
 local inventory collection/bindings/policy/export, local archive and cleanup

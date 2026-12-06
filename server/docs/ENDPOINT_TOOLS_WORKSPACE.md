@@ -27,7 +27,9 @@ history/detail and six-step collection routes under
 ticket/queue access and permissions apply, with read access for auditors and
 execution for support/admin. Cookie mutations retain the shared same-origin CSRF
 middleware. Responses are no-store and bounded to 1 MiB. Provider auth failures
-are 502 errors, preserving the human session. The default-off
+are 502 errors, preserving the human session. Endpoint and upstream proxy 5xx
+responses produce Endpoint unavailability. Helpdesk can still read results and
+delivery snapshots already stored with the ticket. The default-off
 `ENDPOINT_TOOLS_WORKSPACE_ENABLED` controls admission, never worker resumption.
 Catalog primitives cache for 60 seconds and exact-device pages for 5 seconds;
 mutations bypass both caches and validate the exact published version afresh.
@@ -49,12 +51,24 @@ status. Neither evidence nor passports depend on Endpoint's result retention.
 The support bootstrap advertises `endpoint_tools_workspace` only when enabled.
 `webapp/src/features/endpoint-tools` replaces the diagnostic panel composition
 for that feature. Its forms consume server-derived input controls; readonly
-result types are generated from the accepted public operation schema, including
-the closed 21-primitive result union. Unsupported controls are disabled. A named
+result types are generated from the accepted public operation schema. The catalog
+includes `https.head` and `peripheral.summary` when the provider offers them.
+The HTTPS and display checks use fixed recipe values. The HTTPS target is an
+absolute DNS hostname and the timeout is 100–5000 ms. Helpdesk accepts fixed
+`audio`, `camera`, `display`, `imaging`, and `usb` kinds for `peripheral.summary`.
+The service-path recipe uses a fixed destination key from the published recipe.
+Its result shows DNS, route, TCP, TLS and HTTP observations in order. Other
+published workstation checks show resource samples, printer queue counts and
+structured event metadata when the selected PC supports them.
+HTTPS results show certificate verification and the HTTP status. Display results
+show detected devices and reported Windows device problems. Unsupported controls
+are disabled. A named
 container switches parameters/result to two columns at640px. Query identity
 includes account, ticket, device, exact module/version and selected run; older
 responses cannot replace a newer selection. Results display their own collection
-time and request parameters. Browser intent keys survive an uncertain response
+time and request parameters. A retained delivery snapshot shows the run and
+command identifiers, timestamps and stage outcomes even after the result expires.
+Browser intent keys survive an uncertain response
 and must be saved before dispatch; storage failure prevents the launch.
 
 The general collection shows six independent child statuses and a partial outcome

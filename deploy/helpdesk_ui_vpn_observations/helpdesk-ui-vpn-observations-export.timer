@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the scoped UI_VPN observation snapshot
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

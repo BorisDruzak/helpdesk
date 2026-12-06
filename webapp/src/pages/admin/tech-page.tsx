@@ -23,6 +23,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { PageHeading } from "../../components/ui/page-heading";
 import { StatTile } from "../../components/ui/stat-tile";
 import { Tabs } from "../../components/ui/tabs";
+import { ENDPOINT_CONSOLE_URL } from "../../features/admin/endpoint-console";
 import {
   fetchTechPanelV2Snapshot,
   locateTechQuery,
@@ -384,8 +385,8 @@ function OverviewTab({ snapshot }: { snapshot: TechPanelV2Snapshot }) {
         </CardHeader>
         <CardContent className="grid gap-3">
           <SafeLink href={snapshot.links.observer}>Открыть Observer</SafeLink>
-          <SafeLink href={snapshot.links.inventory}>Открыть inventory</SafeLink>
-          <SafeLink href={snapshot.links.device_operations}>Открыть Device Operations</SafeLink>
+          <SafeLink href={snapshot.links.inventory}>Карточки пользователей</SafeLink>
+          <SafeLink href={ENDPOINT_CONSOLE_URL}>Endpoint Console</SafeLink>
           <SafeLink href={snapshot.links.command_center}>Открыть command center</SafeLink>
           <SafeLink href={snapshot.links.approval_center}>Открыть approvals</SafeLink>
           <SafeLink href={snapshot.links.logs}>Открыть логи</SafeLink>
@@ -510,7 +511,7 @@ function AgentsTab({ snapshot }: { snapshot: TechPanelV2Snapshot }) {
       <StatTile label="retired" value={valueText(devices.retired)} helper="Выведены из эксплуатации" />
       <StatTile label="на странице" value={valueText(devices.total)} helper={devices.has_more ? "Есть следующая страница" : ""} />
     </div>
-    <SafeLink href="/app/admin/inventory">Открыть устройства</SafeLink>
+    <SafeLink href={ENDPOINT_CONSOLE_URL}>Endpoint Console</SafeLink>
   </div>;
 }
 
@@ -701,7 +702,7 @@ export function AdminTechPage() {
             {snapshot ? (
               <>
                 <SafeLink href={snapshot.links.observer}>Открыть Observer</SafeLink>
-                <SafeLink href={snapshot.links.device_operations}>Открыть Device Operations</SafeLink>
+                <SafeLink href={ENDPOINT_CONSOLE_URL}>Endpoint Console</SafeLink>
                 <SafeLink href={snapshot.links.logs}>Открыть логи</SafeLink>
               </>
             ) : null}

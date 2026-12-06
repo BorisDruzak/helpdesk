@@ -65,6 +65,7 @@ export type SupportQueuePayload = {
     first_response_at?: string | null;
     first_response_due_at?: string | null;
     resolution_due_at?: string | null;
+    sla_timer?: SupportTicketSlaOlaTimerPayload | null;
     status_reason?: string | null;
     priority?: string | null;
     priority_class?: string | null;
@@ -327,7 +328,7 @@ export type SupportTicketDetailPayload = {
       value: string;
     }>;
   } | null;
-  observer: {
+  observer?: {
     ticket_summary_endpoint: string;
     summary: {
       ticket_id: string;
@@ -423,7 +424,7 @@ export type SupportTicketDetailPayload = {
       created_at?: string | null;
       trace_url?: string | null;
     }>;
-  };
+  } | null;
   timeline: Array<{
     message_id: string | null;
     event_id: number | null;

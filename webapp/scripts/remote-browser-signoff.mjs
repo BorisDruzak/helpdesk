@@ -18,10 +18,10 @@ const DEFAULT_PASSWORD = process.env.PC_CLIENT_UI_PASSWORD ?? "admin123";
 const DEFAULT_OUT_DIR = path.resolve("..", "artifacts", "browser_checks", "live-webapp-signoff");
 const DEFAULT_EXPECT_ROUTE_MODE = "webapp";
 
-const LOGIN_HEADING = "Вход в рабочие места";
+const LOGIN_HEADING = "Вход в систему";
 const ADMIN_HEADING = "Центр администрирования";
 const SUPPORT_HEADING = "Центр действий";
-const RUSSIAN_TITLE = "pc_client — рабочие места";
+const RUSSIAN_TITLE = "КООРДИНАТА — служба поддержки";
 
 const ADMIN_REQUIRED_TEXT = [
   "Устройства и агенты",

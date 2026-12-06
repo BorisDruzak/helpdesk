@@ -15,7 +15,6 @@ import {
   bulkAssignAdminRegistryDeviceLocation,
   bulkAssignAdminRegistryPeopleDepartment,
   disableAdminRegistryUiUser,
-  fetchAdminPasswordResetRequests,
   fetchAdminRegistry,
   fetchAdminRegistryAudienceGroupMembers,
   fetchAdminRegistryAudienceGroups,
@@ -38,9 +37,10 @@ import { registryTabs, personTabs } from "./registry-workspace-tabs";
 
 export type RegistryWorkspaceProps = {
   personMode?: boolean;
+  embedded?: boolean;
   personId?: string | null;
   initialTab?: string | null;
-  onOpenPerson?: (personId: string) => void;
+  onOpenPerson?: (personId: string, section?: "profile") => void;
   onOpenAccount?: (login: string) => void;
 };
 
@@ -52,7 +52,7 @@ function registryActionErrorMessage(error: unknown, fallback: string): string {
   return message;
 }
 
-export function useRegistryWorkspace({ personMode = false, initialTab, onOpenPerson, onOpenAccount }: RegistryWorkspaceProps) {
+export function useRegistryWorkspace({ personMode = false, embedded = false, initialTab, onOpenPerson, onOpenAccount }: RegistryWorkspaceProps) {
   const visibleTabs = personMode ? personTabs : registryTabs;
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
@@ -77,13 +77,6 @@ export function useRegistryWorkspace({ personMode = false, initialTab, onOpenPer
   const registryQuery = useQuery({
     queryKey: ["admin-registry"],
     queryFn: fetchAdminRegistry,
-    retry: false,
-    refetchInterval: 15_000,
-  });
-  const passwordResetRequestsQuery = useQuery({
-    queryKey: ["admin-registry-password-reset-requests"],
-    enabled: personMode && tab === "password_reset",
-    queryFn: () => fetchAdminPasswordResetRequests("pending"),
     retry: false,
     refetchInterval: 15_000,
   });
@@ -158,7 +151,6 @@ export function useRegistryWorkspace({ personMode = false, initialTab, onOpenPer
     () => (registry ? filterRegistryPayload(registry, query) : null),
     [query, registry]
   );
-  const pendingPasswordResetRequests = passwordResetRequestsQuery.data?.items ?? registry?.password_reset_requests ?? [];
   const audienceGroups = audienceGroupsQuery.data?.groups ?? [];
   const audienceMembers = audienceMembersQuery.data?.members ?? [];
 
@@ -187,7 +179,7 @@ export function useRegistryWorkspace({ personMode = false, initialTab, onOpenPer
   };
   const selectedBulkCount =
     tab === "devices" ? selectedDeviceIds.length :
-    tab === "people" ? selectedPersonIds.length :
+    tab === "people" && !embedded ? selectedPersonIds.length :
     0;
   const bulkActions: RegistryBulkAction[] = useMemo(() => {
     if (tab === "devices") {
@@ -196,11 +188,11 @@ export function useRegistryWorkspace({ personMode = false, initialTab, onOpenPer
         { key: "devices.assign_department", label: "Назначить подразделение" },
       ];
     }
-    if (tab === "people") {
+    if (tab === "people" && !embedded) {
       return [{ key: "people.assign_department", label: "Назначить подразделение" }];
     }
     return [];
-  }, [tab]);
+  }, [embedded, tab]);
   const clearCurrentBulkSelection = () => {
     if (tab === "devices") {
       setSelectedDeviceIds([]);
@@ -254,6 +246,10 @@ export function useRegistryWorkspace({ personMode = false, initialTab, onOpenPer
   };
 
   const handleFixIssue = (issue: AdminRegistryPayload["data_quality"][number]) => {
+    if (["person_missing_department", "person_archived_department"].includes(issue.kind) && issue.person_id && onOpenPerson) {
+      onOpenPerson(issue.person_id, "profile");
+      return;
+    }
     if (!personMode && issue.kind === "ui_user_unlinked_registry_person" && onOpenAccount) {
       onOpenAccount(issue.object_id);
       return;
@@ -341,7 +337,7 @@ export function useRegistryWorkspace({ personMode = false, initialTab, onOpenPer
     actionError, selectedDeviceIds, setSelectedDeviceIds, selectedPersonIds, setSelectedPersonIds,
     bulkResult, setBulkResult, selectedAudienceGroupId, setSelectedAudienceGroupId, audiencePreview,
     setAudiencePreview, registryQuery, accessSummaryQuery, mutation, bulkMutation,
-    importMutation, registry, visibleRegistry, pendingPasswordResetRequests, audienceGroups,
+    importMutation, registry, visibleRegistry, audienceGroups,
     audienceMembers, toggleSelected, toggleVisibleSelected, selectedBulkCount, bulkActions,
     clearCurrentBulkSelection, handleBulkAction, applyBulkAction, runWithReason, selectRecord,
     handleFixIssue, bindPersonToKnownDevice, linkUiUserToPerson, disableUiUser, archivePerson,

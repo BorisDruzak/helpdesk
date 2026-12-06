@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from typing import Any
 
 from sqlalchemy import select
@@ -55,6 +56,16 @@ def _resolution_confirmation_pending(ticket: Any) -> bool:
     if "resolution_confirmation_pending" in custom_fields:
         return bool(custom_fields.get("resolution_confirmation_pending"))
     return False
+
+
+def requester_resolution_version(ticket: Any) -> str | None:
+    """Identify the pending resolution represented by a chat button."""
+    if ticket.status != "resolved" or not _resolution_confirmation_pending(ticket):
+        return None
+    state = _custom_fields(ticket).get("resolution_confirmation")
+    request_id = state.get("request_id") if isinstance(state, dict) else None
+    version = f"{request_id}:{ticket.resolved_at}:{ticket.reopen_count}"
+    return sha256(version.encode()).hexdigest()[:16]
 
 
 def _policy_enabled(policy: dict[str, Any], key: str, default: bool = True) -> bool:

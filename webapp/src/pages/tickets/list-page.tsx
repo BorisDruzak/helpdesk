@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, useIsFetching } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Archive,
@@ -98,6 +98,7 @@ import {
 import {
   mapSupportTimelineEntries,
   mapSupportWorkspaceViewModel,
+  mapWorkspaceTimeline,
 } from "../../features/queues/support-workspace-mappers";
 import { operationActionReasonSentence } from "../../features/queues/support-workspace-labels";
 import { getSharedWebRealtimeClient } from "../../shared/realtime/client";
@@ -105,7 +106,6 @@ import type {
   SupportWorkspacePassport,
   SupportWorkspaceClosurePlan,
   SupportWorkspaceOperationSummary,
-  SupportWorkspaceObserverDiagnostic,
   SupportWorkspaceTimer,
   SupportWorkspaceTimelineKind,
   SupportWorkspaceToolItem,
@@ -133,7 +133,12 @@ import {
   type WorkspaceRightTab,
 } from "./workspace-types";
 import { getTicketsWorkspaceUrlState } from "./url-state";
+import { SupportCommandCenterPage } from "../support/command-center-page";
+import type { SupportQueueDisplayMode } from "./components/support-queue-modes";
 import { SimpleSupportQueue, type SimpleQueueFilter } from "./components/simple-support-queue";
+import { TicketRequestContext } from "./components/ticket-request-context";
+import { TicketRequesterContext } from "./components/ticket-requester-context";
+import { qualityLabel } from "../../features/quality/labels";
 import { SimpleSupportTicket } from "./components/simple-support-ticket";
 import { SimpleSupportConversation } from "./components/simple-support-conversation";
 import { useChatUploads } from "../../components/use-chat-uploads";
@@ -144,6 +149,10 @@ const SUPPORT_QUEUE_REFRESH_MS = 15_000;
 const SUPPORT_OPERATION_REFRESH_MS = 2_500;
 const SUPPORT_SELECTED_TICKET_FALLBACK_REFRESH_MS = 15_000;
 const LIVE_OPERATION_STATUSES = new Set(["accepted", "queued", "running", "sent", "in_progress", "waiting_consent"]);
+const problemStatusLabels: Record<string, string> = {
+  new: "Новая", open: "Открыта", investigating: "Исследуется", known_error: "Известная ошибка",
+  workaround_available: "Есть обходное решение", resolved: "Решена", closed: "Закрыта", canceled: "Отменена",
+};
 
 type ComposerMode = "public" | "internal";
 type SidebarTab = WorkspaceRightTab;
@@ -187,6 +196,7 @@ type OperatorActionDraft = {
   priority: "P0" | "P1" | "P2" | "P3";
   reason: string;
   comment: string;
+  requesterMessage?: string;
 };
 
 type ResolutionCloseDraft = {
@@ -1020,28 +1030,6 @@ function OperationSummaryCard({
             Детали операции
           </a>
         ) : null}
-        {operation.traceUrl ? (
-          <a
-            className="rounded-md border border-blue-300/20 bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-100 hover:bg-blue-500/20"
-            href={operation.traceUrl}
-            rel="noreferrer"
-            target="_blank"
-            title={`${operation.traceRelationLabel}: открыть трассу в observer`}
-          >
-            {operation.traceRelationLabel}
-          </a>
-        ) : null}
-        {operation.rootTraceUrl && operation.traceUrl !== operation.rootTraceUrl ? (
-          <a
-            className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-semibold text-slate-200 hover:text-white"
-            href={operation.rootTraceUrl}
-            rel="noreferrer"
-            target="_blank"
-            title="Открыть root trace тикета"
-          >
-            Root trace
-          </a>
-        ) : null}
         {operation.canCancel ? (
           <button
             className="rounded-md border border-red-300/25 bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-100 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1088,154 +1076,12 @@ function OperationSummaryCard({
   );
 }
 
-function ObserverDiagnosticCard({
-  isLightTheme,
-  observer,
-}: {
-  isLightTheme: boolean;
-  observer: SupportWorkspaceObserverDiagnostic;
-}) {
-  const hasTrace = Boolean(observer.rootTraceId);
-  const primaryTraceUrl = observer.rootTraceUrl ?? observer.relatedTraces[0]?.traceUrl ?? null;
-  const traceRows = observer.errorTraces.length ? observer.errorTraces : observer.activeTraces.length ? observer.activeTraces : observer.relatedTraces.slice(0, 2);
-  const shellClass = isLightTheme ? "border border-slate-200 bg-white text-slate-950 shadow-sm" : "border border-white/10 bg-[#111f33]";
-  const mutedTextClass = isLightTheme ? "text-slate-600" : "text-slate-400";
-  const subtlePanelClass = isLightTheme ? "border border-slate-200 bg-slate-50" : "border border-white/10 bg-white/[0.03]";
-
-  return (
-    <section className={`rounded-xl p-4 ${shellClass}`} data-testid="observer-diagnostic-card">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Observer</p>
-          <p className={`mt-1 font-semibold ${isLightTheme ? "text-slate-950" : "text-white"}`}>Диагностика тикета</p>
-        </div>
-        <span className={`shrink-0 rounded-md border px-2 py-1 text-xs font-semibold ${toneClasses(observer.healthTone)}`}>
-          {observer.healthLabel}
-        </span>
-      </div>
-
-      <div className="mt-4 grid grid-cols-4 gap-2">
-        {[
-          ["Трассы", observer.traceCount],
-          ["Активн.", observer.activeTraceCount],
-          ["Ошибки", observer.errorTraceCount],
-          ["Сигн.", observer.signatureCount],
-        ].map(([label, value]) => (
-          <div className={`rounded-lg px-2 py-2 text-center ${subtlePanelClass}`} key={String(label)}>
-            <p className="text-[11px] text-slate-500">{label}</p>
-            <p className={`mt-1 text-sm font-semibold ${isLightTheme ? "text-slate-950" : "text-white"}`}>{value}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className={`mt-3 rounded-lg px-3 py-2 ${subtlePanelClass}`}>
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Root trace</p>
-            <p className={`mt-1 break-all text-sm font-semibold ${isLightTheme ? "text-slate-950" : "text-white"}`}>{observer.rootTraceCompactId}</p>
-            <p className={`mt-1 text-xs ${mutedTextClass}`}>
-              {observer.rootKind} · {observer.rootTraceStatusLabel} · {observer.latestTraceLabel}
-            </p>
-          </div>
-          {primaryTraceUrl ? (
-            <a
-              className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-semibold ${
-                isLightTheme ? "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100" : "border-blue-300/30 bg-blue-500/15 text-blue-100 hover:bg-blue-500/25"
-              }`}
-              href={primaryTraceUrl}
-              rel="noreferrer"
-              target="_blank"
-              title="Открыть трассу в observer workbench"
-            >
-              Открыть
-            </a>
-          ) : null}
-        </div>
-        {!hasTrace ? (
-          <p className={`mt-2 text-xs leading-5 ${mutedTextClass}`}>
-            Трасса ещё не создана. Она появится после первого события или операции по тикету.
-          </p>
-        ) : null}
-      </div>
-
-      {observer.latestErrorLabel ? (
-        <div className={`mt-3 rounded-lg px-3 py-2 ${isLightTheme ? "border border-red-200 bg-red-50" : "border border-red-300/20 bg-red-500/10"}`}>
-          <div className="flex items-start gap-2">
-            <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${isLightTheme ? "text-red-700" : "text-red-200"}`} />
-            <div className="min-w-0">
-              <p className={`break-words text-sm font-semibold ${isLightTheme ? "text-red-950" : "text-red-50"}`}>{observer.latestErrorLabel}</p>
-              <p className={`mt-1 text-xs ${isLightTheme ? "text-red-800" : "text-red-100/80"}`}>
-                {observer.latestErrorStage ?? "stage неизвестен"}
-                {observer.latestErrorAtLabel ? ` · ${observer.latestErrorAtLabel}` : ""}
-              </p>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className={`mt-3 flex items-start gap-2 rounded-lg px-3 py-2 ${subtlePanelClass}`}>
-          <CheckCircle2 className={`mt-0.5 h-4 w-4 shrink-0 ${isLightTheme ? "text-emerald-700" : "text-emerald-300"}`} />
-          <p className={`text-xs leading-5 ${mutedTextClass}`}>Критичных ошибок по observer-сводке сейчас нет.</p>
-        </div>
-      )}
-
-      {observer.topSignature ? (
-        <div className={`mt-3 rounded-lg px-3 py-2 ${subtlePanelClass}`}>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Top signature</p>
-          <p className={`mt-1 break-words text-sm font-semibold ${isLightTheme ? "text-slate-950" : "text-white"}`}>{observer.topSignature.title}</p>
-          <p className={`mt-1 text-xs ${mutedTextClass}`}>
-            В тикете: {observer.topSignature.ticketOccurrences}
-            {observer.topSignature.globalOccurrences !== null ? ` · глобально: ${observer.topSignature.globalOccurrences}` : ""}
-            {observer.topSignature.lastSeenLabel ? ` · ${observer.topSignature.lastSeenLabel}` : ""}
-          </p>
-        </div>
-      ) : null}
-
-      {traceRows.length ? (
-        <div className="mt-3 space-y-2">
-          {traceRows.slice(0, 3).map((trace) => {
-            const traceHref = trace.traceUrl ?? primaryTraceUrl;
-            const content = (
-              <>
-                <span className={`block truncate font-semibold ${isLightTheme ? "text-slate-950" : "text-slate-100"}`}>{trace.title}</span>
-                <span className={`mt-1 block ${mutedTextClass}`}>
-                  {trace.compactId} · {trace.statusLabel} · ошибок: {trace.errorCount}
-                </span>
-              </>
-            );
-            return traceHref ? (
-              <a
-                className={`block rounded-lg px-3 py-2 text-xs transition ${subtlePanelClass} ${isLightTheme ? "hover:border-blue-300" : "hover:border-blue-300/40"}`}
-                href={traceHref}
-                key={trace.id}
-                rel="noreferrer"
-                target="_blank"
-              >
-                {content}
-              </a>
-            ) : (
-              <div className={`rounded-lg px-3 py-2 text-xs ${subtlePanelClass}`} key={trace.id}>
-                {content}
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {observer.summaryEndpoint ? (
-        <p className="mt-3 break-all text-[11px] text-slate-500" title={observer.summaryEndpoint}>
-          Summary API: {observer.summaryEndpoint}
-        </p>
-      ) : null}
-    </section>
-  );
-}
-
 function SupportWorkspaceTopbar({ theme, onToggleTheme, onRefresh, refreshing }: {
   theme: SupportWorkspaceTheme; onToggleTheme: () => void; onRefresh: () => void; refreshing: boolean;
 }) {
   const isLight = theme === "light";
   return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#111f33] px-4 py-2">
+    <header className="support-workspace-topbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#111f33] px-4 py-2">
       <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Поддержка</p><h1 className="text-lg font-semibold">Тикеты</h1></div>
       <div className="flex items-center gap-2">
         <Link className="rounded-lg bg-brand-700 px-3 py-2 text-sm font-semibold text-white" to="/app/help">Создать обращение</Link>
@@ -1249,18 +1095,24 @@ function SupportWorkspaceTopbar({ theme, onToggleTheme, onRefresh, refreshing }:
 export function TicketListPage() {
   const navigate = useNavigate();
   const params = useParams<{ ticketId?: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const actionsRefreshing = useIsFetching({ queryKey: ["operator-command-center"] }) > 0;
   const { session } = useSession();
+  const isManager = session?.actor_role === "manager";
+  const simpleQueueView = !isManager && searchParams.get("view") === "actions" ? "actions" : "tickets";
   const panelAccount=session?.user_login??"";
-  const [ticketListCollapsed,setTicketListCollapsed]=useState(()=>loadPanelPreferences(panelAccount,"support").ticketListCollapsed);
-  useEffect(()=>setTicketListCollapsed(loadPanelPreferences(panelAccount,"support").ticketListCollapsed),[panelAccount]);
+  const [ticketListCollapsed,setTicketListCollapsed]=useState(()=>{
+    const initial=getTicketsWorkspaceUrlState(searchParams);
+    return isManager || searchParams.get("advanced")!=="1" && (!initial.smartView || initial.smartView==="all") ? false : loadPanelPreferences(panelAccount,"support").ticketListCollapsed;
+  });
+  useEffect(()=>setTicketListCollapsed(simpleMode ? false : loadPanelPreferences(panelAccount,"support").ticketListCollapsed),[panelAccount]);
   const initialUrlStateRef = useRef(getTicketsWorkspaceUrlState(searchParams));
-  const [simpleMode, setSimpleMode] = useState(() => searchParams.get("advanced") !== "1" && (!initialUrlStateRef.current.smartView || initialUrlStateRef.current.smartView === "all"));
+  const [simpleMode, setSimpleMode] = useState(() => isManager || searchParams.get("advanced") !== "1" && (!initialUrlStateRef.current.smartView || initialUrlStateRef.current.smartView === "all"));
   const [simpleFilter, setSimpleFilter] = useState<SimpleQueueFilter>("open");
   const simpleTextDraftsRef = useRef({ public: "", internal: "" });
   const simpleAttachmentDraftsRef = useRef<{ public: SupportTicketAttachmentUpload[]; internal: SupportTicketAttachmentUpload[] }>({ public: [], internal: [] });
-  const shouldKeepQueueRouteRef = useRef(initialUrlStateRef.current.shouldOpenQueue || (!params.ticketId && searchParams.get("advanced") !== "1"));
+  const shouldKeepQueueRouteRef = useRef(initialUrlStateRef.current.shouldOpenQueue || (!params.ticketId && (isManager || searchParams.get("advanced") !== "1")));
   const [scope, setScope] = useState<SupportQueueScope>("all");
   const [smartView, setSmartView] = useState(() => initialUrlStateRef.current.smartView ?? getInitialWorkspaceSelectedView("my_action"));
   const [activeQueueId, setActiveQueueId] = useState<string | null>(() => getInitialWorkspaceSelectedQueue());
@@ -1273,7 +1125,7 @@ export function TicketListPage() {
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
   const [simpleTimelineFilter, setSimpleTimelineFilter] = useState<"messages" | "internal" | "all">("messages");
   useEffect(() => { setSimpleTimelineFilter(composerMode === "internal" ? "internal" : "messages"); }, [selectedTicketId, composerMode]);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => getInitialWorkspaceRightTab());
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => isManager ? "context" : getInitialWorkspaceRightTab());
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => simpleMode ? (params.ticketId ? "ticket" : "queue") : (initialUrlStateRef.current.shouldOpenQueue ? "queue" : getInitialWorkspaceMode()));
   const [moreOpen, setMoreOpen] = useState(false);
   const [compactInspectorOpen, setCompactInspectorOpen] = useState(false);
@@ -1316,26 +1168,27 @@ export function TicketListPage() {
   const canResizeWorkspace = workspaceViewportWidth >= 1200;
 
   useEffect(() => {
-    setSelectedTicketId(params.ticketId ?? null);
-  }, [params.ticketId]);
+    if (params.ticketId) {
+      setSelectedTicketId(params.ticketId);
+      if (simpleMode) setWorkspaceMode("ticket");
+    } else if (simpleMode) {
+      shouldKeepQueueRouteRef.current = true;
+      setWorkspaceMode("queue");
+    } else setSelectedTicketId(null);
+  }, [params.ticketId, simpleMode]);
 
+  const appliedQueueIntentRef = useRef<string | null>(null);
   useEffect(() => {
     const urlState = getTicketsWorkspaceUrlState(searchParams);
-    if (!urlState.shouldOpenQueue) {
-      return;
-    }
+    if (params.ticketId || !urlState.shouldOpenQueue) {appliedQueueIntentRef.current=null;return;}
+    const intent = JSON.stringify([urlState.smartView,urlState.search,urlState.similarGroup]);
+    if (appliedQueueIntentRef.current === intent) return;
+    appliedQueueIntentRef.current = intent;
     shouldKeepQueueRouteRef.current = true;
-    if (urlState.smartView && urlState.smartView !== smartView) {
-      setSmartView(urlState.smartView);
-    }
-    const nextSearch = urlState.search ?? urlState.similarGroup ?? "";
-    if (nextSearch !== search) {
-      setSearch(nextSearch);
-    }
-    if (workspaceMode !== "queue") {
-      setWorkspaceMode("queue");
-    }
-  }, [search, searchParams, smartView, workspaceMode]);
+    if (urlState.smartView) setSmartView(urlState.smartView);
+    setSearch(urlState.search ?? urlState.similarGroup ?? "");
+    setWorkspaceMode("queue");
+  }, [searchParams,params.ticketId]);
 
   useLayoutEffect(() => {
     composerGenerationRef.current += 1;
@@ -1549,6 +1402,17 @@ export function TicketListPage() {
       : SUPPORT_SELECTED_TICKET_FALLBACK_REFRESH_MS,
   });
 
+  const slaHistoryQuery = useQuery({
+    queryKey: ["tickets-workspace-timeline", selectedTicketId, "history"],
+    queryFn: () => fetchSupportTicketTimeline(selectedTicketId!, "history"),
+    enabled: Boolean(selectedTicketId) && sidebarTab === "sla" && slaWorkspaceTab === "history",
+    retry: false,
+    refetchInterval: SUPPORT_SELECTED_TICKET_FALLBACK_REFRESH_MS,
+  });
+  const slaHistory = mapWorkspaceTimeline(workspaceQuery.data ? { ...workspaceQuery.data.detail,
+    timeline: (slaHistoryQuery.data?.items ?? []).filter((item) => /^(sla|ola)(_|\.)/i.test(item.event_type)),
+  } : undefined);
+
   const markReadMutation = useMutation({
     mutationFn: ({ ticketId, lastReadEventId }: { ticketId: string; lastReadEventId: number }) =>
       postSupportTicketRead(ticketId, lastReadEventId),
@@ -1582,11 +1446,12 @@ export function TicketListPage() {
   }, [timelineQuery.data?.items, workspaceQuery.data?.detail.timeline]);
 
   useEffect(() => {
-    if (!selectedTicketId || latestRequesterMessageEventId === null || markReadMutation.isPending) {
+    if (workspaceMode === "queue" || !selectedTicketId || params.ticketId !== selectedTicketId || latestRequesterMessageEventId === null || markReadMutation.isPending) {
       return;
     }
     const markKey = `${selectedTicketId}:${latestRequesterMessageEventId}`;
     // A failed receipt can retry after fresh data, without retrying on mutation renders.
+    if (isManager) return;
     const attemptKey = `${markKey}:${workspaceQuery.dataUpdatedAt}:${timelineQuery.dataUpdatedAt}`;
     if (markedReadRef.current === markKey || attemptedReadRef.current === attemptKey) {
       return;
@@ -1596,7 +1461,7 @@ export function TicketListPage() {
       ticketId: selectedTicketId,
       lastReadEventId: latestRequesterMessageEventId,
     });
-  }, [latestRequesterMessageEventId, markReadMutation, selectedTicketId, workspaceQuery.dataUpdatedAt, timelineQuery.dataUpdatedAt]);
+  }, [latestRequesterMessageEventId, markReadMutation, selectedTicketId, params.ticketId, workspaceMode, workspaceQuery.dataUpdatedAt, timelineQuery.dataUpdatedAt, isManager]);
 
   const evidenceCandidatesQuery = useQuery({
     queryKey: ["tickets-workspace-passport-evidence-candidates", selectedTicketId],
@@ -1787,6 +1652,7 @@ export function TicketListPage() {
   }, [queryClient, selectedTicketId]);
 
   function selectRightTab(tab: SidebarTab) {
+    if (isManager && tab !== "context" && tab !== "sla") return;
     setCompactInspectorOpen(true);
     setSidebarTab(tab);
     if (simpleMode) return;
@@ -1908,6 +1774,9 @@ export function TicketListPage() {
         return postSupportTicketStatus(selectedTicketId, draft.targetStatus, {
           reason,
           internalComment: comment || undefined,
+          ...(draft.targetStatus === "waiting_on_user" && draft.requesterMessage?.trim()
+            ? { publicComment: draft.requesterMessage.trim() }
+            : {}),
         });
       }
       if (draft.kind === "assign_self") {
@@ -1940,9 +1809,10 @@ export function TicketListPage() {
         queryClient.invalidateQueries({ queryKey: ["tickets-workspace-queue"] }),
       ]);
     },
-    onSuccess: async () => {
+    onSuccess: async (_result, draft) => {
       setMoreOpen(false);
       setOperatorActionDraft(null);
+      if(simpleMode && draft.kind==="status" && draft.targetStatus==="in_progress")setQueueCollapsed(true);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["tickets-workspace", selectedTicketId] }),
         queryClient.invalidateQueries({ queryKey: ["tickets-workspace-timeline", selectedTicketId] }),
@@ -1970,7 +1840,7 @@ export function TicketListPage() {
         queryClient.invalidateQueries({ queryKey: ["tickets-workspace-queue"] }),
         queryClient.invalidateQueries({ queryKey: ["tickets-workspace", ticketId] }),
       ]);
-      openTicket(ticketId);
+      openTicket(ticketId, true);
     },
   });
 
@@ -2176,9 +2046,10 @@ export function TicketListPage() {
     },
   });
 
-  function openTicket(ticketId: string) {
-    setWorkspaceMode("ticket");
+  function openTicket(ticketId: string, afterWorkStarted = false) {
     startTransition(() => {
+      if(simpleMode && (afterWorkStarted || workspaceMode === "queue"))setQueueCollapsed(afterWorkStarted);
+      setWorkspaceMode("ticket");
       navigate(`/app/tickets/${ticketId}`);
     });
   }
@@ -2186,7 +2057,9 @@ export function TicketListPage() {
   function refreshAll() {
     void Promise.all([
       queueQuery.refetch(),
-      workspaceQuery.refetch(),
+      ...(selectedTicketId ? [workspaceQuery.refetch()] : []),
+      queryClient.invalidateQueries({ queryKey: ["operator-command-center"], refetchType: "active" }),
+      ...(sidebarTab === "sla" && slaWorkspaceTab === "history" ? [slaHistoryQuery.refetch()] : []),
     ]);
   }
 
@@ -2212,12 +2085,20 @@ export function TicketListPage() {
       total: Math.max(0, ticket.closurePlan.total - retiredCount), readyForResolution: missingCount === 0 } };
   }, [viewModel.selectedTicket]);
   const effectiveListCollapsed=Boolean(selectedTicket && ticketListCollapsed && workspaceMode!=="queue");
-  function toggleTicketList() {
-    const collapsed=!ticketListCollapsed;
+  function setQueueCollapsed(collapsed:boolean) {
     setTicketListCollapsed(collapsed);
     savePanelPreferences(panelAccount,"support",{...loadPanelPreferences(panelAccount,"support"),ticketListCollapsed:collapsed});
     resizeStateRef.current=null;setResizingPane(null);
   }
+  function toggleTicketList() { setQueueCollapsed(!ticketListCollapsed); }
+  function changeQueueDisplay(mode: SupportQueueDisplayMode) {
+    resizeStateRef.current=null;setResizingPane(null);
+    if (mode === "full") { shouldKeepQueueRouteRef.current=true;setWorkspaceMode("queue");return; }
+    if (!selectedTicketId) return;
+    setQueueCollapsed(mode === "collapsed");setWorkspaceMode("ticket");
+    if (!params.ticketId) navigate(`/app/tickets/${selectedTicketId}`);
+  }
+  function returnToSelectedTicket() { changeQueueDisplay(ticketListCollapsed ? "collapsed" : "compact"); }
   const selectedTicketIsUnassigned = Boolean(selectedTicket?.assigneeLabel.toLowerCase().includes("не назнач"));
   const getCompactTicketSlaLabel = (ticket: (typeof visibleTickets)[number]) => {
     if (selectedTicket?.id === ticket.id && selectedTicket.nextAction.timerType !== "none") {
@@ -2242,8 +2123,8 @@ export function TicketListPage() {
   const internalNoteAllowed = selectedTicket?.canSendInternalNote ?? false;
   const composerHasContent = Boolean(composerText.trim() || pendingAttachments.length > 0);
   const rawTicket = workspaceQuery.data?.detail.ticket;
-  const staffActor = session?.actor_role === "support" || session?.actor_role === "admin";
-  const hasPermission = (permission: string) => staffActor && (!session?.permissions || session.permissions.includes(permission));
+  const staffActor = isManager || session?.actor_role === "support" || session?.actor_role === "admin";
+  const hasPermission = (permission: string) => staffActor && (session?.permissions?.includes(permission) ?? !isManager);
   const publicReplyAllowed = Boolean(rawTicket && (!simpleMode || rawTicket.assignee_id === session?.user_login) && hasPermission("ticket.comment.public") && !workspaceErrorState && (
     workspaceQuery.data?.detail.actions.can_send_public_message ?? (
       rawTicket.assignee_id && ["in_progress", "waiting_on_user", "waiting_on_vendor", "waiting_on_internal_team", "waiting_on_approval"].includes(rawTicket.status) &&
@@ -2273,6 +2154,10 @@ export function TicketListPage() {
   const isAdmin = session?.actor_role === "admin";
   const operatorActionMeta = operatorActionDraft ? operatorActionLabels[operatorActionDraft.kind] : null;
   const operatorReasonReady = (operatorActionDraft?.reason.trim().length ?? 0) >= 3;
+  const showRequesterMessage = operatorActionDraft?.kind === "status" && operatorActionDraft.targetStatus === "waiting_on_user" &&
+    (publicReplyAllowed || (isAdmin && hasPermission("ticket.comment.public") && !workspaceErrorState &&
+      workspaceQuery.data?.detail.actions.can_send_public_message === true));
+  const operatorMessageReady = !showRequesterMessage || Boolean(operatorActionDraft?.requesterMessage?.trim());
   const operatorTargetReady =
     !operatorActionDraft ||
     operatorActionDraft.kind === "assign_self" ||
@@ -2280,7 +2165,7 @@ export function TicketListPage() {
     (operatorActionDraft.kind === "status" && Boolean(operatorActionDraft.targetStatus)) ||
     (operatorActionDraft.kind === "queue" && Boolean(operatorActionDraft.queueId)) ||
     (operatorActionDraft.kind === "priority" && Boolean(operatorActionDraft.priority));
-  const operatorSubmitDisabled = !operatorActionDraft || !operatorReasonReady || !operatorTargetReady || operatorActionMutation.isPending;
+  const operatorSubmitDisabled = !operatorActionDraft || !operatorReasonReady || !operatorTargetReady || !operatorMessageReady || operatorActionMutation.isPending;
   const resolutionCloseReady =
     (resolutionCloseDraft?.requesterResolutionSummary.trim().length ?? 0) >= 3 &&
     (!(workspaceQuery.data?.detail.actions.closure_requirements ?? []).some((item) => item.key === "internal_summary") || (resolutionCloseDraft?.resolutionSummary.trim().length ?? 0) >= 3) &&
@@ -2351,6 +2236,7 @@ export function TicketListPage() {
     }));
   }
 
+  const inspectorMode = simpleMode ? sidebarTab : workspaceMode;
   const ticketInspector = (
         <aside
           aria-label="Ticket inspector"
@@ -2361,7 +2247,7 @@ export function TicketListPage() {
           data-open={compactInspectorOpen}
           data-testid="support-inspector-panel"
         >
-          {workspaceMode === "queue" ? (
+          {inspectorMode === "queue" ? (
             <div className="flex min-h-0 flex-1">
               <button
                 className={`flex h-full w-full items-center justify-center px-1 text-xs font-semibold leading-5 transition [writing-mode:vertical-rl] ${
@@ -2381,6 +2267,7 @@ export function TicketListPage() {
             </div>
           ) : (
             <>
+          {!simpleMode ? <>
           <div className="border-b border-white/10 bg-[#081321]/70 px-3 py-3" data-testid="support-inspector-summary">
             {!simpleMode && rightPanelInDrawer ? <button className="mb-3 rounded-lg border border-white/10 px-3 py-2 text-sm text-slate-300" onClick={() => { setCompactInspectorOpen(false); setWorkspaceMode("ticket"); }} type="button">Вернуться к переписке</button> : null}
             <div className="flex items-start justify-between gap-3">
@@ -2423,16 +2310,17 @@ export function TicketListPage() {
               </div>
             ) : null}
           </div>
-          {workspaceMode === "tools" ? (
+          {inspectorMode === "tools" ? (
             <ExpandedWorkspaceHeader onReturnToTicket={() => setWorkspaceMode("ticket")} title="Инструменты" />
-          ) : workspaceMode === "sla" ? (
+          ) : inspectorMode === "sla" ? (
             <ExpandedWorkspaceHeader onReturnToTicket={() => setWorkspaceMode("ticket")} title="SLA режим" />
-          ) : workspaceMode === "passport" ? (
+          ) : inspectorMode === "passport" ? (
             <ExpandedWorkspaceHeader onReturnToTicket={() => setWorkspaceMode("ticket")} title="Паспорт решения" />
           ) : null}
+          </> : null}
           <div className="border-b border-white/10 p-3">
-            <div aria-label="Разделы правой панели" className="flex gap-1 overflow-x-auto rounded-xl bg-white/[0.04] p-1">
-              {sidebarTabs.map((tab) => (
+            <nav aria-label="Разделы правой панели" className="flex gap-1 overflow-x-auto rounded-xl bg-white/[0.04] p-1">
+              {sidebarTabs.filter(tab => !isManager || tab.value === "context" || tab.value === "sla").map((tab) => (
                 <button
                   aria-pressed={sidebarTab === tab.value}
                   className={`min-w-[5.75rem] rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
@@ -2446,7 +2334,7 @@ export function TicketListPage() {
                   {tab.label}
                 </button>
               ))}
-            </div>
+            </nav>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -2458,74 +2346,9 @@ export function TicketListPage() {
 
             {selectedTicket && sidebarTab === "context" && viewModel.right.context ? (
               <TicketContextPanel
-                requester={<>                <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Заявитель</p>
-                  <div className="mt-3 flex items-center gap-3">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-700">
-                      <UserRound className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-semibold text-white">{viewModel.right.context.requester.name}</p>
-                      <p className="text-sm text-slate-400">{viewModel.right.context.requester.department}</p>
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    <span className="inline-flex rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs text-slate-300">
-                      {viewModel.right.context.requester.sourceLabel}
-                    </span>
-                  </div>
-                  {viewModel.right.context.requester.accountWarning === "ticket_created_from_other_account_on_registered_device" ? (
-                    <div className="mt-4 rounded-xl border border-amber-300/30 bg-amber-500/10 p-3 text-sm text-amber-50">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" />
-                        <div className="min-w-0">
-                          <p className="font-semibold">Обращение создано с другого аккаунта на зарегистрированном устройстве.</p>
-                          <dl className="mt-2 grid gap-1 text-xs leading-5 text-amber-50/85">
-                            <ContextInfoRow icon={UserRound} label="Заявленный аккаунт" value={viewModel.right.context.requester.accountDeclaredName} />
-                            <ContextInfoRow icon={Fingerprint} label="Логин" value={viewModel.right.context.requester.accountLogin} />
-                            <ContextInfoRow icon={Mail} label="Email" value={viewModel.right.context.requester.accountEmail} />
-                            <ContextInfoRow icon={Phone} label="Телефон" value={viewModel.right.context.requester.accountPhone} />
-                            <ContextInfoRow icon={UsersRound} label="Зарегистрированный владелец" value={viewModel.right.context.requester.activeDeviceOwner} />
-                            <ContextInfoRow icon={ShieldCheck} label="Проверка" value={viewModel.right.context.requester.accountVerification} />
-                            <ContextInfoRow icon={MessageSquare} label="Причина" value={viewModel.right.context.requester.accountReason} />
-                          </dl>
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-                  {viewModel.right.context.requester.accountMode ? (
-                    <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Аккаунт обращения</p>
-                      {viewModel.right.context.requester.accountMode === "registration_pending" ? (
-                        <div className="mt-2 rounded-lg border border-amber-300/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-50">
-                          Обращение создано до подтверждения регистрации пользователя.
-                        </div>
-                      ) : null}
-                      <dl className="mt-3 grid gap-1 text-xs leading-5 text-slate-300">
-                        <ContextInfoRow icon={ShieldCheck} label="Режим" value={viewModel.right.context.requester.accountMode} />
-                        <ContextInfoRow icon={UserRound} label="Заявленный аккаунт" value={viewModel.right.context.requester.accountDeclaredName} />
-                        <ContextInfoRow icon={Fingerprint} label="Логин" value={viewModel.right.context.requester.accountLogin} />
-                        <ContextInfoRow icon={Mail} label="Email" value={viewModel.right.context.requester.accountEmail} />
-                        <ContextInfoRow icon={Phone} label="Телефон" value={viewModel.right.context.requester.accountPhone} />
-                        <ContextInfoRow icon={MessageSquare} label="Причина" value={viewModel.right.context.requester.accountReason} />
-                        <ContextInfoRow icon={ShieldCheck} label="Проверка" value={viewModel.right.context.requester.accountVerification} />
-                        <ContextInfoRow icon={UsersRound} label="Владелец устройства" value={viewModel.right.context.requester.activeDeviceOwner} />
-                        <ContextInfoRow icon={Fingerprint} label="Base binding" value={viewModel.right.context.requester.accountBaseBindingId} />
-                      </dl>
-                    </div>
-                  ) : null}
-                  <dl className="mt-4 grid gap-2">
-                    <ContextInfoRow icon={Phone} label="Телефон" value={viewModel.right.context.requester.phone} />
-                    <ContextInfoRow icon={Mail} label="Email" value={viewModel.right.context.requester.email} />
-                    <ContextInfoRow icon={MapPin} label="Локация" value={viewModel.right.context.requester.location} />
-                  </dl>
-                </section>
-
-</>}
-                device={<TicketDeviceAgentPanel deviceContext={viewModel.right.context.device} inventoryContext={viewModel.right.inventoryContext} />}
-                agent={<EndpointAgentContext inventoryContext={viewModel.right.inventoryContext} />}
-                observer={<ObserverDiagnosticCard isLightTheme={isLightTheme} observer={viewModel.right.observer} />}
-                criticalSummary={<p className={viewModel.right.observer.errorTraceCount ? "text-sm font-semibold text-rose-600" : "text-sm text-slate-500"}>Observer: {viewModel.right.observer.healthLabel} · Ошибки: {viewModel.right.observer.errorTraceCount}</p>}
+                requester={<><TicketRequestContext detail={workspaceQuery.data!.detail} serviceContext={viewModel.right.context.classification} /><TicketRequesterContext requester={viewModel.right.context.requester} /></>}
+                device={isManager ? null : <TicketDeviceAgentPanel ticketId={selectedTicket.id} deviceContext={viewModel.right.context.device} inventoryContext={viewModel.right.inventoryContext} deviceSnapshot={workspaceQuery.data?.detail.snapshot.device} />}
+                agent={null}
               >
                 {approvalSummary?.pending_count || waitingConsentOperations.length ? (
                   <section className="rounded-xl border border-amber-300/20 bg-amber-500/10 p-4">
@@ -2536,12 +2359,12 @@ export function TicketListPage() {
                           Есть ожидания, которые могут блокировать работу
                         </h3>
                       </div>
-                      <Link
+                      {!isManager && <Link
                         className="inline-flex h-9 shrink-0 items-center rounded-md border border-amber-200/30 bg-amber-100/10 px-3 text-xs font-semibold text-amber-50 hover:bg-amber-100/20"
                         to={`/app/support/approvals?kind=${waitingConsentOperations.length ? "pending_consent" : "pending_approval"}`}
                       >
                         Открыть в Центре
-                      </Link>
+                      </Link>}
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {approvalSummary?.pending_count ? (
@@ -2570,18 +2393,7 @@ export function TicketListPage() {
                 ) : null}
 
 
-                <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Категория / услуга</p>
-                  <dl className="mt-3 grid gap-2">
-                    <ContextInfoRow icon={Tags} label="Тип" value={viewModel.right.context.classification.ticketType} />
-                    <ContextInfoRow icon={ClipboardList} label="Категория" value={viewModel.right.context.classification.category} />
-                    <ContextInfoRow icon={Building2} label="Сервис" value={viewModel.right.context.classification.service} />
-                    <ContextInfoRow icon={UsersRound} label="Владелец услуги" value={viewModel.right.context.classification.serviceOwner} />
-                    <ContextInfoRow icon={Fingerprint} label="Источник услуги" value={viewModel.right.context.classification.serviceSourceLabel} />
-                    <ContextInfoRow icon={BookOpen} label="Источник" value={viewModel.right.context.classification.source} />
-                    <ContextInfoRow icon={MessageSquare} label="Похожие тикеты" value={viewModel.right.context.classification.similarTicketsCount} />
-                  </dl>
-                </section>
+
               </TicketContextPanel>
             ) : null}
 
@@ -2590,37 +2402,37 @@ export function TicketListPage() {
                 <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Quality</p>
-                      <h3 className="mt-1 font-semibold text-white">Experience signals</h3>
+                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Качество</p>
+                      <h3 className="mt-1 font-semibold text-white">Оценка обслуживания</h3>
                     </div>
                     <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-xs font-semibold text-slate-300">
-                      {(selectedTicketQuality?.indicators.length ?? 0) || "No flags"}
+                      {selectedTicketQuality ? selectedTicketQuality.indicators.length || "Нет замечаний" : "Нет данных"}
                     </span>
                   </div>
                   <dl className="mt-4 grid gap-2 text-sm">
                     <ContextInfoRow
                       icon={BarChart3}
-                      label="Latest CSAT"
+                      label="Последняя оценка"
                       value={
                         selectedTicketQuality?.latest_feedback
-                          ? `${selectedTicketQuality.latest_feedback.rating}/5 (${selectedTicketQuality.latest_feedback.sentiment ?? "unknown"})`
-                          : "n/a"
+                          ? `${selectedTicketQuality.latest_feedback.rating}/5`
+                          : "Нет оценки"
                       }
                     />
                     <ContextInfoRow
                       icon={CheckCircle2}
-                      label="Problem resolved"
+                      label="Проблема решена"
                       value={
                         selectedTicketQuality?.latest_feedback?.problem_resolved === false
-                          ? "No"
-                          : selectedTicketQuality?.latest_feedback
-                            ? "Yes"
-                            : "n/a"
+                          ? "Нет"
+                          : selectedTicketQuality?.latest_feedback?.problem_resolved === true
+                            ? "Да"
+                            : "Нет оценки"
                       }
                     />
-                    <ContextInfoRow icon={RefreshCcw} label="Reopen history" value={selectedTicketQuality?.reopen_events.length ?? 0} />
-                    <ContextInfoRow icon={ShieldCheck} label="QA reviews" value={selectedTicketQuality?.reviews.length ?? 0} />
-                    <ContextInfoRow icon={Sparkles} label="Improvement actions" value={selectedTicketQuality?.improvement_actions.length ?? 0} />
+                    <ContextInfoRow icon={RefreshCcw} label="Повторные открытия" value={selectedTicketQuality?.reopen_events.length ?? "Нет данных"} />
+                    <ContextInfoRow icon={ShieldCheck} label="Проверки качества" value={selectedTicketQuality?.reviews.length ?? "Нет данных"} />
+                    <ContextInfoRow icon={Sparkles} label="Меры улучшения" value={selectedTicketQuality?.improvement_actions.length ?? "Нет данных"} />
                   </dl>
                   {selectedTicketQuality?.latest_feedback?.comment ? (
                     <p className="mt-4 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-sm leading-6 text-slate-200">
@@ -2631,11 +2443,11 @@ export function TicketListPage() {
 
                 {selectedTicketQuality?.indicators.length ? (
                   <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Indicators</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Замечания</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {selectedTicketQuality.indicators.map((indicator) => (
-                        <span className="rounded-md border border-amber-300/20 bg-amber-500/10 px-2 py-1 text-xs font-semibold text-amber-100" key={indicator}>
-                          {indicator}
+                        <span className="rounded-md border border-amber-300/20 bg-amber-500/10 px-2 py-1 text-xs font-semibold text-amber-100" key={qualityLabel(indicator)}>
+                          {qualityLabel(indicator)}
                         </span>
                       ))}
                     </div>
@@ -2644,16 +2456,16 @@ export function TicketListPage() {
 
                 {(selectedTicketQuality?.reviews.length ?? 0) > 0 ? (
                   <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">QA review queue</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Проверки качества</p>
                     <div className="mt-3 space-y-2">
                       {selectedTicketQuality?.reviews.slice(0, 4).map((review) => (
                         <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2" key={review.review_id}>
                           <div className="flex items-center justify-between gap-3 text-sm">
-                            <strong className="text-white">{review.review_type}</strong>
-                            <span className="text-slate-300">{review.status}</span>
+                            <strong className="text-white">{qualityLabel(review.review_type)}</strong>
+                            <span className="text-slate-300">{qualityLabel(review.status)}</span>
                           </div>
                           <p className="mt-1 text-xs text-slate-500">
-                            {review.severity} / score {review.score ?? "n/a"}
+                            {qualityLabel(review.severity)} / оценка {review.score ?? "Нет оценки"}
                           </p>
                         </div>
                       ))}
@@ -2663,16 +2475,16 @@ export function TicketListPage() {
 
                 {(selectedTicketQuality?.improvement_actions.length ?? 0) > 0 ? (
                   <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Improvement actions</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Меры улучшения</p>
                     <div className="mt-3 space-y-2">
                       {selectedTicketQuality?.improvement_actions.slice(0, 4).map((action) => (
                         <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2" key={action.action_id}>
                           <div className="flex items-center justify-between gap-3 text-sm">
                             <strong className="text-white">{action.title}</strong>
-                            <span className="text-slate-300">{action.status}</span>
+                            <span className="text-slate-300">{qualityLabel(action.status)}</span>
                           </div>
                           <p className="mt-1 text-xs text-slate-500">
-                            {action.priority} / {action.action_type} / owner {action.owner_actor_id ?? "unassigned"}
+                            {qualityLabel(action.priority)} / {qualityLabel(action.action_type)} / ответственный: {action.owner_actor_id ?? "Не назначен"}
                           </p>
                         </div>
                       ))}
@@ -2681,23 +2493,23 @@ export function TicketListPage() {
                 ) : null}
 
                 <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Linked problems</p>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Связанные проблемы</p>
                   <div className="mt-3 space-y-2">
                     {(selectedTicketProblemsQuery.data ?? []).length > 0 ? (
                       selectedTicketProblemsQuery.data?.slice(0, 4).map((item) => (
                         <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2" key={item.link.link_id}>
                           <div className="flex items-center justify-between gap-3 text-sm">
                             <strong className="text-white">{item.problem.problem_key}</strong>
-                            <span className="text-slate-300">{item.problem.status}</span>
+                            <span className="text-slate-300">{problemStatusLabels[item.problem.status] ?? "Неизвестно"}</span>
                           </div>
                           <p className="mt-1 text-xs text-slate-500">
-                            {item.problem.title} / {item.link.link_type}
+                            {item.problem.title}
                           </p>
                         </div>
                       ))
                     ) : (
                       <p className="text-sm text-slate-400">
-                        {selectedTicketProblemsQuery.isLoading ? "Loading problem links..." : "No linked problems."}
+                        {selectedTicketProblemsQuery.isLoading ? "Загружаем связанные проблемы…" : selectedTicketProblemsQuery.isError ? "Не удалось загрузить связанные проблемы. Обновите данные." : "Связанных проблем нет."}
                       </p>
                     )}
                   </div>
@@ -2707,7 +2519,7 @@ export function TicketListPage() {
 
             {selectedTicket && sidebarTab === "sla" ? (
               <div className="space-y-3">
-                {workspaceMode === "sla" ? (
+                {inspectorMode === "sla" ? (
                   <div aria-label="SLA workspace" className="flex flex-wrap gap-2 rounded-xl border border-white/10 bg-[#111f33] p-3" role="tablist">
                     {slaWorkspaceTabs.map((tab) => (
                       <button
@@ -2727,31 +2539,31 @@ export function TicketListPage() {
                     ))}
                   </div>
                 ) : null}
-                {workspaceMode === "sla" && slaWorkspaceTab === "overview" ? (
-                  <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
-                    <div className="grid gap-3 md:grid-cols-2">
+                {inspectorMode === "sla" && slaWorkspaceTab === "overview" ? (
+                  <section className="support-sla-section rounded-xl border border-white/10 bg-[#111f33] p-4">
+                    <div className="support-sla-timers">
                       {selectedTicket.timers.map((timer) => (
-                        <div className={`rounded-xl border border-white/10 bg-white/[0.03] p-4 ${timerStatusRing(timer.status)}`} key={`expanded:${timer.key}`}>
-                          <div className="flex items-start justify-between gap-3">
+                        <div className={`support-sla-card rounded-xl border border-white/10 bg-white/[0.03] p-4 ${timerStatusRing(timer.status)}`} key={`expanded:${timer.key}`}>
+                          <div className="support-sla-card__heading">
                             <div>
-                              <p className="font-semibold text-white">{timer.label}</p>
+                              <p className="support-sla-card__title font-semibold text-white">{timer.label}</p>
                               <p className="mt-1 text-xs text-slate-500">{timer.completedAt ? formatDueLabel(timer.completedAt, "Выполнено") : formatDueLabel(timer.dueAt)}</p>
                             </div>
                             <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${toneClasses(timerStatusToTone(timer.status))}`}>
                               {timerStatusLabel(timer.status)}
                             </span>
                           </div>
-                          <p className="mt-4 text-2xl font-semibold text-white">{timer.remainingLabel}</p>
+                          <p className="support-sla-card__value font-semibold text-white">{timer.remainingLabel}</p>
                           <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
                             <div className={`h-full rounded-full ${progressTone(timer.status)}`} style={{ width: `${Math.max(4, timer.progress)}%` }} />
                           </div>
                         </div>
                       ))}
                     </div>
-                    <div className="mt-4 grid gap-3 md:grid-cols-3">
+                    <div className="support-sla-notes">
                       <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
                         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">OLA</p>
-                        <p className="mt-2 text-sm text-slate-300">Ack и Processing берутся из текущего SLA/OLA payload.</p>
+                        <p className="mt-2 text-sm text-slate-300">Подтверждение и обработка по внутренним срокам группы поддержки.</p>
                       </div>
                       <div className="rounded-xl border border-amber-300/20 bg-amber-500/10 p-3">
                         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-100/80">Эскалации</p>
@@ -2763,25 +2575,25 @@ export function TicketListPage() {
                       </div>
                       <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
                         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">История сроков</p>
-                        <p className="mt-2 text-sm text-slate-300">События SLA/OLA доступны во вкладке истории timeline.</p>
+                        <p className="mt-2 text-sm text-slate-300">События изменения сроков доступны во вкладке «История сроков».</p>
                       </div>
                     </div>
                   </section>
                 ) : null}
-                {workspaceMode === "sla" && slaWorkspaceTab === "ola" ? (
-                  <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
+                {inspectorMode === "sla" && slaWorkspaceTab === "ola" ? (
+                  <section className="support-sla-section rounded-xl border border-white/10 bg-[#111f33] p-4">
                     <p className="font-semibold text-white">OLA по очереди</p>
-                    <p className="mt-1 text-sm text-slate-400">Внутренние сроки берутся из текущего SLA/OLA payload без нового API.</p>
-                    <div className="mt-4 grid gap-3 md:grid-cols-2">
+                    <p className="mt-1 text-sm text-slate-400">Внутренние сроки подтверждения и обработки обращения.</p>
+                    <div className="support-sla-timers mt-4">
                       {selectedTicket.timers.length ? selectedTicket.timers.map((timer) => (
-                        <div className={`rounded-xl border border-white/10 bg-white/[0.03] p-3 ${timerStatusRing(timer.status)}`} key={`ola:${timer.key}`}>
-                          <div className="flex items-start justify-between gap-3">
+                        <div className={`support-sla-card rounded-xl border border-white/10 bg-white/[0.03] p-3 ${timerStatusRing(timer.status)}`} key={`ola:${timer.key}`}>
+                          <div className="support-sla-card__heading">
                             <p className="font-semibold text-white">{timer.label}</p>
                             <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${toneClasses(timerStatusToTone(timer.status))}`}>
                               {timerStatusLabel(timer.status)}
                             </span>
                           </div>
-                          <p className="mt-3 text-lg font-semibold text-white">{timer.remainingLabel}</p>
+                          <p className="support-sla-card__value font-semibold text-white">{timer.remainingLabel}</p>
                           <p className="mt-1 text-xs text-slate-500">{timer.completedAt ? formatDueLabel(timer.completedAt, "Выполнено") : formatDueLabel(timer.dueAt)}</p>
                         </div>
                       )) : (
@@ -2792,32 +2604,26 @@ export function TicketListPage() {
                     </div>
                   </section>
                 ) : null}
-                {workspaceMode === "sla" && slaWorkspaceTab === "escalations" ? (
+                {inspectorMode === "sla" && slaWorkspaceTab === "escalations" ? (
                   <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
                     <p className="font-semibold text-white">Эскалационный контроль</p>
                     <p className="mt-1 text-sm text-slate-400">
                       {selectedTicket.timers.some((timer) => timer.status === "breached" || timer.status === "at_risk")
-                        ? "Есть риск или нарушение срока. Действия показаны безопасно и не обходят backend policy."
+                        ? "Есть риск или нарушение срока. Проверьте исполнителя и приоритет обращения."
                         : "Активных SLA/OLA эскалаций по текущим данным нет."}
                     </p>
-                    <div className="mt-4 grid gap-2 md:grid-cols-3">
-                      <button className="rounded-xl border border-red-300/30 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-100 disabled:opacity-60" disabled type="button">
-                        Эскалировать
-                      </button>
-                      <button className="rounded-xl border border-amber-300/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100 disabled:opacity-60" disabled type="button">
-                        Сообщить руководителю
-                      </button>
-                      <button className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 disabled:opacity-60" disabled type="button">
-                        Добавить причину задержки
-                      </button>
-                    </div>
+                    <p className="mt-3 text-sm text-slate-500">Автоматическая эскалация выполняется по действующим правилам SLA.</p>
+                    {hasPermission("ticket.status.change") && !workspaceErrorState ? <button className="simple-button mt-3" type="button" onClick={() => openOperatorAction("priority")}>Изменить приоритет</button> : null}
+
                   </section>
                 ) : null}
-                {workspaceMode === "sla" && slaWorkspaceTab === "history" ? (
+                {inspectorMode === "sla" && slaWorkspaceTab === "history" ? (
                   <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
-                    <p className="font-semibold text-white">История сроков</p>
+                    <p className="font-semibold text-white">Последние события сроков</p>
                     <div className="mt-3 space-y-2">
-                      {selectedTicket.timeline.filter((item) => item.kind === "history" || item.kind === "diagnostics").slice(0, 8).map((item) => (
+                      {slaHistoryQuery.isLoading ? <p role="status">Загружаем историю сроков…</p> : null}
+                      {slaHistoryQuery.isError ? <p role="alert">Не удалось загрузить историю сроков. Обновите данные.</p> : null}
+                      {slaHistory.map((item) => (
                         <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2" key={`sla-history:${item.id}`}>
                           <div className="flex justify-between gap-3 text-xs text-slate-500">
                             <span>{item.actor}</span>
@@ -2827,7 +2633,7 @@ export function TicketListPage() {
                           {item.body ? <p className="mt-1 text-xs leading-5 text-slate-400">{item.body}</p> : null}
                         </div>
                       ))}
-                      {!selectedTicket.timeline.some((item) => item.kind === "history" || item.kind === "diagnostics") ? (
+                      {!slaHistoryQuery.isLoading && !slaHistoryQuery.isError && !slaHistory.length ? (
                         <p className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-8 text-center text-sm text-slate-400">
                           Событий сроков пока нет.
                         </p>
@@ -2835,7 +2641,7 @@ export function TicketListPage() {
                     </div>
                   </section>
                 ) : null}
-                {workspaceMode !== "sla" ? (
+                {inspectorMode !== "sla" ? (
                   selectedTicket.timers.length ? selectedTicket.timers.map((timer) => (
                     <section className={`rounded-xl border border-white/10 bg-[#111f33] p-4 ${timerStatusRing(timer.status)}`} key={timer.key}>
                       <div className="flex items-start justify-between gap-3">
@@ -2876,7 +2682,7 @@ export function TicketListPage() {
 
             {selectedTicket && sidebarTab === "tools" ? (
               <div className="space-y-3">
-                {workspaceMode === "tools" ? (
+                {inspectorMode === "tools" ? (
                   <section className="rounded-xl border border-white/10 bg-[#111f33] p-4">
                     <div aria-label="Режим инструментов" className="mb-4 flex flex-wrap gap-2" role="tablist">
                       {toolsWorkspaceTabs.map((tab) => (
@@ -3398,7 +3204,7 @@ export function TicketListPage() {
 
             {selectedTicket && sidebarTab === "passport" ? (
               <section className={`rounded-xl p-4 ${isLightTheme ? "border border-slate-200 bg-white text-slate-950 shadow-sm" : "border border-white/10 bg-[#111f33]"}`}>
-                {workspaceMode === "passport" ? (
+                {inspectorMode === "passport" ? (
                   <div aria-label="Паспорт решения workspace" className="mb-4 flex flex-wrap gap-2" role="tablist">
                     {passportWorkspaceTabs.map((tab) => (
                       <button
@@ -3418,7 +3224,7 @@ export function TicketListPage() {
                     ))}
                   </div>
                 ) : null}
-                {workspaceMode === "passport" && passportWorkspaceTab === "sections" ? (
+                {inspectorMode === "passport" && passportWorkspaceTab === "sections" ? (
                   <div className="mb-4 grid gap-3 md:grid-cols-3">
                     {["Проблема", "Причина", "Решение", "Проверка результата", "Подтверждение пользователя", "Доказательства", "Удалённая помощь", "Операции и диагностика", "Готовность к закрытию"].map((label, index) => {
                       const item = viewModel.right.passport.items[index % Math.max(1, viewModel.right.passport.items.length)];
@@ -3435,7 +3241,7 @@ export function TicketListPage() {
                     })}
                   </div>
                 ) : null}
-                {workspaceMode === "passport" && passportWorkspaceTab === "evidence" ? (
+                {inspectorMode === "passport" && passportWorkspaceTab === "evidence" ? (
                   <div className="mb-4 rounded-xl border border-white/10 bg-white/[0.03] p-4">
                     <p className="font-semibold text-white">Доказательства</p>
                     <p className="mt-1 text-sm text-slate-400">Evidence связывается только через существующий passport flow и closure policy.</p>
@@ -3454,7 +3260,7 @@ export function TicketListPage() {
                     </div>
                   </div>
                 ) : null}
-                {workspaceMode === "passport" && passportWorkspaceTab === "operations" ? (
+                {inspectorMode === "passport" && passportWorkspaceTab === "operations" ? (
                   <div className="mb-4 rounded-xl border border-white/10 bg-white/[0.03] p-4">
                     <p className="font-semibold text-white">Операции и диагностика</p>
                     <p className="mt-1 text-sm text-slate-400">Связанные операции используются как доказательная база паспорта решения.</p>
@@ -3465,7 +3271,7 @@ export function TicketListPage() {
                     />
                   </div>
                 ) : null}
-                {workspaceMode === "passport" && passportWorkspaceTab === "readiness" ? (
+                {inspectorMode === "passport" && passportWorkspaceTab === "readiness" ? (
                   <div className="mb-4 rounded-xl border border-white/10 bg-white/[0.03] p-4">
                     <p className="font-semibold text-white">Готовность к закрытию</p>
                     <p className="mt-1 text-sm text-slate-400">
@@ -3551,7 +3357,7 @@ export function TicketListPage() {
                           <div>
                             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-100/70">Кандидаты evidence</p>
                             <p className="mt-1 text-xs leading-5 text-amber-50">
-                              Используются реальные источники паспорта: операции, worklog, чат, согласования и observer trace.
+                              Источники паспорта: операции, рабочие записи, чат и согласования.
                             </p>
                           </div>
                           <button
@@ -3713,8 +3519,9 @@ export function TicketListPage() {
     pending: takeTicketMutation.isPending, selectedTicketId, activeQueueId,
     onFilterChange: setSimpleFilter, onSearchChange: setSearch, onOpenTicket: openTicket,
     onTakeTicket: (id: string) => takeTicketMutation.mutate(id), onQueueChange: unifiedQueue ? undefined : setActiveQueueId,
-    onAdvanced: () => setSimpleMode(false),
-    onOpenQueue: () => { shouldKeepQueueRouteRef.current = true; setWorkspaceMode("queue"); navigate("/app/tickets"); },
+    onAdvanced: isManager ? undefined : () => setSimpleMode(false),
+    onOpenQueue: () => changeQueueDisplay("full"),
+    onReturnToTicket: selectedTicketId ? returnToSelectedTicket : undefined, returnTicketLabel: selectedTicket?.code,
   };
 
   return (
@@ -3731,32 +3538,48 @@ export function TicketListPage() {
         theme={workspaceTheme}
         onToggleTheme={toggleWorkspaceTheme}
         onRefresh={refreshAll}
-        refreshing={queueQuery.isFetching || workspaceQuery.isFetching}
+        refreshing={queueQuery.isFetching || workspaceQuery.isFetching || actionsRefreshing}
       />
 
       {!simpleMode ? <button className="simple-advanced-return" type="button" onClick={() => { setSimpleMode(true); setWorkspaceMode(selectedTicketId ? "ticket" : "queue"); }}>← Вернуться к обычной работе</button> : null}
       {simpleMode ? <div className="support-simple" data-view={workspaceMode === "queue" ? "queue" : "ticket"} data-testid="simple-support-workspace">
         {workspaceMode === "queue" || !selectedTicketId ? <>
           {actionError ? <p className="simple-notice simple-risk" role="alert">{actionError instanceof Error ? actionError.message : "Действие не выполнено"}</p> : null}
-          <SimpleSupportQueue {...simpleQueueProps} onAdvanced={() => { setSimpleMode(false); setWorkspaceMode("queue"); }} />
-        </> : <div className="simple-workspace" style={{ "--simple-left": `${workspaceColumns.left}px`, "--simple-right": `${workspaceColumns.right}px` } as CSSProperties}>
-          {(["left", "right"] as const).map((pane) => <button key={pane} type="button" role="separator" aria-orientation="vertical" aria-label={pane === "left" ? "Ширина списка обращений" : "Ширина панели сведений"}
+          <SimpleSupportQueue {...simpleQueueProps} view={simpleQueueView} onViewChange={isManager ? undefined : view => { shouldKeepQueueRouteRef.current = true; setSearchParams(current => { const next = new URLSearchParams(current); if (view === "actions") next.set("view", "actions"); else next.delete("view"); return next; }); }}
+            actionCenter={simpleQueueView === "actions" ? <SupportCommandCenterPage embedded onOpenTicket={openTicket} search={deferredSearch} queueCode={unifiedQueue ? "" : activeQueueId ?? ""} /> : undefined}
+            onAdvanced={isManager ? undefined : () => { setSimpleMode(false); setWorkspaceMode("queue"); }} />
+        </> : <div className="simple-workspace" data-list-collapsed={effectiveListCollapsed} style={{ "--simple-left": `${workspaceColumns.left}px`, "--simple-right": `${workspaceColumns.right}px` } as CSSProperties}>
+          {(["left", "right"] as const).map((pane) => <button hidden={pane === "left" && effectiveListCollapsed} key={pane} type="button" role="separator" aria-orientation="vertical" aria-label={pane === "left" ? "Ширина списка обращений" : "Ширина панели сведений"}
             aria-valuenow={workspaceColumns[pane]} aria-valuemin={pane === "left" ? 260 : 300} aria-valuemax={pane === "left" ? 420 : 460}
             className="simple-column-resizer" data-pane={pane} style={pane === "left" ? { left: workspaceColumns.left } : { right: workspaceColumns.right }}
             onPointerDown={(event) => startColumnResize(pane, event)} onDoubleClick={resetWorkspaceColumnsForCurrentMode}
             onKeyDown={(event) => { if (event.key === "Enter" || event.key === "Home") { event.preventDefault(); resetWorkspaceColumnsForCurrentMode(); } else if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); const delta = (event.key === "ArrowRight" ? 20 : -20) * (pane === "right" ? -1 : 1); setWorkspaceColumnsByMode((current) => ({ ...current, ticket: normalizeWorkspaceColumnsForMode("ticket", { ...(current.ticket ?? DEFAULT_WORKSPACE_COLUMNS_BY_MODE.ticket), [pane]: (current.ticket ?? DEFAULT_WORKSPACE_COLUMNS_BY_MODE.ticket)[pane] + delta }, workspaceViewportWidth, 420) })); } }} title="Потяните или используйте стрелки. Двойной щелчок — сброс ширины."><GripVertical size={14} aria-hidden /></button>)}
-          <SimpleSupportQueue {...simpleQueueProps} compact />
+          <SimpleSupportQueue {...simpleQueueProps} compact collapsed={effectiveListCollapsed} onToggleCollapsed={toggleTicketList} />
           {workspaceQuery.data && selectedTicket ? <SimpleSupportTicket detail={workspaceQuery.data.detail} ticket={selectedTicket} context={viewModel.right.context}
-            actorId={session?.user_login} isAdmin={isAdmin} canWork={hasPermission("ticket.status.change") && !workspaceErrorState}
+            actorId={session?.user_login} isAdmin={isAdmin} canOpenTechnicalActions={!isManager} canWork={hasPermission("ticket.status.change") && !workspaceErrorState}
             canAssign={hasPermission("ticket.assign")}
             pending={operatorActionMutation.isPending || takeTicketMutation.isPending}
             error={workspaceErrorState ? "Не удалось обновить обращение. Обновите данные перед действием." : actionError instanceof Error ? actionError.message : null}
-            onStatus={(value) => operatorActionMutation.mutate({ kind: "status", targetStatus: value, queueId: null, priority: "P3", reason: "Действие оператора: " + value, comment: "" })}
+            onStatus={(value) => {
+              const draft: OperatorActionDraft = { kind: "status", targetStatus: value, queueId: null, priority: "P3", reason: "Действие оператора: " + value, comment: "" };
+              if (value === "waiting_on_user") {
+                setOperatorActionDraft({ ...draft, reason: "Запрошено уточнение у заявителя" });
+              } else {
+                operatorActionMutation.mutate(draft);
+              }
+            }}
             onClaim={() => takeTicketMutation.mutate(selectedTicket.id)}
             onResolve={() => setResolutionCloseDraft(makeResolutionCloseDraft(selectedTicket))}
-            onAdvanced={(mode = "ticket") => { setSimpleMode(false); setWorkspaceMode(mode); if (mode !== "ticket") setSidebarTab(mode); }}
+            inspector={ticketInspector} inspectorOpen={compactInspectorOpen} onInspectorOpen={() => setCompactInspectorOpen(true)} onInspectorClose={() => setCompactInspectorOpen(false)}
+            onAdvanced={(mode = "ticket") => selectRightTab(mode === "ticket" ? "context" : mode)}
+            additionalActions={<>
+              <button type="button" disabled={!statusActionOptions.length || operatorActionMutation.isPending} onClick={() => openOperatorAction("status")}>Сменить статус</button>
+              <button type="button" disabled={!hasPermission("ticket.assign") || operatorActionMutation.isPending} onClick={() => openOperatorAction("reroute")}>Пересчитать маршрут</button>
+              {!isManager && <button type="button" disabled={ticketVisibilityMutation.isPending || !(selectedTicket.hiddenFromWorkspace ? selectedTicket.canUnhideFromWorkspace : selectedTicket.canHideFromWorkspace)} onClick={() => ticketVisibilityMutation.mutate(selectedTicket.hiddenFromWorkspace ? "unhide" : "hide")}>{selectedTicket.hiddenFromWorkspace ? "Вернуть в списки" : "Скрыть у всех"}</button>}
+              {isAdmin ? <button type="button" disabled={ticketVisibilityMutation.isPending || !(selectedTicket.archivedAt ? selectedTicket.canUnarchiveTicket : selectedTicket.canArchiveTicket)} onClick={() => ticketVisibilityMutation.mutate(selectedTicket.archivedAt ? "unarchive" : "archive")}>{selectedTicket.archivedAt ? "Вернуть из архива" : "Архивировать"}</button> : null}
+            </>}
             unifiedQueue={unifiedQueue}
-            onManage={openOperatorAction} onQueue={() => { shouldKeepQueueRouteRef.current = true; setWorkspaceMode("queue"); navigate("/app/tickets"); }}
+            onManage={openOperatorAction} onQueue={() => changeQueueDisplay("full")} onToggleQueue={toggleTicketList} queueCollapsed={effectiveListCollapsed}
             conversation={<SimpleSupportConversation key={selectedTicket.id}
               ticketId={!workspaceQuery.isError ? selectedTicket.id : undefined}
               items={mapSupportTimelineEntries([...(timelineQuery.data?.items ?? workspaceQuery.data.detail.timeline)].sort((a, b) => (Date.parse(a.ts ?? "") || 0) - (Date.parse(b.ts ?? "") || 0)))}
@@ -4562,7 +4385,7 @@ export function TicketListPage() {
                     <section
                       aria-labelledby="operator-action-title"
                       aria-modal="true"
-                      className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#101d30] p-5 text-slate-100 shadow-2xl shadow-black/50"
+                      className="max-h-[calc(100dvh-3rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/10 bg-[#101d30] p-5 text-slate-100 shadow-2xl shadow-black/50"
                       role="dialog"
                     >
                       <div className="flex items-start justify-between gap-4">
@@ -4650,6 +4473,25 @@ export function TicketListPage() {
                           </div>
                         ) : null}
 
+                        {showRequesterMessage ? (
+                          <div>
+                            <label className="block text-sm font-medium text-slate-300" htmlFor="operator-requester-message">Сообщение заявителю</label>
+                            <textarea
+                              aria-describedby="operator-requester-message-hint"
+                              className="mt-2 min-h-20 w-full resize-y rounded-xl border border-white/10 bg-[#0d1828] px-3 py-3 text-sm text-slate-100 outline-none placeholder:text-slate-600"
+                              id="operator-requester-message"
+                              onChange={(event) => {
+                                const requesterMessage = event.currentTarget.value;
+                                setOperatorActionDraft((draft) => draft ? { ...draft, requesterMessage } : draft);
+                              }}
+                              placeholder="Например: укажите номер кабинета, где не работает принтер"
+                              required
+                              value={operatorActionDraft.requesterMessage ?? ""}
+                            />
+                            <span className="mt-1 block text-xs text-slate-400" id="operator-requester-message-hint">Этот текст появится в чате обращения. Напишите, какой ответ нужен.</span>
+                          </div>
+                        ) : null}
+
                         <label className="block text-sm font-medium text-slate-300">
                           Причина
                           <input
@@ -4709,7 +4551,7 @@ export function TicketListPage() {
                     initial={resolutionCloseDraft} pending={resolutionCloseMutation.isPending}
                     error={resolutionCloseMutation.error instanceof Error ? resolutionCloseMutation.error.message : null}
                     onSubmit={(draft) => resolutionCloseMutation.mutate(draft)} onCancel={() => setResolutionCloseDraft(null)}
-                    onAdvanced={() => { setResolutionCloseDraft(null); setSimpleMode(false); setSidebarTab("passport"); setWorkspaceMode("passport"); }}
+                    onAdvanced={() => { setResolutionCloseDraft(null); selectRightTab("passport"); }}
                   /></div>
                 ) : resolutionCloseDraft ? (
                   <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/70 px-4 py-6 backdrop-blur-sm" role="presentation">

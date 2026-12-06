@@ -443,6 +443,23 @@ async def test_adapter_rejects_unsafe_or_malformed_response(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("http_status", [502, 503, 504])
+async def test_adapter_maps_proxy_outage_without_correlation_to_unavailable(http_status: int) -> None:
+    async def proxy_error(_request: web.Request) -> web.Response:
+        return web.Response(text="<html>Endpoint is unavailable</html>", content_type="text/html", status=http_status)
+
+    app = web.Application()
+    app.router.add_get("/api/v1/devices/{device_id}", proxy_error)
+    server = TestServer(app)
+    await server.start_server()
+    try:
+        result = await _adapter(server).read_device(EndpointDeviceRef(external_id=DEVICE_ID))
+        assert isinstance(result, EndpointUnavailable)
+    finally:
+        await server.close()
+
+
+@pytest.mark.asyncio
 async def test_adapter_maps_timeout_to_typed_unavailable() -> None:
     async def device(_request: web.Request) -> web.Response:
         await asyncio.sleep(0.05)

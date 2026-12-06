@@ -34,6 +34,7 @@ import {
   type ObserverTraceDetailPayload,
 } from "./observer-workbench-api";
 import { buildBundleEvidenceStats, buildTraceEvidenceSources } from "./observer-evidence";
+import { ObserverTraceFilterForm, type ObserverTraceFilters } from "./observer-trace-filters";
 import {
   type AdminObserverRootKindFilter,
   type AdminObserverTraceItem,
@@ -44,11 +45,12 @@ const LOOKBACK_OPTIONS = [
   { hours: 6, label: "6 часов" },
   { hours: 24, label: "24 часа" },
   { hours: 72, label: "72 часа" },
+  { hours: 168, label: "7 дней" },
 ] as const;
 
 const OBSERVER_TABS = [
-  { value: "quick", label: "Обзор" },
   { value: "traces", label: "Трассы" },
+  { value: "quick", label: "Обзор" },
   { value: "signatures", label: "Сигнатуры" },
   { value: "degradations", label: "Деградации" },
   { value: "runtime", label: "Runtime" },
@@ -75,7 +77,6 @@ type ActionFeedback =
 
 type ObserverQuickPanelProps = {
   deviceId: string | null;
-  deviceLabel: string;
 };
 
 function formatDateTime(value: string | null | undefined): string {
@@ -158,32 +159,6 @@ function getStatusTone(status: string | null | undefined) {
     default:
       return "neutral" as const;
   }
-}
-
-function traceMatchesSearch(trace: AdminObserverTraceItem, query: string): boolean {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) {
-    return true;
-  }
-  return [
-    trace.trace_id,
-    trace.display_title ?? "",
-    trace.display_subtitle ?? "",
-    trace.root_kind_label,
-    trace.status_label,
-    trace.ticket_code ?? "",
-    trace.ticket_title ?? "",
-    trace.ticket_id ?? "",
-    trace.device_hostname ?? "",
-    trace.device_label ?? "",
-    trace.operation_label ?? "",
-    trace.primary_tool_name ?? "",
-    trace.primary_module_name ?? "",
-    trace.latest_error_label ?? "",
-    trace.operation_id ?? "",
-    trace.device_id ?? "",
-    trace.job_id ?? "",
-  ].some((value) => value.toLowerCase().includes(normalized));
 }
 
 function traceDisplayTitle(trace: AdminObserverTraceItem): string {
@@ -315,18 +290,28 @@ function ActionFeedbackBanner({ feedback }: { feedback: ActionFeedback }) {
 }
 
 function TraceList({
+  error,
   emptyText,
   items,
   loading,
   selectedTraceId,
   onSelect,
 }: {
+  error?: Error | null;
   emptyText: string;
   items: AdminObserverTraceItem[];
   loading?: boolean;
   selectedTraceId: string | null;
   onSelect: (traceId: string) => void;
 }) {
+  if (error) {
+    return (
+      <p className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700" role="alert">
+        {error.message}
+      </p>
+    );
+  }
+
   if (loading) {
     return (
       <div className="rounded-[1.1rem] border border-dashed border-border bg-surface-subtle px-4 py-8 text-sm text-slate-500">
@@ -419,7 +404,7 @@ function TraceDetailCard({
   if (!detail) {
     return (
       <div className="rounded-[1.1rem] border border-dashed border-border bg-surface-subtle px-5 py-10 text-sm text-slate-500">
-        Выберите трассу слева, чтобы открыть spans, ошибки, связи и agent actions.
+        Выберите трассу, чтобы открыть её события, ошибки и связи.
       </div>
     );
   }
@@ -802,15 +787,15 @@ function TraceDetailCard({
   );
 }
 
-export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanelProps) {
+export function ObserverQuickPanel({ deviceId }: ObserverQuickPanelProps) {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [lookbackHours, setLookbackHours] = useState<number>(24);
-  const [activeTab, setActiveTab] = useState<ObserverTab>("quick");
+  const [activeTab, setActiveTab] = useState<ObserverTab>("traces");
   const [statusFilter, setStatusFilter] = useState<AdminObserverTraceStatusFilter>("all");
   const [rootKindFilter, setRootKindFilter] = useState<AdminObserverRootKindFilter>("all");
   const [search, setSearch] = useState("");
-  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
+  const [traceFilters, setTraceFilters] = useState<ObserverTraceFilters>({});
   const [selectedSignatureId, setSelectedSignatureId] = useState<string | null>(null);
   const [selectedDegradationKey, setSelectedDegradationKey] = useState<string | null>(null);
   const [settingsDraft, setSettingsDraft] = useState<ObserverSettingsDraft | null>(null);
@@ -818,46 +803,59 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
   const [actionFeedback, setActionFeedback] = useState<ActionFeedback>(null);
   const deferredSearch = useDeferredValue(search);
   const urlTraceId = searchParams.get("trace_id")?.trim() || null;
+  const selectedTraceId = searchParams.get("selected_trace_id")?.trim() || urlTraceId;
   const urlTicketId = searchParams.get("ticket_id")?.trim() || null;
   const urlOperationId = searchParams.get("operation_id")?.trim() || null;
+  const linkedDeviceId = searchParams.get("device_id")?.trim() || null;
+  const urlRootKind = searchParams.get("root_kind")?.trim() || null;
+  const urlPlaybookRunId = Number(searchParams.get("playbook_run_id")) || null;
+  const urlStepRunId = Number(searchParams.get("step_run_id")) || null;
+  const hasLinkedFilter = Boolean(urlTraceId || urlTicketId || urlOperationId || linkedDeviceId || urlPlaybookRunId || urlStepRunId || urlRootKind);
+  const effectiveDeviceId = deviceId ?? linkedDeviceId;
 
-  function selectTrace(traceId: string | null, syncUrl = false) {
-    setSelectedTraceId(traceId);
-    if (!syncUrl) {
-      return;
-    }
+  function clearLinkedFilter() {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      if (traceId) {
-        next.set("trace_id", traceId);
-      } else {
-        next.delete("trace_id");
+      for (const key of ["trace_id", "selected_trace_id", "ticket_id", "operation_id", "device_id", "root_kind", "playbook_run_id", "step_run_id"]) {
+        next.delete(key);
       }
-      next.delete("ticket_id");
-      next.delete("operation_id");
+      return next;
+    }, { replace: true });
+    setRootKindFilter("all");
+  }
+
+  function selectTrace(traceId: string) {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set("selected_trace_id", traceId);
       return next;
     }, { replace: true });
   }
 
   const quickQuery = useQuery({
     queryKey: ["observer-workbench-quick", deviceId, lookbackHours],
-    queryFn: () => fetchObserverWorkbenchQuick({ deviceId, lookbackHours }),
+    queryFn: () => fetchObserverWorkbenchQuick({ deviceId, lookbackHours, storedOnly: true }),
+    enabled: activeTab === "quick",
     retry: false,
   });
 
   const tracesQuery = useQuery({
-    queryKey: ["observer-workbench-traces", deviceId, lookbackHours, statusFilter, rootKindFilter, deferredSearch, urlTraceId, urlTicketId, urlOperationId],
+    queryKey: ["observer-workbench-traces", effectiveDeviceId, lookbackHours, statusFilter, rootKindFilter, deferredSearch, urlTraceId, urlTicketId, urlOperationId, urlPlaybookRunId, urlStepRunId, traceFilters],
     queryFn: () =>
       fetchObserverWorkbenchTraces({
-        deviceId,
+        deviceId: effectiveDeviceId,
         lookbackHours,
         statusFilter,
         rootKindFilter,
         limit: 40,
-        query: deferredSearch || null,
+        query: deferredSearch.trim() || null,
         traceId: urlTraceId,
         ticketId: urlTicketId,
         operationId: urlOperationId,
+        playbookRunId: urlPlaybookRunId,
+        stepRunId: urlStepRunId,
+        storedOnly: true,
+        ...traceFilters,
       }),
     retry: false,
   });
@@ -870,7 +868,9 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
         lookbackHours,
         rootKindFilter,
         limit: 40,
+        storedOnly: true,
       }),
+    enabled: activeTab === "signatures",
     retry: false,
   });
 
@@ -883,6 +883,7 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
         rootKindFilter,
         limit: 40,
       }),
+    enabled: activeTab === "degradations",
     retry: false,
   });
 
@@ -895,6 +896,7 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
   const settingsQuery = useQuery({
     queryKey: ["observer-workbench-settings"],
     queryFn: fetchObserverSettings,
+    enabled: activeTab === "runtime",
     retry: false,
   });
 
@@ -908,21 +910,20 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
   }, [settingsDraft, settingsQuery.data]);
 
   useEffect(() => {
-    if (!urlTraceId && !urlTicketId && !urlOperationId) {
-      return;
+    if (hasLinkedFilter || selectedTraceId) {
+      setActiveTab("traces");
     }
-    setActiveTab("traces");
-    setStatusFilter("all");
-    setRootKindFilter("all");
-    setSearch("");
-    if (urlTraceId) {
-      setSelectedTraceId(urlTraceId);
+  }, [hasLinkedFilter, selectedTraceId]);
+
+  useEffect(() => {
+    if (urlRootKind) {
+      setRootKindFilter(urlRootKind as AdminObserverRootKindFilter);
     }
-  }, [urlOperationId, urlTicketId, urlTraceId]);
+  }, [urlRootKind]);
 
   const visibleTraces = useMemo(
-    () => (tracesQuery.data?.traces ?? []).filter((trace) => traceMatchesSearch(trace, deferredSearch)),
-    [deferredSearch, tracesQuery.data?.traces],
+    () => tracesQuery.data?.traces ?? [],
+    [tracesQuery.data?.traces],
   );
 
   const visibleSignatures = useMemo(
@@ -935,22 +936,6 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
     () => (degradationsQuery.data ?? []).filter((item) => degradationMatchesSearch(item, deferredSearch)),
     [deferredSearch, degradationsQuery.data],
   );
-
-  useEffect(() => {
-    if (!visibleTraces.length) {
-      if (urlTraceId && selectedTraceId === urlTraceId) {
-        return;
-      }
-      selectTrace(null);
-      return;
-    }
-    if (urlTraceId && selectedTraceId === urlTraceId) {
-      return;
-    }
-    if (!selectedTraceId || !visibleTraces.some((trace) => trace.trace_id === selectedTraceId)) {
-      selectTrace(visibleTraces[0].trace_id);
-    }
-  }, [selectedTraceId, urlTraceId, visibleTraces]);
 
   useEffect(() => {
     if (!visibleSignatures.length) {
@@ -982,9 +967,9 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
     queryKey: ["observer-workbench-trace-detail", selectedTraceId],
     queryFn: () =>
       fetchObserverWorkbenchTraceDetail(selectedTraceId!, {
-        includeAgentActions: false,
+        storedOnly: true,
       }),
-    enabled: Boolean(selectedTraceId),
+    enabled: activeTab === "traces" && Boolean(selectedTraceId),
     retry: false,
   });
 
@@ -994,10 +979,9 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
       fetchObserverDiagnosticsBundle({
         traceId: selectedTraceId,
         lookbackHours,
-        includeAgentActions: true,
-        actionLimit: 80,
+        storedOnly: true,
       }),
-    enabled: Boolean(selectedTraceId),
+    enabled: activeTab === "traces" && Boolean(selectedTraceId),
     retry: false,
   });
 
@@ -1075,12 +1059,12 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
       ? "Поиск по signature, component или tool"
       : activeTab === "degradations"
         ? "Поиск по tool, module или operation kind"
-        : "Поиск по trace id, ticket или operation";
+        : "Трасса, тикет или операция";
 
   function openTrace(traceId: string) {
     startTransition(() => {
       setActiveTab("traces");
-      selectTrace(traceId, true);
+      selectTrace(traceId);
     });
   }
 
@@ -1093,54 +1077,39 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-        <div className="max-w-3xl">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-brand-700">
-            Observability
-          </p>
-          <h2 className="mt-3 font-display text-3xl font-semibold tracking-tight text-slate-950">
-            Observer для {deviceLabel}
-          </h2>
-          <p className="mt-3 text-sm leading-7 text-slate-500 md:text-base">
-            Переносим быстрый observer-срез, поиск трасс, signatures, degradations и runtime settings
-            в единый SaaS workbench без legacy-техпанели.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 rounded-pill border border-border bg-white px-4 py-2.5 text-sm text-slate-600 shadow-soft">
             <Activity className="h-4 w-4 text-brand-600" />
             <span>Runtime: {runtime?.health?.status ?? "unknown"}</span>
           </div>
-          <Button
+          {activeTab === "runtime" ? <Button
             leadingIcon={<GitBranchPlus className="h-4 w-4" />}
             onClick={() => rebuildMutation.mutate()}
             variant="outline"
           >
-            {rebuildMutation.isPending ? "Пересобираем..." : "Пересобрать traces"}
-          </Button>
+            {rebuildMutation.isPending ? "Пересобираем..." : "Пересобрать трассы"}
+          </Button> : null}
           <Button
             leadingIcon={<RefreshCcw className="h-4 w-4" />}
             onClick={() => {
-              void Promise.all([
-                quickQuery.refetch(),
-                tracesQuery.refetch(),
-                signaturesQuery.refetch(),
-                degradationsQuery.refetch(),
-                runtimeQuery.refetch(),
-                settingsQuery.refetch(),
-              ]);
+              const activeQuery = {
+                quick: quickQuery,
+                traces: tracesQuery,
+                signatures: signaturesQuery,
+                degradations: degradationsQuery,
+                runtime: settingsQuery,
+              }[activeTab];
+              void Promise.all([activeQuery.refetch(), runtimeQuery.refetch()]);
             }}
             variant="outline"
           >
             Обновить
           </Button>
-        </div>
       </div>
 
       <ActionFeedbackBanner feedback={actionFeedback} />
 
-      <div className="grid gap-4 lg:grid-cols-4">
+      {activeTab === "quick" ? <div className="grid gap-4 lg:grid-cols-4">
         <div className="rounded-[1.3rem] border border-border bg-white px-5 py-5 shadow-soft">
           <p className="text-xs uppercase tracking-[0.22em] text-brand-700">Горячие traces</p>
           <p className="mt-3 text-3xl font-semibold tracking-tight text-slate-950">
@@ -1179,7 +1148,7 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
             Last projection: {formatDateTime(quickQuery.data?.runtime.last_projected_at)}
           </p>
         </div>
-      </div>
+      </div> : null}
 
       <div className="flex flex-wrap items-center gap-3">
         {LOOKBACK_OPTIONS.map((option) => (
@@ -1203,8 +1172,9 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
         ))}
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="space-y-3">
         <Tabs
+          className="w-fit rounded-xl"
           items={OBSERVER_TABS.map((item) => ({
             value: item.value,
             label: item.label,
@@ -1221,17 +1191,17 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
           value={activeTab}
         />
 
-        <div className="flex min-w-0 flex-col gap-3">
-          {activeTab === "runtime" ? null : (
+        {activeTab === "runtime" ? null : (
+          <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <SearchField
-              className="flex-1"
+              aria-label={mainSearchPlaceholder}
+              className="min-w-0 [&_input]:w-full"
               onChange={(event) => setSearch(event.target.value)}
               placeholder={mainSearchPlaceholder}
               value={search}
             />
-          )}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
             <Select
+              aria-label="Поток Observer"
               className="min-w-0"
               onChange={(event) => setRootKindFilter(event.target.value as AdminObserverRootKindFilter)}
               value={rootKindFilter}
@@ -1243,6 +1213,7 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
               ))}
             </Select>
             <Select
+              aria-label="Статус трассы"
               className="min-w-0"
               disabled={activeTab === "signatures" || activeTab === "degradations" || activeTab === "quick"}
               onChange={(event) => setStatusFilter(event.target.value as AdminObserverTraceStatusFilter)}
@@ -1255,7 +1226,7 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
               ))}
             </Select>
           </div>
-        </div>
+        )}
       </div>
 
       {activeTab === "quick" ? (
@@ -1351,20 +1322,25 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
       ) : null}
 
       {activeTab === "traces" ? (
+        <>
+        <ObserverTraceFilterForm onApply={setTraceFilters} values={traceFilters} />
+        {hasLinkedFilter ? (
+          <Button onClick={clearLinkedFilter} size="sm" variant="outline">
+            Сбросить фильтр из ссылки
+          </Button>
+        ) : null}
         <div className="grid gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
           <Card className="overflow-hidden xl:sticky xl:top-[8.5rem] xl:self-start">
             <CardHeader>
-              <CardTitle>Список traces</CardTitle>
-              <CardDescription>
-                Полный поиск по трассам, статусы и связка с ticket / operation.
-              </CardDescription>
+              <CardTitle>Список трасс</CardTitle>
             </CardHeader>
             <CardContent className="max-h-[min(68vh,52rem)] overflow-y-auto pr-2">
               <TraceList
-                emptyText="Для текущих фильтров traces не найдены."
+                emptyText="Для текущих фильтров трассы не найдены."
+                error={tracesQuery.error}
                 items={visibleTraces}
                 loading={tracesQuery.isLoading}
-                onSelect={(traceId) => selectTrace(traceId, true)}
+                onSelect={selectTrace}
                 selectedTraceId={selectedTraceId}
               />
             </CardContent>
@@ -1379,6 +1355,7 @@ export function ObserverQuickPanel({ deviceId, deviceLabel }: ObserverQuickPanel
             isLoading={traceDetailQuery.isLoading}
           />
         </div>
+        </>
       ) : null}
 
       {activeTab === "signatures" ? (

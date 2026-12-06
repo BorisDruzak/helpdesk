@@ -10,6 +10,7 @@ from app.services.endpoint_diagnostic_operation_service import (
     EndpointDiagnosticOperationService,
     EndpointDiagnosticOperationConflict,
     EndpointDiagnosticOperationRequest,
+    EndpointDiagnosticOperationUnavailable,
     validate_endpoint_operation_idempotency_key,
     remote_endpoint_idempotency_key,
 )
@@ -92,6 +93,21 @@ async def test_create_uses_server_generated_deterministic_identity_and_never_rem
         "created_at": datetime(2026, 8, 17, tzinfo=timezone.utc),
     }
     assert uuid.UUID(created["trace_id"])
+
+
+@pytest.mark.asyncio
+async def test_expected_endpoint_target_is_not_replaced_during_operation_admission() -> None:
+    store = _Store()
+    service = EndpointDiagnosticOperationService(
+        access_service=_Access(), device_resolver=_Resolver(), store=store,
+    )
+    with pytest.raises(EndpointDiagnosticOperationUnavailable, match="ENDPOINT_DEVICE_MAPPING_CHANGED"):
+        await service.create(
+            actor=_Actor(),
+            request=EndpointDiagnosticOperationRequest(ticket_id="ticket-1", idempotency_key="caller-key-0001"),
+            expected_device_ref="previously-checked-device",
+        )
+    assert store.created == []
 
 
 @pytest.mark.parametrize(

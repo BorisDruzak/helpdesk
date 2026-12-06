@@ -1,0 +1,25 @@
+[Unit]
+Description=Export registered UI_VPN statuses for Helpdesk
+Wants=helpdesk-ui-vpn-routes-export.service
+After=helpdesk-ui-vpn-routes-export.service
+
+[Service]
+Type=oneshot
+User=openvpn-web
+Group=helpdesk-ui-vpn-observations
+SupplementaryGroups=openvpn-web
+WorkingDirectory=/opt/openvpn-web
+StateDirectory=helpdesk-ui-vpn-observations
+StateDirectoryMode=0750
+ExecStart=/opt/openvpn-web/.venv/bin/python -B /opt/helpdesk-ui-vpn-observations/ui_vpn_observations.py
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+UMask=0027
+TimeoutStartSec=20s

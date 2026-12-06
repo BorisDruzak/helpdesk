@@ -25,7 +25,6 @@ export function OperationsTable({ operations, onCancel, onRetry }: OperationsTab
             <th className="px-3 py-3">Начало</th>
             <th className="px-3 py-3">Завершение</th>
             <th className="px-3 py-3">Повторы</th>
-            <th className="px-3 py-3">Trace</th>
             <th className="px-3 py-3">Действия</th>
           </tr>
         </thead>
@@ -44,9 +43,6 @@ export function OperationsTable({ operations, onCancel, onRetry }: OperationsTab
               <td className="px-3 py-3 text-xs">{operation.queuedOrStartedLabel}</td>
               <td className="px-3 py-3 text-xs">{operation.finishedLabel ?? "В процессе"}</td>
               <td className="px-3 py-3 text-xs">{operation.metaLabels.find((label) => label.startsWith("Повторы"))?.replace(/^Повторы:\s*/, "") ?? "Нет"}</td>
-              <td className="px-3 py-3 text-xs">
-                {operation.traceUrl ? <a className="text-blue-200 hover:text-blue-100" href={operation.traceUrl}>{operation.traceRelationLabel}</a> : "Нет trace"}
-              </td>
               <td className="px-3 py-3">
                 <div className="flex gap-2">
                   <button className="rounded-lg border border-white/10 px-2 py-1 text-xs font-semibold text-slate-200 disabled:opacity-50" disabled={!operation.canRetry} onClick={() => onRetry(operation.id)} type="button">

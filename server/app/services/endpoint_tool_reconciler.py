@@ -1,19 +1,23 @@
 """Resume immutable Endpoint runs without resubmitting accepted remote intents."""
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from pydantic import ValidationError
-from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo, ToolRunProjection, remote_tool_key
+from app.repos.endpoint_tool_runs_repo import EndpointToolRunsRepo, TERMINAL, ToolRunProjection, remote_tool_key
+from diagnostics.catalog_endpoint_evidence import project_automatic_tool_evidence
+from playbooks.catalog_diagnostics import ACTOR_ID as CATALOG_DIAGNOSTIC_ACTOR
 from domain_ports.endpoint import (
     EndpointDeviceRef, EndpointOperationRef, EndpointNotFound, EndpointUnavailable,
     EndpointUnauthorized, EndpointForbidden, EndpointOperationProjection,
     EndpointOperationCreateRequest, EndpointOperationCorrelation, EndpointDiagnosticParameters,
 )
-from domain_ports.endpoint_context import EndpointContextCollection, EndpointCollectionDetails
-from domain_ports.endpoint_module_contracts_generated import ModuleOperationCreateV1, ModuleOperationV1, ModuleOperationDetailV1
-from endpoint_adapter.modules_wire import validate_module_projection, validate_result_request
+from domain_ports.endpoint_context import EndpointContextCollection, EndpointCollectionDetails, EndpointDeviceContext
+from domain_ports.endpoint_module_contracts_generated import (
+    EndpointDiagnosticDeliveryV1, ModuleOperationCreateV1, ModuleOperationV1, ModuleOperationDetailV1,
+)
+from endpoint_adapter.modules_wire import validate_delivery_binding, validate_module_projection, validate_result_request
 
 _LOG = logging.getLogger(__name__)
 
@@ -32,7 +36,10 @@ class EndpointToolReconciler:
             if not claims: break
             claim = claims[0]
             try:
-                projection = await self.project(claim.run)
+                if claim.run.actor_id == CATALOG_DIAGNOSTIC_ACTOR and clock - claim.run.created_at > timedelta(minutes=10):
+                    projection = ToolRunProjection("expired", error_code="endpoint_automatic_check_expired")
+                else:
+                    projection = await self.project(claim.run)
             except (ValueError, ValidationError):
                 projection = ToolRunProjection("failed", error_code="endpoint_invalid_projection")
             except Exception:
@@ -41,7 +48,10 @@ class EndpointToolReconciler:
                 projection = ToolRunProjection(claim.run.status, error_code="endpoint_unavailable", retry_seconds=min(300, 5 * 2 ** min(claim.run.attempt_count, 6)))
             async with self.sessions() as session:
                 async with session.begin():
-                    await EndpointToolRunsRepo(session).commit_projection(claim, projection, now=now or datetime.now(timezone.utc))
+                    checked_at = now or datetime.now(timezone.utc)
+                    committed = await EndpointToolRunsRepo(session).commit_projection(claim, projection, now=checked_at)
+                    if committed and claim.run.actor_id == CATALOG_DIAGNOSTIC_ACTOR and projection.status in TERMINAL:
+                        await project_automatic_tool_evidence(session, claim.run, projection, checked_at)
             processed += 1
         return processed
 
@@ -51,7 +61,26 @@ class EndpointToolReconciler:
         code = "endpoint_result_expired" if isinstance(result, EndpointNotFound) and run.remote_ref else getattr(result, "code", "endpoint_invalid_projection")
         return ToolRunProjection("failed", error_code=code)
 
+    async def _reobserved_snapshot(self, device, collection):
+        context = await self.endpoint.read_device_context(device)
+        if not isinstance(context, EndpointDeviceContext) or context.device.id != collection.device_id:
+            return None
+        # Endpoint deduplicates unchanged snapshots but records the new
+        # observation time. A different observation cannot prove this result.
+        if not any(item.profile == collection.profile and item.last_collected_at == collection.completed_at
+                   for item in context.profiles):
+            return None
+        return next((item for item in context.snapshots
+                     if item.profile == collection.profile and item.semantic_hash
+                     and item.collected_at <= collection.completed_at), None)
+
     async def project(self, run):
+        if getattr(run, "actor_id", None) == CATALOG_DIAGNOSTIC_ACTOR and not run.remote_ref:
+            from diagnostics.providers.catalog_diagnostics import automatic_tool_target_error
+
+            target_error = await automatic_tool_target_error(run, self.sessions)
+            if target_error:
+                return ToolRunProjection("failed", error_code=target_error)
         device = EndpointDeviceRef(external_id=run.device_ref)
         request = run.request
         key = remote_tool_key(request.kind, run.run_id)
@@ -68,6 +97,7 @@ class EndpointToolReconciler:
             if str(result.device_id) != run.device_ref or result.module_key != request.module_key or result.version != request.version or run.remote_ref and str(result.operation_id) != run.remote_ref:
                 return ToolRunProjection("failed", error_code="endpoint_invalid_projection")
             validate_module_projection(result)
+            delivery_snapshot = None
             if isinstance(result, ModuleOperationDetailV1):
                 if [s.capability for s in result.steps] != [s.capability for s in request.recipe.steps]:
                     return ToolRunProjection("failed", error_code="endpoint_invalid_projection")
@@ -76,14 +106,27 @@ class EndpointToolReconciler:
                         validate_result_request(step, recipe_step, request.inputs)
                 except ValueError:
                     return ToolRunProjection("failed", error_code="endpoint_invalid_projection")
+                delivery = await self.modules.read_module_delivery(EndpointOperationRef(external_id=run.remote_ref))
+                if isinstance(delivery, EndpointDiagnosticDeliveryV1):
+                    try:
+                        validate_delivery_binding(delivery, run.device_ref, run.remote_ref, request.recipe)
+                    except ValueError:
+                        pass
+                    else:
+                        # Detail and delivery are separate reads. Pair only the same lifecycle states.
+                        if delivery.state == result.status and all(
+                            fact.state == step.status for fact, step in zip(delivery.steps, result.steps, strict=True)
+                        ):
+                            delivery_snapshot = delivery.model_dump(mode="json")
                 if result.status == "succeeded" and any(s.status != "succeeded" or s.safe_result is None for s in result.steps):
-                    return ToolRunProjection("failed", remote_ref=str(result.operation_id), error_code="endpoint_result_expired")
+                    return ToolRunProjection("failed", remote_ref=str(result.operation_id), error_code="endpoint_result_expired",
+                                             delivery_snapshot=delivery_snapshot)
                 snapshot = result.model_dump(mode="json")
             else:
                 snapshot = None
             # Creation acknowledges an intent; poll detail even if the returned parent is terminal.
             status = result.status if snapshot is not None else ("running" if result.status in {"succeeded", "failed", "expired", "canceled"} else result.status)
-            return ToolRunProjection(status, str(result.operation_id), snapshot)
+            return ToolRunProjection(status, str(result.operation_id), snapshot, delivery_snapshot=delivery_snapshot)
         if request.kind == "context_collection":
             if run.remote_ref:
                 result = await self.endpoint.read_context_collection(UUID(run.remote_ref))
@@ -96,10 +139,12 @@ class EndpointToolReconciler:
                 snapshot = None
             if str(collection.device_id) != run.device_ref or collection.profile != request.profile:
                 return ToolRunProjection("failed", error_code="endpoint_invalid_projection")
+            if run.remote_ref and collection.status == "completed" and collection.completed_at and snapshot is None:
+                snapshot = await self._reobserved_snapshot(device, collection)
             state = {"requested": "queued", "queued": "queued", "delivered": "delivered", "collecting": "running", "result_received": "running", "validated": "running", "completed": "succeeded", "failed": "failed", "expired": "expired"}[collection.status]
             if state == "succeeded" and snapshot is None:
                 state = "running" if not run.remote_ref else "failed"
-            error = "endpoint_result_expired" if collection.status == "completed" and run.remote_ref and snapshot is None else collection.failure_code
+            error = "endpoint_result_expired" if state == "failed" and collection.status == "completed" else collection.failure_code
             return ToolRunProjection(state, str(collection.id), snapshot.model_dump(mode="json") if snapshot else None, error)
         if run.remote_ref:
             result = await self.endpoint.read_operation(EndpointOperationRef(external_id=run.remote_ref))

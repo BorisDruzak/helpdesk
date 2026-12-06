@@ -4,6 +4,38 @@ from tickets.request_scenario_catalog import category_path_is_public
 from tickets.service_catalog_contract import REQUEST_TYPE_LABELS_RU
 from datetime import datetime
 
+def admin_catalog_guide(identifier, title, raw):
+    if not raw or not raw.get("catalog_guide_entry_key"):
+        return None
+    from tickets.request_scenario_catalog import catalog_guide_page, catalog_guide_questions
+    from web_api.dto.request_scenario import ScenarioDraftDefinition
+
+    try:
+        definition = ScenarioDraftDefinition.model_validate(raw)
+    except ValueError:
+        return None
+    entry, page = catalog_guide_page(definition)
+    if entry is None:
+        return None
+    result = {"identifier": identifier, "title": title, "target_block_id": entry.target_block_id}
+    if page is not None:
+        names = {"catalog_area": "areas", "catalog_symptom": "symptoms"}
+        for question in catalog_guide_questions(page):
+            result[names[question["key"]]] = [option for option in question["options"] if option["value"] != "unknown"]
+    return result
+
+
+def draft_definition_changed(draft, published):
+    """Compare normalized authoring content, including edits outside entrances."""
+    if published is None:
+        return True
+    from web_api.dto.request_scenario import ScenarioDraftDefinition
+    try:
+        return (ScenarioDraftDefinition.model_validate(draft).model_dump(mode='json')
+                != ScenarioDraftDefinition.model_validate(published).model_dump(mode='json'))
+    except ValueError:
+        return True
+
 
 def offering_type_search_text(offering):
     metadata = offering.get("metadata") or {}
@@ -42,13 +74,13 @@ def offering_cards(offerings, scenarios, categories, services, *, query="", stat
         if selected is not None and not category_ids.intersection(selected):
             continue
         active = next((item for item in current if item["enabled"] and item["published_version"] and item.get("published_route_available", True)
-            and category_path_is_public(item["category_id"], by_category)), None)
+            and category_path_is_public(item.get("published_category_id", item["category_id"]), by_category)), None)
         service = by_service.get(offering.get("service_code"), {})
         available = all(item.get("visibility") == "public" and item.get("lifecycle_status") == "published"
             for item in (service, offering)) and bool(offering.get("request_template_key"))
         matches = status == "all" or status == "available" and available or status == "hidden" and not available or status == "form_only" and available and active is None or status == "guided" and available and active is not None or any(
             item["status"] == status or status == "errors" and item["issues"] and not item["archived"]
-            or status == "draft" and not item["archived"] and not item["published_version_id"] for item in history)
+            or status == "draft" and not item["archived"] and (not item["published_version_id"] or item.get("has_draft_changes", False)) for item in history)
         if not matches:
             continue
         # Search only public catalog fields and the existing canonical type labels.

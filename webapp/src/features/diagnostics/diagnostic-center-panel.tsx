@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import {
   Activity,
   ClipboardCheck,
@@ -38,12 +38,14 @@ import {
   type DiagnosticCapability,
   type DiagnosticEvidence,
   type DiagnosticCapabilityRunResult,
+  type DiagnosticOverview,
   type EndpointDiagnosticOperation,
 } from "./api";
 import { normalizeCapabilityParamSchema } from "./params-schema";
 import { clearEndpointRunKey, pendingEndpointRunKey } from "./endpoint-run-intent";
 import { fetchSupportBootstrap } from "../queues/api";
 import { EndpointToolsPanel } from "../endpoint-tools/endpoint-tools-panel";
+import { VpnDiagnosticWorkflowPanel, vpnWorkflowIsActive } from "./vpn-diagnostic-workflow";
 
 type DiagnosticCenterPanelProps = {
   ticketId: string;
@@ -274,11 +276,52 @@ function summarizeRunResult(result: Record<string, unknown> | null): string | nu
 export function DiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) {
   const { session } = useSession();
   const feature=useQuery({queryKey:["support-bootstrap",session?.user_login],queryFn:fetchSupportBootstrap,staleTime:60000,retry:false});
-  if(feature.data?.features.includes("endpoint_tools_workspace")) return <EndpointToolsPanel ticketId={ticketId}/>;
-  return <LegacyDiagnosticCenterPanel ticketId={ticketId}/>;
+  const overviewQuery = useQuery({
+    queryKey: ["ticket-diagnostics-overview", ticketId, session?.user_login ?? ""],
+    queryFn: () => getTicketDiagnosticsOverview(ticketId),
+    retry: false,
+    refetchInterval: query => vpnWorkflowIsActive(query.state.data?.vpn_workflow) ? 2500 : false,
+  });
+  const workflow = overviewQuery.data?.vpn_workflow;
+  const overview = overviewQuery.data;
+  const automaticEvidence = overview?.automatic_evidence ?? overview?.latest_evidence.filter(item =>
+    item.kind === "catalog.diagnostics" || item.kind === "catalog.endpoint_result",
+  ) ?? [];
+  return (
+    <div className="space-y-5">
+      {workflow && <VpnDiagnosticWorkflowPanel key={`${session?.user_login ?? ""}:${ticketId}`} ticketId={ticketId} workflow={workflow} />}
+      {feature.data?.features.includes("endpoint_tools_workspace")
+        ? <>
+            {automaticEvidence.length > 0 && (
+              <section aria-label="Автоматические проверки" className="space-y-3 rounded-xl border border-border bg-white p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-semibold text-slate-950">Автоматические проверки</h2>
+                  <Button size="sm" variant="outline" onClick={() => void overviewQuery.refetch()}>
+                    Обновить результаты
+                  </Button>
+                </div>
+                {automaticEvidence.map(item => (
+                  <article key={item.id} className="break-words rounded-lg bg-surface-subtle p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="text-sm font-medium text-slate-950">{item.title}</h3>
+                      <Badge tone={statusTone(item.status)}>{label(item.status)}</Badge>
+                    </div>
+                    {item.summary && <p className="mt-1 text-sm text-slate-700">{item.summary}</p>}
+                    <p className="mt-1 text-xs text-slate-500">{formatDateTime(item.observed_at)}</p>
+                  </article>
+                ))}
+              </section>
+            )}
+            <EndpointToolsPanel ticketId={ticketId} />
+          </>
+        : <LegacyDiagnosticCenterPanel ticketId={ticketId} overviewQuery={overviewQuery} />}
+    </div>
+  );
 }
 
-function LegacyDiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) {
+function LegacyDiagnosticCenterPanel({ ticketId, overviewQuery }: DiagnosticCenterPanelProps & {
+  overviewQuery: UseQueryResult<DiagnosticOverview, Error>;
+}) {
   const queryClient = useQueryClient();
   const { session } = useSession();
   const [targetFilter, setTargetFilter] = useState(ALL_FILTER);
@@ -296,13 +339,8 @@ function LegacyDiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) {
   const [lastActionMessage, setLastActionMessage] = useState<string | null>(null);
   const [lastRunResult, setLastRunResult] = useState<DiagnosticCapabilityRunResult | null>(null);
 
-  const overviewQuery = useQuery({
-    queryKey: ["ticket-diagnostics-overview", ticketId],
-    queryFn: () => getTicketDiagnosticsOverview(ticketId),
-    retry: false,
-  });
   const capabilitiesQuery = useQuery({
-    queryKey: ["ticket-diagnostics-capabilities", ticketId],
+    queryKey: ["ticket-diagnostics-capabilities", ticketId, session?.user_login ?? ""],
     queryFn: () => listTicketDiagnosticCapabilities(ticketId),
     retry: false,
   });
@@ -328,10 +366,14 @@ function LegacyDiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) {
   const sessions = sessionsQuery.data ?? [];
   const overview = overviewQuery.data ?? null;
   const endpointOperations = overview?.endpoint_operations ?? [];
+  const hasVpnWorkflow = Boolean(overview?.vpn_workflow);
 
   const filteredCapabilities = useMemo(
     () =>
       capabilities.filter((capability) => {
+        if (hasVpnWorkflow && isEndpointDiagnosticCapability(capability)) {
+          return false;
+        }
         if (targetFilter !== ALL_FILTER && capability.execution_target !== targetFilter) {
           return false;
         }
@@ -346,7 +388,7 @@ function LegacyDiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) {
         }
         return true;
       }),
-    [capabilities, domainFilter, perspectiveFilter, providerFilter, targetFilter],
+    [capabilities, domainFilter, hasVpnWorkflow, perspectiveFilter, providerFilter, targetFilter],
   );
 
   const selectedCapability =
@@ -357,7 +399,7 @@ function LegacyDiagnosticCenterPanel({ ticketId }: DiagnosticCenterPanelProps) {
     [selectedCapability?.id, selectedCapability?.params_schema, selectedCapabilityParams],
   );
   const selectedCapabilityBlockedTitle = selectedCapability ? blockedCapabilityTitle(selectedCapability) : null;
-  const hasEndpointDiagnostic = endpointOperations.length > 0 || capabilities.some(isEndpointDiagnosticCapability);
+  const hasEndpointDiagnostic = !hasVpnWorkflow && (endpointOperations.length > 0 || capabilities.some(isEndpointDiagnosticCapability));
   const endpointQueueIsOffline = endpointOperations.some((operation) => operation.status === "queued");
   const runAccess = selectedCapability ? requireToolRunPermission(session, selectedCapability.risk_level) : null;
   const manualAccess = requirePermission(session, "diagnostics.create_manual_evidence");

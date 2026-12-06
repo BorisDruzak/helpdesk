@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
 
+import { VkTeamsProfile } from "../../features/auth/vk-teams-profile";
+import { EmailSettings } from "../../features/notifications/email-settings";
 import { updateRequesterProfile } from "../../features/requester/api";
 import {
   requesterInvalidations,
@@ -23,6 +25,7 @@ import {
   safeNextPath,
   type ProfileMode,
 } from "./profile-workflow";
+import { InventoryComputers } from "./inventory-computers";
 import { Button, InlineAlert } from "../../features/requester/ui/form-controls";
 import {
   ProfileCompletionAlert,
@@ -53,8 +56,7 @@ export function RequesterProfilePage() {
   const departments = useMemo(() => profile?.department_id && !activeDepartments.some(option => option.value === profile.department_id)
     ? [...activeDepartments, {value:profile.department_id,label:detail?.requester_context?.profile?.department || "Ранее указанный отдел",disabled:true}]
     : activeDepartments, [activeDepartments,profile?.department_id,detail?.requester_context?.profile?.department]);
-  const locations = registryOptionsQuery.data?.locations ?? [];
-  const fields = useMemo(() => fieldsWithRuntimeOptions(schema, departments, locations), [departments, locations, schema]);
+  const fields = useMemo(() => fieldsWithRuntimeOptions(schema, departments), [departments, schema]);
   const visibleEditableFields = useMemo(
     () => fields.filter((field) => field.visible !== false && field.editable !== false),
     [fields],
@@ -195,7 +197,7 @@ export function RequesterProfilePage() {
             <p className="workspace-boot__eyebrow">Кабинет пользователя</p>
             <h1 className="mt-2 text-2xl font-semibold text-slate-950" id="requester-profile-title">{pageTitle}</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
-              Данные профиля помогают поддержке понять, где находится рабочее место и как быстрее связаться с вами.
+              Отдел и контакты помогают поддержке быстрее связаться с вами.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -226,6 +228,8 @@ export function RequesterProfilePage() {
       </header>
 
       <ProfileCompletionAlert completion={completion} />
+      {(!isEditing || (mode === "setup" && !isSetupRoute)) ? <VkTeamsProfile /> : null}
+      {!isEditing && detail?.account_summary?.login ? <EmailSettings login={detail.account_summary.login} /> : null}
 
       {notice ? (
         <InlineAlert aria-live="polite" role="status" tone="success">
@@ -268,6 +272,9 @@ export function RequesterProfilePage() {
           values={values}
         />
       )}
+      {!isEditing && detail?.inventory_devices_enabled && profile?.person_id ? (
+        <InventoryComputers personId={JSON.stringify([profile.person_id, detail.account_summary?.login])} />
+      ) : null}
     </div>
   );
 }

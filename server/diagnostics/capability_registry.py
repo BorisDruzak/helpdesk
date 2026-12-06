@@ -7,6 +7,8 @@ from diagnostics.providers.server_builtin import list_server_builtin_capabilitie
 from diagnostics.providers.server_connector import list_server_connector_capabilities
 from diagnostics.providers.static_providers import list_static_capabilities
 from diagnostics.providers.endpoint_platform import list_endpoint_platform_capabilities
+from diagnostics.providers.ui_vpn import ROUTE_CAPABILITY
+from playbooks.catalog_diagnostics import CAPABILITY as SCENARIO_DIAGNOSTICS_CAPABILITY
 
 
 def _merge_tool_blocks(raw_tool: Dict[str, Any]) -> Dict[str, Any]:
@@ -75,16 +77,20 @@ class CapabilityRegistry:
         state: Any = None,
         endpoint_diagnostic_execution_mode: str | None = None,
         endpoint_cutover_only: bool = False,
+        include_playbook_connectors: bool = False,
     ) -> None:
         self.state = state
         self.endpoint_diagnostic_execution_mode = endpoint_diagnostic_execution_mode
         self.endpoint_cutover_only = endpoint_cutover_only
+        self.include_playbook_connectors = include_playbook_connectors
 
     async def list_capabilities(self, *, device_id: Optional[str] = None) -> List[CapabilityDescriptor]:
         capabilities: List[CapabilityDescriptor] = []
         endpoint_mode = self._endpoint_diagnostic_mode()
         capabilities.extend(list_server_builtin_capabilities())
         capabilities.extend(list_server_connector_capabilities())
+        if self.include_playbook_connectors:
+            capabilities.extend((ROUTE_CAPABILITY, SCENARIO_DIAGNOSTICS_CAPABILITY))
         capabilities.extend(list_static_capabilities())
         capabilities.extend(list_endpoint_platform_capabilities(execution_mode=endpoint_mode))
         return self._dedupe(capabilities)

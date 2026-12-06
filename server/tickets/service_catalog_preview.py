@@ -48,7 +48,7 @@ def _safe_text(value: Any) -> str | None:
     return text or None
 
 
-async def simulate_service_catalog_processing(session: Any, payload: dict[str, Any], *, scenario_snapshot=None, allow_draft_offering: bool = False):
+async def simulate_service_catalog_processing(session: Any, payload: dict[str, Any], *, scenario_snapshot=None, allow_draft_offering: bool = False, allow_hidden_offering: bool = False):
     resolver = ServiceCatalogRuntimeResolver(session)
     try:
         selection = await resolver.resolve_selection(
@@ -58,18 +58,18 @@ async def simulate_service_catalog_processing(session: Any, payload: dict[str, A
             request_template_key=_safe_text(payload.get("request_template_key")),
             # Internal admin candidate preview only; never read this authority
             # from a requester payload or scenario answer.
-            actor_role="admin" if allow_draft_offering else "requester",
+            actor_role="admin" if allow_draft_offering or allow_hidden_offering else "requester",
             require_catalog=True,
         )
     except ServiceCatalogResolutionError as exc:
         raise ServiceCatalogPreviewError(exc.details) from exc
 
-    if allow_draft_offering and (not selection.service or not selection.offering
+    if (allow_draft_offering or allow_hidden_offering) and (not selection.service or not selection.offering
             or selection.service.get("lifecycle_status") != "published"
             or selection.service.get("visibility") != "public"
-            or selection.offering.get("visibility") != "public"
-            or selection.offering.get("lifecycle_status") not in {"draft", "published"}):
-        raise ServiceCatalogPreviewError({"offering_code": "draft candidate must have a published public parent and public visibility"})
+            or selection.offering.get("visibility") not in ({"public", "internal", "restricted"} if allow_hidden_offering else {"public"})
+            or selection.offering.get("lifecycle_status") not in ({"draft", "published"} if allow_draft_offering else {"published"})):
+        raise ServiceCatalogPreviewError({"offering_code": "admin candidate must retain a published public parent and an allowed lifecycle"})
 
     template_key = selection.request_template_key or _safe_text(payload.get("request_template_key"))
     if not template_key:
@@ -98,6 +98,8 @@ async def simulate_service_catalog_processing(session: Any, payload: dict[str, A
             validated = apply_scenario_processing_facts(validated, scenario_snapshot.get("processing_facts"))
             from tickets.request_scenario_processing import apply_scenario_map_processing
             validated = await apply_scenario_map_processing(session, validated, scenario_snapshot.get("map_processing"))
+            from tickets.request_scenario_ola import apply_scenario_ola
+            validated = apply_scenario_ola(validated, scenario_snapshot.get("ola_selection"))
     except ValueError as exc:
         from tickets.request_scenario_processing import ScenarioProcessingUnavailable
         details = exc.args[0] if exc.args else "invalid form payload"
@@ -119,6 +121,27 @@ async def simulate_service_catalog_processing(session: Any, payload: dict[str, A
     simulation = await PolicyHealthService(session).simulate(simulate_payload, validated_submission=validated)
     if scenario_snapshot and scenario_snapshot.get("map_processing") is not None:
         simulation["map_processing"] = deepcopy(scenario_snapshot["map_processing"])
+    if scenario_snapshot is not None:
+        if scenario_snapshot.get("ola_selection"):
+            ola = simulation.setdefault("ola", {})
+            ola["selection"] = deepcopy(scenario_snapshot["ola_selection"])
+            ola["source"] = deepcopy(scenario_snapshot["ola_selection"]["source"])
+        selected_sla = scenario_snapshot.get("sla_selection")
+        if (scenario_snapshot.get("map_processing") or {}).get("sla_profile") is not None:
+            profile = scenario_snapshot["map_processing"]["sla_profile"]
+            selected_sla = {"kind": "profile", "key": profile["key"], "source": profile["source"]}
+        sla = simulation.setdefault("sla", {})
+        sla["source"] = deepcopy(selected_sla["source"] if selected_sla else {"kind": "server"})
+        if selected_sla:
+            sla["selection"] = deepcopy(selected_sla)
+        selected_route = scenario_snapshot.get("routing_selection")
+        if (scenario_snapshot.get("map_processing") or {}).get("route") is not None:
+            route = scenario_snapshot["map_processing"]["route"]
+            selected_route = {"kind": "route", "key": route["key"], "source": route["source"]}
+        if selected_route:
+            routing = simulation.setdefault("routing", {})
+            routing["source"] = deepcopy(selected_route["source"])
+            routing["selection"] = deepcopy(selected_route)
     return selection, simulation
 
 
@@ -149,6 +172,8 @@ async def build_requester_service_catalog_preview(session: Any, payload: dict[st
     # The pre-create approver guarantee belongs to map-owned v3 processing.
     # Historical scenarios retain their canonical approval-wait behavior.
     map_processing = scenario_snapshot.get("map_processing") if scenario_snapshot is not None else None
+    if isinstance(map_processing, dict) and any(_minutes_label(sla.get(key)) is None for key in ("first_response_min", "resolution_min")):
+        blockers.append("Срок SLA недоступен. Обратитесь в поддержку.")
     if isinstance(map_processing, dict) and approval.get("required") and not approval.get("approvers"):
         blockers.append("Не удалось определить согласующего. Обратитесь в поддержку.")
 

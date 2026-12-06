@@ -25,6 +25,20 @@ it("starts the selected entrance instead of resuming another entrance", async ()
 });
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); });
+it("uses navigation actions without fabricating question answers", async () => {
+  const step = { id: "menu-session", revision: 1, state: "active", back_targets: [], block: { id: "menu", kind: "navigation", title: "Куда дальше?", actions: [{ key: "support", label: "Нужна помощь" }] } };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/advance")) {
+      expect(JSON.parse(String(init?.body))).toEqual({ expected_block_id: "menu", revision: 1, action_key: "support" });
+      return response({ ...step, revision: 2, block: { id: "finish", kind: "finish", title: "Готово" } });
+    }
+    return response(step);
+  });
+  vi.stubGlobal("fetch", fetcher); render(<ScenarioSession offering="it.menu" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Нужна помощь" }));
+  await screen.findByRole("heading", { name: "Готово" });
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/advance"))).toHaveLength(1);
+});
 
 it("automatically previews processing and opens the ticket after one explicit submission", async () => {
   const step = { id: "session", revision: 3, state: "active", back_targets: [], block: { id: "submit", kind: "submit_ticket", title: "Отправка" } };
@@ -107,6 +121,73 @@ it("keeps spaces and line breaks through character entry and the explicit answer
   expect(JSON.parse(String(answer?.[1]?.body)).answers).toEqual({
     details: "Не открывается  окно\nНужна помощь ", room: "Кабинет  12 ",
   });
+});
+
+it("prefills matching published fields for review without overwriting existing answers", async () => {
+  const step = { id: "guide-session", revision: 1, state: "active", back_targets: [], block: {
+    id: "details", kind: "form_page", title: "Опишите проблему", layout: "group",
+    fields: [
+      { key: "catalog_area", type: "select", label: "Где?", options: [{ value: "printer", label: "Принтер" }] },
+      { key: "catalog_symptom", type: "radio", label: "Что?", value: "other", options: [{ value: "other", label: "Другое" }, { value: "no_print", label: "Не печатает" }] },
+      { key: "details", type: "textarea", label: "Описание" },
+      { key: "unrelated", type: "text", label: "Другое поле" },
+    ],
+  } };
+  const fetcher = vi.fn(async (url: string, _init?: RequestInit) => response(url.endsWith("/answer")
+    ? { ...step, revision: 2, block: { id: "review", kind: "review", title: "Проверьте ответы" } } : step));
+  vi.stubGlobal("fetch", fetcher);
+  render(<ScenarioSession offering="other.unknown" entryPointKey="not_found" initialPrefill={{
+    answers: { catalog_area: "printer", catalog_symptom: "no_print" }, description: "Не печатает из Word", descriptionFieldKey: "details", launchKey: "catalog-selection",
+  }} />);
+
+  const description = await screen.findByRole("textbox", { name: "Описание" });
+  expect(screen.getByRole("combobox", { name: "Где?" })).toHaveValue("printer");
+  expect(screen.getByRole("radio", { name: "Другое" })).toBeChecked();
+  expect(description).toHaveValue("Не печатает из Word");
+  expect(screen.getByRole("textbox", { name: "Другое поле" })).toHaveValue("");
+  expect(fetcher.mock.calls).toHaveLength(1);
+  fireEvent.change(description, { target: { value: "Застревает бумага" } });
+  fireEvent.click(screen.getByRole("button", { name: "Продолжить" }));
+  await screen.findByRole("heading", { name: "Проверьте ответы" });
+  const answer = fetcher.mock.calls.find(([url]) => url.endsWith("/answer"));
+  expect(JSON.parse(String(answer?.[1]?.body)).answers).toEqual({
+    details: "Застревает бумага", catalog_area: "printer", catalog_symptom: "other",
+  });
+});
+
+it("keeps a resumed guide draft until the requester explicitly applies the new answers", async () => {
+  const saved = { id: "guide-existing", revision: 3, state: "active", back_targets: [{ id: "intake", title: "Первые вопросы" }], block: {
+    id: "review", kind: "review", title: "Проверьте черновик", answers: [
+      { key: "details", label: "Описание", type: "textarea", value: "Старое описание", display_value: "Старое описание" },
+    ],
+  } };
+  const rewound = { ...saved, revision: 4, back_targets: [], block: {
+    id: "intake", kind: "form_page", title: "Первые вопросы", fields: [
+      { key: "catalog_area", type: "select", label: "Где?", options: [{ value: "printer", label: "Принтер" }, { value: "app", label: "Программа" }], value: "app" },
+      { key: "details", type: "textarea", label: "Описание", value: "Старое описание" },
+      { key: "room", type: "text", label: "Кабинет", value: "301" },
+    ],
+  } };
+  sessionStorage.setItem("pc_client.scenario.session:employee:other.unknown:entry:not_found", saved.id);
+  const fetcher = vi.fn(async (url: string, _init?: RequestInit) => response(url.endsWith("/back") ? rewound : saved));
+  vi.stubGlobal("fetch", fetcher);
+  render(<ScenarioSession owner="employee" offering="other.unknown" entryPointKey="not_found" initialPrefill={{
+    answers: { catalog_area: "printer" }, description: "Новое описание", descriptionFieldKey: "details", launchKey: "catalog-selection",
+  }} />);
+
+  const apply = await screen.findByRole("button", { name: "Подставить новые ответы из каталога" });
+  expect(screen.getByText("Старое описание")).toBeVisible();
+  expect(screen.getByText(/Открыт сохранённый черновик/)).toBeVisible();
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher.mock.calls[0][1]?.method).toBe("GET");
+  fireEvent.click(apply);
+  await screen.findByRole("heading", { name: "Первые вопросы" });
+  expect(screen.getByRole("combobox", { name: "Где?" })).toHaveValue("printer");
+  expect(screen.getByRole("textbox", { name: "Описание" })).toHaveValue("Новое описание");
+  expect(screen.getByRole("textbox", { name: "Кабинет" })).toHaveValue("301");
+  const back = fetcher.mock.calls.find(([url]) => url.endsWith("/back"));
+  expect(JSON.parse(String(back?.[1]?.body))).toEqual({ revision: 3, target_block_id: "intake" });
+  expect(fetcher.mock.calls).toHaveLength(2);
 });
 
 it.each([undefined, false, true])("offers instruction escape only when the server grants it (%s)", async allowed => {

@@ -1,8 +1,17 @@
-import {useState,type ReactNode} from "react";
+import type { ReactNode } from "react";
 import type {SupportTicketInventoryContext} from "../queues/api";
-export function TicketContextPanel({requester,device,agent,observer,criticalSummary,children}:{requester:ReactNode;device:ReactNode;agent:ReactNode;observer:ReactNode;criticalSummary:ReactNode;children?:ReactNode}) {
-  const [open,setOpen]=useState(false);
-  return <div className="space-y-3"><div data-context-layer="requester">{requester}</div><div data-context-layer="device">{device}</div><div data-context-layer="agent">{agent}</div>{children}<section className="rounded-xl border border-border p-3" data-context-layer="observer">{criticalSummary}<details onToggle={event=>setOpen(event.currentTarget.open)}><summary aria-expanded={open} className="mt-2 cursor-pointer text-sm font-semibold">Observer · подробности</summary>{open&&<div className="mt-3">{observer}</div>}</details></section></div>;
+export function TicketContextPanel({ requester, device, agent, children }: {
+  requester: ReactNode;
+  device: ReactNode;
+  agent: ReactNode;
+  children?: ReactNode;
+}) {
+  return <div className="space-y-3">
+    <div data-context-layer="requester">{requester}</div>
+    <div data-context-layer="device">{device}</div>
+    <div data-context-layer="agent">{agent}</div>
+    {children}
+  </div>;
 }
 export function EndpointAgentContext({inventoryContext}:{inventoryContext?:SupportTicketInventoryContext|null}) {
   const device=inventoryContext?.context?.device;

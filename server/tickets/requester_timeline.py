@@ -189,7 +189,8 @@ def _project_chat_message(event: object | dict[str, Any], payload: Mapping[str, 
         )
 
     attachments = _safe_attachments(payload.get("attachments") or payload.get("attachment_refs") or [])
-    text = _clean(_field(event, payload, "text", "message", "body"))
+    body = _field(event, payload, "text", "message", "body")
+    text = "\n".join(_clean(line) for line in str(body).splitlines()).strip() if body is not None else ""
     role = _clean(_field(event, payload, "sender_role", "from_role", "from", "role")).lower()
     safe_payload: dict[str, Any] = {}
     if attachments:

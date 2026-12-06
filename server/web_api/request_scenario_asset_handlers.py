@@ -10,22 +10,20 @@ from loguru import logger
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select, func, or_
 
+from access_control.service import can_role
 from app.db import get_session
 from app.db.request_scenario_models import RequestStudioAsset, RequestStudioCategory, RequestStudioScenario, RequestStudioScenarioVersion, RequestStudioSession
 from app.repos.request_scenario_repo import RequestScenarioRepo, ScenarioAdminError
 from app.repos.request_scenario_session_repo import RequestScenarioSessionRepo, SessionAccessError
 from auth.middleware import require_auth
 from config import UPLOAD_DIR, ARTIFACT_MAX_BYTES
-from tickets.request_scenario_assets import asset_metadata, material_references, safe_asset_name, session_assets
-from tickets.request_scenario_conditions import evaluate_condition
+from tickets.request_scenario_assets import RASTER_MIMES, answer_asset_scope, asset_metadata, asset_mime_type, material_references, safe_asset_name
+from tickets.request_scenario_catalog import category_path_is_public
 from tickets.request_scenario_runtime import ScenarioConflict, ScenarioInputError
 from uploads.handlers import _content_disposition_attachment
 from web_api.dto.request_scenario import ScenarioAnswerRequest
 from web_api.dto.request_scenario_admin import Identifier
 from web_api.request_scenario_admin_handlers import _payload
-
-RASTER_MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
-
 
 def _reply(data, status=200):
     return web.json_response(data, status=status, headers={"Cache-Control": "no-store"})
@@ -49,9 +47,8 @@ async def _multipart(request, file_path):
                         raise ScenarioAdminError("FILE_TOO_LARGE", 413)
                     digest.update(chunk)
                     output.write(chunk)
-            suffix = Path(name).suffix.lower()
             # Never trust user-supplied Content-Type for executable inline data.
-            mime = RASTER_MIMES.get(suffix, {".pdf": "application/pdf", ".txt": "text/plain"}.get(suffix, "application/octet-stream"))
+            mime = asset_mime_type(name)
             info = {"name": name, "mime_type": mime, "size_bytes": size, "sha256": digest.hexdigest()}
         else:
             if part.name in fields or part.name not in {"field_key", "expected_block_id", "revision", "answers", "block_id"}:
@@ -74,6 +71,8 @@ async def _upload(request, author=False):
         async with get_session() as session:
             auth = request["auth_context"]
             if author:
+                if auth.actor_role == "manager" and not can_role(auth.actor_role, "service.catalog.author"):
+                    raise ScenarioAdminError("FORBIDDEN", 403)
                 repo = RequestScenarioRepo(session, auth)
                 scenario, draft = await repo.detail(identifier, lock=True)
                 if scenario.archived:
@@ -94,16 +93,7 @@ async def _upload(request, author=False):
             if not author:
                 payload = ScenarioAnswerRequest.model_validate({"expected_block_id": fields.get("expected_block_id"),
                     "revision": int(fields.get("revision", "0")), "answers": json.loads(fields.get("answers", "{}"))})
-                state = runtime.preview_answers(repo._state(row), payload)
-                field = next((item for item in getattr(runtime.blocks[state.current_block_id], "fields", ())
-                    if item.key == fields.get("field_key") and item.type in {"text", "textarea"}
-                    and evaluate_condition(item.visible_when, state.answers)), None)
-                if field is None:
-                    raise ScenarioInputError({"field_key": "Choose a visible text field in the current page"})
-                assets = await session_assets(session, identifier)
-                if sum(item.block_id == state.current_block_id and item.field_key == field.key for item in assets) >= 10:
-                    raise ScenarioAdminError("ATTACHMENT_LIMIT", 409)
-                scope.update(block_id=state.current_block_id, field_key=field.key)
+                scope = await answer_asset_scope(repo, row, runtime, payload, fields.get("field_key"))
             asset = RequestStudioAsset(id=asset_id, owner_actor_id=auth.actor_id,
                 storage_path=path.name, **scope, **info)
             session.add(asset)
@@ -131,7 +121,7 @@ async def _upload(request, author=False):
             path.unlink(missing_ok=True)
 
 
-@require_auth("admin")
+@require_auth("admin", "manager")
 async def handle_scenario_material_upload(request):
     return await _upload(request, author=True)
 
@@ -168,7 +158,7 @@ async def handle_scenario_answer_remove(request):
         return _reply({"status": "error", "error_code": "VALIDATION_ERROR"}, 400)
 
 
-@require_auth("user", "admin")
+@require_auth("user", "admin", "manager")
 async def handle_scenario_asset_download(request):
     try:
         async with get_session() as session:
@@ -176,7 +166,18 @@ async def handle_scenario_asset_download(request):
             asset = await session.get(RequestStudioAsset, request.match_info["asset_id"])
             if not asset or asset.removed_at:
                 raise SessionAccessError("ATTACHMENT_NOT_FOUND")
-            if asset.session_id:
+            if auth.actor_role == "manager":
+                if asset.session_id or not asset.scenario_id or not can_role(auth.actor_role, "service.catalog.author"):
+                    raise SessionAccessError("ATTACHMENT_NOT_FOUND")
+                try:
+                    _, draft = await RequestScenarioRepo(session, auth).detail(asset.scenario_id)
+                except ScenarioAdminError as exc:
+                    raise SessionAccessError("ATTACHMENT_NOT_FOUND") from exc
+                if asset.owner_actor_id != auth.actor_id and not any(
+                    ref["asset_id"] == asset.id for ref in material_references(draft.definition)
+                ):
+                    raise SessionAccessError("ATTACHMENT_NOT_FOUND")
+            elif asset.session_id:
                 repo = RequestScenarioSessionRepo(session, auth)
                 row, runtime = await repo.load(asset.session_id)
                 if asset.owner_actor_id != auth.actor_id or row.state != "active":
@@ -184,7 +185,7 @@ async def handle_scenario_asset_download(request):
             elif auth.actor_role != "admin":
                 repo = RequestScenarioSessionRepo(session, auth)
                 scenario = await session.get(RequestStudioScenario, asset.scenario_id)
-                await repo._visible(scenario)
+                await repo._visible(scenario, None)
                 pinned = select(RequestStudioSession.version_id).where(
                     RequestStudioSession.owner_actor_id == auth.actor_id, RequestStudioSession.state == "active",
                     RequestStudioSession.expires_at > datetime.now(timezone.utc))
@@ -198,10 +199,15 @@ async def handle_scenario_asset_download(request):
                         continue
                     if version.id == scenario.published_version_id and version.state == "published":
                         entries = version.definition.get("entry_points", [])
-                        from tickets.request_scenario_catalog import category_path_is_public
-                        categories = {item.id: item for item in (await session.scalars(select(RequestStudioCategory))).all()} if entries else {}
-                        if not entries or any(item.get("enabled", True) and item.get("visibility", "public") == "public"
-                            and category_path_is_public(item.get("category_id"), categories) for item in entries):
+                        category_id = version.definition.get("category_id")
+                        categories = {}
+                        if category_id or entries:
+                            categories = {item.id: item for item in (await session.scalars(select(RequestStudioCategory))).all()}
+                        has_public_entry = not entries or any(
+                            item.get("enabled", True) and item.get("visibility", "public") == "public"
+                            and category_path_is_public(item.get("category_id"), categories) for item in entries
+                        )
+                        if has_public_entry and category_path_is_public(category_id, categories):
                             allowed = True
                             break
                     identifiers = (await session.scalars(select(RequestStudioSession.id).where(

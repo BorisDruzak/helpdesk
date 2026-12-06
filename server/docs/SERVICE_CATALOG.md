@@ -155,9 +155,17 @@ The seed is idempotent, creates baseline services (`workplace`, `access`, `netwo
 - `/app/help`: requester chooses service and offering, fills the linked form, runs runtime-backed safe preview and submits `service_code`, `offering_code`, `offering_full_code` and `request_template_key`. It has no local Knowledge suggestions or deflection actions.
 - The browser requester flow is the sole Helpdesk catalog client and sends only catalog references with the ticket form.
 
+## Manager authoring
+
+The Support workspace opens the same Studio for managers with `service.catalog.author`. Studio authoring reads cover public published services, public categories, public published maps and the manager's own drafts. The existing draft endpoints keep revision checks and record the authenticated actor. Drafts created through the former management screen remain available under their original offering and scenario identifiers.
+
+`GET /api/web/admin/request-studio/authoring-options` returns the manager's available published template and policy choices. Scoped simulation and readiness are available to managers. Publication, archive, visibility changes, bulk conversions and shared fragment administration require an administrator.
+
 ## Reporting
 
 `GET /api/web/reports/summary` includes `tickets_by_service` and `tickets_by_offering`. Queries use explicit indexed ticket columns and bucket legacy/null rows as `Без каталога / Legacy`.
+
+A failed report read returns HTTP 503 with `status: error` and `error_code: REPORTS_UNAVAILABLE`. A successful report with no matching tickets returns HTTP 200 and zero counts. The browser hides report metrics while the latest request has failed and offers a refresh.
 
 P3 adds `GET /api/web/quality/service-quality` for quality analytics by service/offering. It is aggregate-only and complements the operational report summary: requester comments, requester ids and internal QA findings stay on ticket-level support/admin views, not in catalog analytics.
 

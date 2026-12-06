@@ -9,14 +9,26 @@ three-area ticket and conversation. The former command center remains at
 `/app/support/advanced`. `simple-resolution-form.tsx` presents the public result,
 remaining policy fields and optional internal information.
 
+## Руководитель в рабочей зоне поддержки
+
+Руководитель использует ту же очередь, карточку заявки, отчёты и настройки
+поддержки. Дополнительные права действуют в существующих операциях назначения,
+маршрутизации и изменения настроек очередей. «Услуги» открывают Студию
+обращений в этой же рабочей зоне.
+
+Закладки `/app/management?ticket=<ticket_id>`, `/app/management/services` и
+`/app/management/reports` перенаправляют в карточку заявки, Студию и отчёты.
+
 ## Requester acceptance of a solution
 
 Ordinary support completion is `in_progress → resolved → closed`: support writes
 the public result and resolves the ticket; the requester sees **Проверьте решение**
-with **Подтвердить решение** and **Проблема не решена**. Only the owner's acceptance
-closes it. A rejection uses the existing canonical reopen service. It is separate
-from optional rating and internal approval processes. Resolution SLA stops when
-the result is prepared; the ticket stays available for acceptance.
+with **Подтвердить решение** and **Проблема не решена**. The owner can accept and
+close it immediately. A rejection uses the existing canonical reopen service.
+After 24 hours without a decision, the background watchdog closes the ticket.
+Resolution SLA stops when the result is prepared. The queue and ticket show
+confirmation waiting without an active SLA deadline. Earlier breaches remain
+available in history.
 
 `actions.requester_confirmation_required` explains this in the support card and
 resolution form. When required, staff status options omit `closed`, the direct
@@ -27,16 +39,15 @@ Explicit opt-out policies still support atomic resolve-and-close where authorize
 
 On staging, `scripts/helpdesk_requester_confirmation.py` plans/publishes ordinary
 closure `guided_studio_20261011_closure`1.0.2→1.0.3 through the audited registry.
-It enables confirmation, disables automatic expiry closure, and preserves summary,
+It enables confirmation and preserves summary,
 evidence, classification and special-policy requirements. Host/release/private
 backup gates belong to the approved staging transport. Apply rechecks a fingerprint
 and locks policy/ticket writes. Previously resolved tickets newly affected by the
 policy receive canonical pending-confirmation state and an audit event, preserving
 status/history; existing requester decisions require review rather than replacement.
-Existing pending ordinary confirmations also lose their stored automatic expiry;
-their request ID and decision state stay intact. Explicit special-policy expiries
-are preserved. A pending acceptance may still be rejected after the optional
-feedback window expires, including after a previous positive rating.
+The rollout tool preserves request IDs and recorded decisions. The watchdog
+uses the configured confirmation deadline for all pending confirmations,
+including those with older expiry metadata.
 The requester action panel becomes visible on the next normal refresh. The plan
 is read-only and a fresh repeated apply is idempotent. Already closed tickets are
 not reopened. Do not replay the older phase-one catalog publication against the
@@ -50,6 +61,9 @@ ownership/download checks remain authoritative. See
 ## Queue partitioning and layout
 
 Queue definitions, members and OLA settings live in `/app/settings`, tab
+**Нагрузка оператора**. `TICKET_MAX_ACTIVE_PER_OPERATOR` defaults to 3 active
+assignments. Set it to 0 on the test stand to allow unlimited active assignments.
+
 **Очереди**. `TICKET_QUEUE_MODE=partitioned` retains the original behavior (default).
 `TICKET_QUEUE_MODE=unified` exposes one logical queue to active support/admin
 operators. Queue rows expose additive `queue_mode`; settings show the current
@@ -137,6 +151,15 @@ reject replies with `TICKET_NOT_IN_WORK`/409; a different support actor receives
 success, broadcast or first-response SLA completion. Internal notes retain
 their separate permission and do not stop first-response SLA. Sending a message
 does not automatically change the ticket's status.
+
+For **Ждём пользователя**, the status dialog and the quick action **Ожидать
+ответа сотрудника** ask an operator who can send public replies for a separate
+**Сообщение заявителю**. The `/api/web/support/tickets/{ticket_id}/status`
+endpoint accepts it in the existing `public_comment` field and saves a public
+chat message together with the status change. Public reply permissions and
+ownership checks apply, and the message counts toward first response. The
+status reason and internal comment stay in operator history; requests without
+a public comment still change status without publishing a chat message.
 
 The additive `actions.can_send_public_message` projection provides the UI gate;
 the endpoint remains authoritative. Dialog contains public chat messages,

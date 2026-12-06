@@ -20,6 +20,10 @@ from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import Mapped, mapped_column
 import sqlalchemy as sa
 from app.db.base import Base
+from mail_service.models import MailAddress, MailDelivery, MailLink  # noqa: F401
+from app.db.vk_teams_models import (  # noqa: F401
+    VkTeamsAccountLink, VkTeamsActivity, VkTeamsBotState, VkTeamsBrowserSession, VkTeamsLoginIntent,
+)
 from app.db.web_push_models import WebPushSubscription, WebPushDelivery  # noqa: F401
 from app.db.request_scenario_models import (  # noqa: F401 - register additive Studio metadata
     RequestStudioCategory, RequestStudioScenario, RequestStudioScenarioVersion,
@@ -2151,6 +2155,40 @@ class RegistryAsset(Base):
     )
 
 
+
+
+class RegistryInventoryInvite(Base):
+    """Latest invitation for an inventory employee. Only its digest is retained."""
+
+    __tablename__ = "registry_inventory_invites"
+
+    inventory_person_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    code_digest: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    inventory_department: Mapped[str] = mapped_column(String(255), nullable=False)
+    department_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    issued_by: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class RegistryInventoryLink(Base):
+    """Explicit approval for one inventory employee and one Helpdesk account."""
+
+    __tablename__ = "registry_inventory_links"
+
+    person_id: Mapped[str] = mapped_column(
+        String(36), sa.ForeignKey("registry_people.person_id", ondelete=DELETE_CASCADE), primary_key=True,
+    )
+    inventory_person_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    user_login: Mapped[str] = mapped_column(
+        String(100), sa.ForeignKey("ui_users.user_login", ondelete=DELETE_CASCADE), nullable=False, unique=True,
+    )
+    approval_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    snapshot: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    observed_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
 class RegistryPersonIdentity(Base):
     """Normalized identity alias for a registry person."""
     __tablename__ = "registry_person_identities"
@@ -2449,6 +2487,7 @@ class DeviceUserBinding(Base):
         default=lambda: datetime.now(timezone.utc),
     )
     valid_to: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    inventory_verified_until: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     confirmed_by_user_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     confirmed_by_admin: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -2475,7 +2514,7 @@ class DeviceUserBinding(Base):
             name="ck_device_user_bindings_relationship",
         ),
         sa.CheckConstraint(
-            "status IN ('pending', 'active', 'stale', 'revoked', 'transferred')",
+            "status IN ('pending', 'active', 'inventory_active', 'stale', 'revoked', 'transferred')",
             name="ck_device_user_bindings_status",
         ),
         Index("ix_device_user_bindings_device_status", "device_id", "status"),
@@ -2487,7 +2526,7 @@ class DeviceUserBinding(Base):
             "uq_device_user_bindings_active_primary_device",
             "device_id",
             unique=True,
-            postgresql_where=sa.text("status = 'active' AND relationship_type = 'primary_user'"),
+            postgresql_where=sa.text("status IN ('active', 'inventory_active') AND relationship_type = 'primary_user'"),
         ),
     )
 
@@ -3403,6 +3442,7 @@ class EndpointToolRun(Base):
     caller_key: Mapped[str] = mapped_column(String(128), nullable=False)
     execution_kind: Mapped[str] = mapped_column(String(32), nullable=False)
     request_snapshot_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    delivery_snapshot_json: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     batch_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()"))
@@ -4250,7 +4290,7 @@ class UiUser(Base):
     )
 
     __table_args__ = (
-        sa.CheckConstraint("actor_role IN ('admin', 'support', 'auditor', 'user')", name="ck_ui_users_actor_role"),
+        sa.CheckConstraint("actor_role IN ('admin', 'support', 'auditor', 'user', 'manager')", name="ck_ui_users_actor_role"),
         Index("uq_ui_users_user_login_normalized", sa.func.lower(sa.func.trim(user_login)), unique=True),
         Index("ix_ui_users_is_active", "is_active"),
         Index("ix_ui_users_actor_role", "actor_role"),

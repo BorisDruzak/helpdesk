@@ -103,10 +103,27 @@ export type ServiceCatalogService = {
   offerings: ServiceCatalogOffering[];
 };
 
+export type CatalogGuideQuestionKey = "catalog_area" | "catalog_symptom";
+
+export type CatalogGuide = {
+  offering_full_code: string;
+  entry_point_key: string;
+  questions: readonly { key: CatalogGuideQuestionKey; label: string; options: readonly RequestFormFieldOption[] }[];
+  description_field_key: string | null;
+};
+
+export type CatalogGuideInput = {
+  answers: Partial<Record<CatalogGuideQuestionKey, string>>;
+  description: string;
+};
+
+export type CatalogGuidePrefill = CatalogGuideInput & { descriptionFieldKey: string | null; launchKey: string };
+
 export type ServiceCatalogCurrent = {
   catalog_version: string;
   services: ServiceCatalogService[];
   fallback?: ServiceCatalogOffering & { service_code?: string | null; service_title?: string | null; entry_point_key?: string | null };
+  catalog_guide?: CatalogGuide | null;
 };
 
 export type ServiceCatalogPreviewPayload = {
@@ -500,7 +517,24 @@ export type RequesterDeviceDetail = {
   recent_tickets?: AuthenticatedRequesterTicket[];
 };
 
+export type RequesterInventoryDevices = {
+  sync_state: "disabled" | "unlinked" | "current" | "stale" | "unavailable";
+  assignments: Array<{
+    assignment_id: string;
+    name?: string | null;
+    inventory_number?: string | null;
+    os_name?: string | null;
+    endpoint_status: "online" | "offline" | "not_detected" | "unknown";
+    endpoint_binding_state: "confirmed" | "review" | "unbound";
+    endpoint_device_id?: string | null;
+    request_device_id?: string | null;
+    helpdesk_binding_state?: "bound" | "conflict" | "unavailable";
+    last_seen_at?: string | null;
+  }>;
+};
+
 export type RequesterProfileDetail = {
+  inventory_devices_enabled?: boolean;
   profile?: RequesterProfile | null;
   requester_context?: RequesterContextPreview;
   account_summary?: RequesterAccountSummary;

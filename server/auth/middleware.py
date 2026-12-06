@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import uuid
 import config
 from auth.context import AuthContext, AuthType
+from auth.operator_tokens import TOKEN_PREFIX, authenticate_operator
 from auth.service import AuthService
 from app.db import get_session
 from app.db.models import UiUserAudit
@@ -41,13 +42,24 @@ AUTH_WHITELIST = {
     "/api/web/session/worktime/authorize",  # Authorizes only its own actual browser cookie.
     "/api/web/session/oidc/login",
     "/api/web/session/oidc/callback",
+    "/api/web/session/vk-teams/capability",
+    "/api/web/session/vk-teams/start",
+    "/api/web/session/vk-teams/open",
+    "/api/web/session/vk-teams/inspect",
+    "/api/web/session/vk-teams/complete",
     "/api/ui_login",  # UI login endpoint
     "/api/web/session/login",
     "/api/web/session/register",
     "/api/web/session/register-requester",
     "/api/web/session/registration-options",
+    "/api/web/session/registration-invitation",
+    "/api/web/session/registration-inventory-search",
     "/api/web/session/capabilities",
     "/api/web/session/password-reset-requests",
+    "/api/web/session/mail/recovery",
+    "/api/web/session/mail/confirm",
+    "/api/web/session/mail/reset",
+    "/api/web/session/registration-mail-code",
     "/api/web/session/me",
     "/api/health",
 }
@@ -289,6 +301,8 @@ async def extract_auth_context(request: web.Request) -> Optional[AuthContext]:
     token = web_session_token or extract_token_from_header(request)
     if not token:
         return None
+    if token.startswith(TOKEN_PREFIX):
+        return await authenticate_operator(request, token) if not web_session_token else None
     
     state = request.app.get('state')
     if not state:
@@ -300,7 +314,8 @@ async def extract_auth_context(request: web.Request) -> Optional[AuthContext]:
     # Try UI token
     token_info = await auth_service.verify_ui_token(token)
     if token_info:
-        request["ui_login_method"] = "oidc" if token_info.get("login_method") == "oidc" else "password"
+        method = token_info.get("login_method")
+        request["ui_login_method"] = method if method in {"oidc", "vk_teams"} else "password"
         return AuthContext(
             actor_id=token_info["user_login"],
             actor_role=token_info["actor_role"],
@@ -454,6 +469,9 @@ async def auth_middleware(request: web.Request, handler):
     # Skip authentication for whitelisted endpoints
     if request.path in AUTH_WHITELIST:
         return await handler(request)
+    if request.method == "POST" and request.path == "/api/internal/inventory/v1/helpdesk-account-status":
+        # This route verifies its dedicated server credential before parsing any input.
+        return await handler(request)
     if request.method == "GET" and request.path.startswith("/api/service-catalog"):
         return await handler(request)
     if request.method == "POST" and request.path == "/api/service-catalog/preview":
@@ -508,7 +526,10 @@ async def auth_middleware(request: web.Request, handler):
         f"actor_id={auth_context.actor_id}, actor_role={auth_context.actor_role}"
     )
     
-    return await handler(request)
+    response = await handler(request)
+    if auth_context.auth_type == AuthType.OPERATOR_TOKEN and not response.prepared:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def require_auth(*allowed_roles: str):

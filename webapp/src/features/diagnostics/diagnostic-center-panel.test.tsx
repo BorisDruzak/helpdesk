@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -43,6 +43,86 @@ afterEach(() => {
 });
 
 describe("DiagnosticCenterPanel", () => {
+  it("shows all scenario results even when absent from the latest evidence", async () => {
+    const automatic = ["DNS Helpdesk", "HTTPS Helpdesk", "DNS Endpoint", "HTTPS Endpoint"].map((title, index) => ({
+      id: 'scenario-' + index,
+      kind: "catalog.endpoint_result",
+      title,
+      summary: "Проверка завершена",
+      status: "ok",
+      observed_at: "2026-12-05T20:12:00Z",
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/web/support/bootstrap")) {
+        return jsonResponse({ status: "success", data: { features: ["endpoint_tools_workspace"] } });
+      }
+      if (url.endsWith("/diagnostics/overview")) {
+        return jsonResponse({ status: "success", data: {
+          automatic_evidence: automatic,
+          latest_evidence: [automatic[3], { ...automatic[0], title: "Ручная проверка", kind: "manual.note" }],
+        } });
+      }
+      return jsonResponse({ status: "error", error: "Unexpected request" }, 404);
+    }));
+
+    renderWithQueryClient(<DiagnosticCenterPanel ticketId="ticket-1" />);
+    const section = await screen.findByRole("region", { name: "Автоматические проверки" });
+
+    expect(within(section).getAllByRole("article")).toHaveLength(4);
+    for (const { title } of automatic) {
+      expect(within(section).getByRole("heading", { name: title })).toBeVisible();
+    }
+    expect(within(section).queryByText("Ручная проверка")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["mapping_missing", "Привяжите подтверждённый компьютер к заявке."],
+    ["agent_offline", "Endpoint Agent на привязанном компьютере не в сети."],
+    ["available", "Компьютер доступен для проверки."],
+  ])("shows the named VPN workflow and Endpoint readiness %s", async (readiness, statusText) => {
+    const requests: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/diagnostics/overview")) return jsonResponse({ status: "success", data: {
+        ticket_id: "ticket-1", status: "unknown", summary: "Нет данных.",
+        profile: { id: "generic", version: "1", title: "Generic", recommended_capabilities: [], recommended_playbooks: [], required_evidence_kinds: [], optional_evidence_kinds: [] },
+        evidence_counts: {}, perspectives: {}, latest_evidence: [], latest_operations: [], latest_playbooks: [],
+        remote_assist: { count: 0, latest: null }, observer: { root_trace_id: null, available: false }, artifacts: { count: 0, items: [] }, findings: [], recommended_actions: [],
+        vpn_workflow: {
+          route: { status: "no_route", summary: "На сервере UI_VPN отсутствует маршрут до настроенной цели." },
+          endpoint_operation: requests.length ? { operation_id: "local-op", status: "queued", result_available: false } : null,
+        },
+      }});
+      if (url.endsWith("/diagnostics/capabilities")) return jsonResponse({ status: "ok", capabilities: [{
+        id: "endpoint.context.diagnostic.collect", title: "Endpoint", provider_id: "endpoint_platform", execution_target: "endpoint_operation",
+        risk_level: "low", readiness, actions: readiness === "available" ? ["run"] : [],
+      }] });
+      if (url.endsWith("/diagnostics/capabilities/endpoint.context.diagnostic.collect/run")) {
+        requests.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ status: "queued", operation_id: "local-op" }, 202);
+      }
+      if (url.endsWith("/diagnostics/evidence")) return jsonResponse({ status: "ok", evidence: [] });
+      if (url.endsWith("/diagnostics/sessions")) return jsonResponse({ status: "ok", sessions: [] });
+      if (url.endsWith("/diagnostics/findings")) return jsonResponse({ status: "ok", findings: [] });
+      return jsonResponse({ status: "error", error: "Unexpected request" }, 404);
+    }));
+
+    renderWithQueryClient(<DiagnosticCenterPanel ticketId="ticket-1" />);
+    expect(await screen.findByText("На сервере UI_VPN отсутствует маршрут до настроенной цели.")).toBeInTheDocument();
+    expect(await screen.findByText(statusText)).toBeInTheDocument();
+    const run = screen.getByRole("button", { name: "Проверить через Endpoint Agent" });
+    if (readiness !== "available") {
+      expect(run).toBeDisabled();
+      expect(requests).toEqual([]);
+      return;
+    }
+    fireEvent.click(run);
+    expect(await screen.findByText("В очереди Endpoint")).toBeInTheDocument();
+    expect(run).toBeDisabled();
+    expect(requests).toEqual([{ params: {}, idempotency_key: expect.any(String) }]);
+  });
+
   it("reuses the Endpoint caller key after an uncertain response and renews it after acceptance", async () => {
     const requests: Record<string, unknown>[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

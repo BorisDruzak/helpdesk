@@ -1,5 +1,33 @@
 import { expect, test, type Page } from "playwright/test";
 
+// These two auxiliary routes are absent from the fixture server.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("helpdesk-notification-intro-v1:support", "1"));
+  await page.route("**/api/web/problems?ticket_id=*", route => route.fulfill({ json: { status: "ok", items: [] } }));
+  await page.route("**/api/web/support/tickets/*/read", route => route.fulfill({ json: { status: "success", data: { last_read_event_id: 0 } } }));
+});
+
+test("inspector becomes a drawer when expanded navigation narrows the workspace at 1280", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await page.getByRole("button", { name: "Закрепить панель", exact: true }).click();
+  await page.getByRole("button", { name: "T-200001", exact: true }).click();
+  const toggle = page.getByRole("button", { name: "Сведения", exact: true });
+  const facts = page.getByRole("complementary", { name: "Сведения об обращении", exact: true });
+  await expect(toggle).toBeVisible();
+  await expect(facts).toBeHidden();
+  await toggle.click();
+  await expect(facts).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(facts).toBeHidden();
+  await expect(page.getByRole("button", { name: "Взять в работу", exact: true })).toBeInViewport();
+  const main = await page.locator(".simple-ticket__main").boundingBox();
+  const composer = await page.locator(".simple-composer").boundingBox();
+  expect(composer!.x + composer!.width).toBeLessThanOrEqual(main!.x + main!.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: info.outputPath("unified-ticket-drawer-1280.png"), fullPage: true });
+});
+
 for (const width of [1366, 1920]) {
   test(`legacy work requires an explicit self-claim before resolution at ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width === 1920 ? 1080 : 768 });
@@ -44,7 +72,7 @@ for (const width of [1366, 1920]) {
 async function login(page: Page) {
   await page.goto("/app/login?next=/app/tickets");
   await page.getByLabel("Логин").fill("support");
-  await page.getByLabel("Пароль").fill("secret");
+  await page.getByLabel("Пароль", { exact: true }).fill("secret");
   await page.getByRole("button", { name: "Войти", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Очередь обращений", exact: true })).toBeVisible();
 }
@@ -73,8 +101,8 @@ test("unified queue keeps the full list reachable and restores the resizable ins
   await login(page);
   await page.getByRole("row", { name: /T-200001/ }).getByRole("button", { name: "T-200001", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Сведения об обращении", exact: true })).toBeVisible();
-  await expect(page.getByTestId("support-inspector-panel")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "SLA · Срок решения", exact: true })).toBeVisible();
+  await expect(page.getByTestId("support-inspector-panel")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Следующее действие", exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Очередь", exact: true })).toHaveCount(0);
   const left = page.getByRole("separator", { name: "Ширина списка обращений" });
   const right = page.getByRole("separator", { name: "Ширина панели сведений" });
@@ -85,17 +113,27 @@ test("unified queue keeps the full list reachable and restores the resizable ins
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down(); await page.mouse.move(handle.x + 70, handle.y + handle.height / 2); await page.mouse.up();
   expect(Number(await left.getAttribute("aria-valuenow"))).toBeGreaterThan(260);
-  await page.locator(".simple-menu > summary").click();
-  await page.getByRole("button", { name: "Дополнительные возможности", exact: true }).click();
-  await expect(page.getByTestId("support-inspector-panel")).toBeVisible();
-  await page.getByRole("button", { name: "Open SLA inspector" }).click();
-  await expect(page.getByRole("heading", { name: "SLA режим", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Дополнительные возможности", exact: true })).toHaveCount(0);
+  const navigation = page.getByRole("navigation", { name: "Разделы правой панели" });
+  await navigation.getByRole("button", { name: "SLA", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "История сроков", exact: true })).toBeVisible();
+  await navigation.getByRole("button", { name: "Качество", exact: true }).click();
+  await expect(page.getByText("Оценка обслуживания", { exact: true })).toBeVisible();
+  await expect(page.getByText("Experience signals", { exact: true })).toHaveCount(0);
+  await navigation.getByRole("button", { name: "Контекст", exact: true }).click();
+  await page.getByRole("button", { name: "Скрыть список заявок", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Показать список заявок", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Показать список заявок", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "SLA риск", exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Новые", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Новые", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.screenshot({ path: info.outputPath("unified-inspector-1920.png"), fullPage: true });
-  await page.getByRole("button", { name: "← Вернуться к обычной работе", exact: true }).click();
   await expect(page.getByTestId("simple-support-workspace")).toBeVisible();
   await page.getByRole("button", { name: /Открыть всю очередь/ }).click();
   await expect(page.getByRole("heading", { name: "Очередь обращений", exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/\/app\/tickets$/);
+  await expect(page).toHaveURL(/\/app\/tickets\/ticket-1$/);
+  await page.getByRole("button", { name: /Вернуться к обращению/ }).click();
+  await expect(page.locator(".simple-ticket")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
 });
@@ -157,7 +195,7 @@ for (const width of [1366, 1440, 1920, 390]) {
     });
     await login(page);
     await expect(page.getByRole("heading", { name: "Очередь обращений" })).toBeVisible();
-    await expect(page.getByRole("row", { name: /T-200001/ }).getByRole("button", { name: "Взять в работу", exact: true })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Действие", exact: true })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "Завершённые", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: info.outputPath(`queue-${width}.png`), fullPage: true });
@@ -240,6 +278,92 @@ for (const width of [1366, 1440, 1920, 390]) {
   });
 }
 
+test("waiting for the requester sends a separate public message with the status", async ({ page }) => {
+  let currentStatus = "in_progress";
+  const errors: string[] = [];
+  const commands: unknown[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/api/web/notifications/unread_count", route => route.fulfill({ json: { status: "ok", unread_count: 0 } }));
+  await login(page);
+  const workspace = "/api/web/support/tickets/ticket-1/workspace";
+  const response = await page.request.get(workspace);
+  expect(response.ok()).toBe(true);
+  const initialWorkspace = await response.json();
+  await page.route(`**${workspace}`, async route => {
+    const payload = structuredClone(initialWorkspace);
+    const { ticket, actions } = payload.data.detail;
+    ticket.status = currentStatus;
+    ticket.status_label = currentStatus === "in_progress" ? "В работе" : "Ждём пользователя";
+    ticket.assignee_id = "support";
+    actions.can_send_public_message = true;
+    actions.status_options = currentStatus === "in_progress" ? [{ value: "waiting_on_user", label: "Ждём пользователя" }] : [];
+    await route.fulfill({ json: payload });
+  });
+  await page.route("**/api/web/support/tickets/ticket-1/status", async route => {
+    commands.push(route.request().postDataJSON());
+    currentStatus = "waiting_on_user";
+    await route.fulfill({ json: { status: "success", data: { ticket_id: "ticket-1", status: currentStatus, status_label: "Ждём пользователя" } } });
+  });
+
+  await page.goto("/app/tickets/ticket-1");
+  await page.getByText("Действия ▾", { exact: true }).click();
+  await page.getByRole("button", { name: "Ожидать ответа сотрудника" }).click();
+  const dialog = page.getByRole("dialog", { name: "Сменить статус" });
+  const submit = dialog.getByRole("button", { name: "Применить статус" });
+  await expect(dialog.getByLabel("Новый статус")).toHaveValue("waiting_on_user");
+  await expect(submit).toBeDisabled();
+  await dialog.getByLabel("Сообщение заявителю").fill("Уточните номер кабинета.");
+  await dialog.getByLabel("Комментарий для внутренней истории").fill("Служебная заметка");
+  const completed = page.waitForResponse(response => response.url().endsWith("/ticket-1/status") && response.request().method() === "POST");
+  await submit.click();
+  expect((await completed).ok()).toBe(true);
+  await expect(dialog).toBeHidden();
+  expect(commands).toEqual([expect.objectContaining({
+    to_status: "waiting_on_user", public_comment: "Уточните номер кабинета.",
+    reason: "Запрошено уточнение у заявителя", internal_comment: "Служебная заметка",
+  })]);
+  expect(errors).toEqual([]);
+});
+
+test("queue shows paused SLA separately from a real breach", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("response", response => {
+    if (response.url().includes("/api/web/support/queue") && response.status() >= 400) {
+      errors.push(`Queue HTTP ${response.status()}`);
+    }
+  });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.route("**/api/web/notifications/unread_count", route => route.fulfill({ json: { status: "ok", unread_count: 0 } }));
+  await login(page);
+  const due = new Date(Date.now() - 90 * 60_000).toISOString();
+  await page.route(/\/api\/web\/support\/queue(?:\?|$)/, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    if (payload.data.tickets.length < 2) {
+      await route.fulfill({ response, json: payload });
+      return;
+    }
+    payload.data.tickets.slice(0, 2).forEach((row: Record<string, unknown>, index: number) => {
+      Object.assign(row, {
+        status: index === 0 ? "waiting_on_user" : "in_progress",
+        status_label: index === 0 ? "Ожидает пользователя" : "В работе",
+        next_action_due_at: null,
+        first_response_at: due,
+        resolution_due_at: due,
+        sla_timer: { due_at: due, remaining_seconds: index === 0 ? 3690 : -900, status: index === 0 ? "paused" : "breached" },
+      });
+    });
+    await route.fulfill({ response, json: payload });
+  });
+
+  await page.goto("/app/tickets/ticket-1");
+  const queue = page.locator(".simple-queue");
+  await expect(queue.getByText("На паузе · 1 ч 01 мин", { exact: true })).toBeVisible();
+  await expect(queue.getByText("Просрочено на 15 мин", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("explicit confirmation policy keeps separate resolution without a completion flag", async ({ page }) => {
   let currentStatus = "in_progress";
   const commands: unknown[] = [];
@@ -248,6 +372,11 @@ test("explicit confirmation policy keeps separate resolution without a completio
     const response = await route.fetch(); const payload = await response.json(); const detail = payload.data.detail;
     detail.ticket.status = currentStatus; detail.ticket.status_label = currentStatus === "resolved" ? "Решена" : "В работе";
     detail.ticket.assignee_id = "support";
+    detail.actions.requester_confirmation_required = true;
+    if (currentStatus === "resolved") {
+      detail.ticket.next_action_owner = "requester";
+      detail.ticket.next_action_due_at = new Date(Date.now() - 60 * 60_000).toISOString();
+    }
     detail.actions.can_resolve_and_close = false;
     detail.actions.status_options = currentStatus === "resolved" ? [] : [{ value: "resolved", label: "Решена" }];
     detail.actions.closure_requirements = [{ key: "public_summary", label: "Итог для сотрудника", met: false }];
@@ -267,7 +396,10 @@ test("explicit confirmation policy keeps separate resolution without a completio
   const dialog = page.getByRole("dialog", { name: "Решить обращение", exact: true });
   await dialog.getByLabel("Итог для сотрудника").fill("Решение ожидает подтверждения сотрудника.");
   await dialog.getByRole("button", { name: "Решить обращение", exact: true }).click();
-  await expect(page.getByText("Решение отправлено сотруднику. Закрытие выполняется по действующей политике.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Ожидаем подтверждение/)).toBeVisible();
+  const next = page.getByRole("region", { name: "Следующее действие" });
+  await expect(next).toContainText("Ждать подтверждение результата");
+  await expect(next).toHaveAttribute("data-tone", "neutral");
   await expect(page.getByText("Обращение закрыто. Переписка и история доступны для просмотра.", { exact: true })).toHaveCount(0);
   expect(commands).toHaveLength(1);
 });
@@ -308,7 +440,7 @@ test("legacy code-only requirements allow completion without manual code entry",
   expect(commands).toHaveLength(1);
 });
 
-test("explicit evidence requirement keeps the advanced passport fallback", async ({ page }) => {
+test("explicit evidence requirement opens the passport inside the ordinary ticket", async ({ page }) => {
   let commands = 0;
   await page.route("**/api/web/notifications/unread_count", route => route.fulfill({ json: { status: "ok", unread_count: 0 } }));
   await page.route("**/api/web/support/tickets/ticket-1/workspace", async route => {
@@ -328,8 +460,9 @@ test("explicit evidence requirement keeps the advanced passport fallback", async
   await expect(dialog.getByText("Для решения также требуются:", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Доказательство решения", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByTestId("simple-support-workspace")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Паспорт решения", exact: true })).toBeVisible();
+  await expect(page.getByTestId("simple-support-workspace")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Разделы правой панели" }).getByRole("button", { name: "Паспорт", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("link", { name: "Открыть паспорт", exact: true })).toBeVisible();
   expect(commands).toBe(0);
 });
 
@@ -385,21 +518,27 @@ test("queue and card explain an unavailable take before sending a command", asyn
   const reason = "Вы не состоите в очереди обращения. Назначить исполнителем можно участника этой очереди.";
   const availability = { allowed: false, reason_code: "ASSIGNEE_NOT_IN_QUEUE", reason };
   let commands = 0;
-  await page.route("**/api/web/support/queue?*", async (route) => {
-    const response = await route.fetch(); const payload = await response.json();
-    for (const ticket of payload.data.tickets) ticket.take_in_work = availability;
-    await route.fulfill({ response, json: payload });
-  });
-  await page.route("**/api/web/support/tickets/ticket-1/workspace", async (route) => {
-    const response = await route.fetch(); const payload = await response.json();
-    payload.data.detail.actions.take_in_work = availability;
-    await route.fulfill({ response, json: payload });
-  });
+  const ticketPath = "/api/web/support/tickets/ticket-1/workspace";
+  await page.goto("/app/login");
+  const loginResponse = await page.request.post("/api/web/session/login", { data: { login: "support", password: "secret" } });
+  expect(loginResponse.ok()).toBe(true);
+  const [queueResponse, ticketResponse] = await Promise.all([
+    page.request.get("/api/web/support/queue"),
+    page.request.get(ticketPath),
+  ]);
+  expect(queueResponse.ok()).toBe(true);
+  expect(ticketResponse.ok()).toBe(true);
+  const queue = await queueResponse.json();
+  const workspace = await ticketResponse.json();
+  for (const ticket of queue.data.tickets) ticket.take_in_work = availability;
+  workspace.data.detail.actions.take_in_work = availability;
+  await page.route("**/api/web/support/queue?*", route => route.fulfill({ json: queue }));
+  await page.route("**/api/web/support/tickets/ticket-1/workspace", route => route.fulfill({ json: workspace }));
   await page.route("**/api/web/support/tickets/ticket-1/status", (route) => { commands++; return route.abort(); });
-  await login(page);
+  await page.goto("/app/tickets");
   const row = page.getByRole("row", { name: /T-200001/ });
   await expect(row.getByRole("button", { name: "Взять в работу", exact: true })).toHaveCount(0);
-  await expect(row.getByText("Не состоите в очереди", { exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader",{name:"Действие",exact:true})).toHaveCount(0);
   await row.getByRole("button", { name: "T-200001" }).click();
   await expect(page.getByRole("button", { name: "Взять в работу", exact: true })).toHaveCount(0);
   await expect(page.getByText(reason, { exact: true }).first()).toBeVisible();
@@ -431,3 +570,58 @@ test("a stale take refreshes availability and shows the specific server error", 
   await expect(page.getByRole("button", { name: "Взять в работу", exact: true })).toHaveCount(0);
   await expect(page.locator('textarea[aria-label="Сообщение сотруднику"]')).toBeDisabled();
 });
+
+for (const width of [1366, 1920]) {
+  test(`ticket inventory shows the assigned workstation and safe links at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 1920 ? 1080 : 768 });
+    const errors: string[] = [];
+    const failures: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    page.on("response", response => {
+      if (/inventory-devices|diagnostics\/capabilities/.test(response.url()) && response.status() >= 400) {
+        failures.push(response.url());
+      }
+    });
+    let unavailable = false;
+    await page.route("**/api/web/support/tickets/ticket-1/diagnostics/capabilities", route => route.fulfill({
+      json: { status: "ok", capabilities: [{ execution_target: "endpoint_operation", readiness: "available" }] },
+    }));
+    await page.route("**/api/web/support/tickets/ticket-1/inventory-devices", route => route.fulfill({
+      json: { status: "success", data: { sync_state: unavailable ? "stale" : "current", assignments: [{
+        assignment_id: "fixture-assignment", name: "Тестовый ПК", role: "shared", os_name: "ALT Linux",
+        endpoint_status: "not_detected", endpoint_binding_state: "unbound", diagnostic_target: false,
+        inventory_url: "https://inventory.invalid/inventory/assets/fixture-pc",
+        workstation_url: "https://inventory.invalid/workstations?inventory_asset_id=fixture-pc",
+      }, {
+        assignment_id: "fixture-diagnostic", name: "ПК с диагностикой", role: "primary", os_name: "Windows",
+        endpoint_status: "online", endpoint_binding_state: "confirmed", diagnostic_target: !unavailable,
+      }] } },
+    }));
+    await login(page);
+    await page.goto("/app/tickets/ticket-1");
+    await openContext(page);
+    const disclosure = page.getByText("Назначенные компьютеры", { exact: true });
+    await disclosure.click();
+    await expect(page.getByText("Тестовый ПК", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Агент не обнаружен/)).toBeVisible();
+    await expect(page.getByText("Инструменты диагностики доступны в заявке", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Открыть в инвентаризации" })).toHaveAttribute("href", /inventory\/assets\/fixture-pc$/);
+    await expect(page.getByRole("link", { name: "Установка и привязка" })).toHaveAttribute("href", /inventory_asset_id=fixture-pc$/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath(`ticket-inventory-${width}.png`), fullPage: true });
+
+    unavailable = true;
+    await disclosure.click();
+    await expect(page.getByText("Тестовый ПК", { exact: true })).toBeHidden();
+    await disclosure.click();
+    await expect(page.getByText(/Инвентаризация сейчас недоступна/)).toBeVisible();
+    await expect(page.getByText("Тестовый ПК", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Установка и привязка" })).toHaveCount(0);
+    await expect(page.getByText("Инструменты диагностики доступны в заявке", { exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    expect(failures).toEqual([]);
+  });
+}

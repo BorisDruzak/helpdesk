@@ -12,7 +12,7 @@ from loguru import logger
 from app.db.models import UiUser, UiUserAudit
 from shared.redaction import redact_sensitive_payload
 
-VALID_ROLES = ("admin", "support", "auditor", "user")
+VALID_ROLES = ("admin", "support", "auditor", "user", "manager")
 DEFAULT_USER_ROLE = "user"
 MAX_USER_LOGIN_LENGTH = 100
 

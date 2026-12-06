@@ -1,5 +1,21 @@
 # Helpdesk server code map
 
+## Helpdesk operator MCP
+
+- `auth/operator_tokens.py` checks the revocable grant file, live staff identity
+  and exact HTTP route scope. `tickets/handlers.py` checks queue membership
+  for operator credentials in the shared ticket authorization path.
+- `web_api/operator_handlers.py` projects ticket actions and confirmed requester
+  devices, reads ordered event pages, and persists verified diagnostic targets.
+  `uploads/handlers.py` delegates ticket-scoped attachments to the shared artifact
+  authorization service.
+- `web_api/support_handlers.py` handles exact ticket lookup, replies and status
+  commands. `tickets/transition_idempotency.py` persists replay receipts in the
+  same transaction and reads archived receipts. `tickets/operator_feed.py` defines
+  the events serialized per ticket before ID allocation.
+- `mcp_helpdesk_operator/server.py` is the stdio HTTP client. See the
+  [operator MCP setup and HTTP contract](../../mcp_helpdesk_operator/README.md).
+
 ## Credential-safe HTTP diagnostics
 
 - `observability/access_log.py` provides the path-only JSON logger wired by
@@ -8,6 +24,79 @@
 - `deploy/helpdesk/helpdesk.nginx.conf` assigns a service-specific safe format
   on HTTP and HTTPS and suppresses raw nginx errors only for the OIDC callback.
   Authentication and observer audit semantics are unchanged. See `SSO_IDENTITY.md`.
+
+## UI_VPN playbook checks
+
+- `playbooks/catalog_diagnostics.py` selects fixed plans by the confirmed Studio
+  offering and entry, while `playbooks/form_triggers.py` queues the reserved
+  deferred run. Designated site answers can select an existing probe by an
+  exact hostname match. Unknown targets use the control profiles and WAN status.
+  An answer naming the canonical Helpdesk host selects the Helpdesk service
+  health observation and its own recipe for that target.
+  Direct website entries schedule a separate Helpdesk control probe alongside
+  the site probe.
+  The ViPNet resource entry accepts one IPv4 from the confirmed problem answer.
+  The provider checks it against the configured protected route prefixes and
+  dispatches an exact pinned `route.get` recipe with one declared input.
+  `diagnostics/providers/catalog_diagnostics.py` verifies the
+  Registry binding and creates Endpoint tool intents independently of UI_VPN
+  monitor reads. The optional `HELPDESK_CATALOG_DIAGNOSTIC_AGENT_PLATFORM`
+  setting accepts a comma-separated list of platforms and checks the device's
+  stored Endpoint platform before enqueue and dispatch.
+  `diagnostics/catalog_endpoint_evidence.py` projects terminal
+  automatic Endpoint results onto the operating ticket. The webapp diagnostics
+  panel renders scenario summaries and terminal results from the ticket overview.
+  Printing evidence reports a missing service separately from a stopped one and
+  retains any printer and queue counts returned by the agent.
+  The tool reconciler can use an unchanged provider snapshot only when its
+  device and profile match and the observation time equals collection completion.
+  `scripts/plan_catalog_agent_network_recipes.py` prepares bounded network,
+  print, peripheral inventory and known software recipes for Endpoint release and pinned
+  Helpdesk profile bindings.
+  The ACTI and Registry Engine production profiles pin a literal TCP/443 target and
+  retain an independent Helpdesk control probe. The Endpoint Platform profile pins its
+  DNS, TCP/443 and HTTPS origin and retains the same independent control probe. The staging
+  plan keeps its own target. UI_VPN warnings retain warning severity in ticket evidence.
+  `deploy/helpdesk_ui_vpn_observations/` packages the separate UI_VPN-side
+  snapshot exporter and scoped HTTPS listener. The Helpdesk monitor connector
+  reads the fixed service and website views and the scoped ViPNet route lookup.
+  A separate exporter reads the central MikroTik snapshot through netctl and
+  the HTTPS listener can return the longest matching route for one IPv4.
+  Directum combines a fixed DNS and TCP/80
+  probe with its UI_VPN observation, and network printing reaches the registered CUPS
+  server on TCP/631. Scan-to-folder uses a separate, optional share profile. Budget
+  login and incident entries use a registered host from the initial address in the
+  description. The fixed DNS/TCP recipe and UI_VPN website observation share that target.
+  EIS, MAX and VK Teams pin their public origins and read the central WAN observation
+  separately. Exact public portal addresses can also select those recipes in generic
+  website intake. ESED74 runs independent Helpdesk and public network controls,
+  reads WAN observations, and keeps available local checks while its service-specific
+  target is pending confirmation. OnlyOffice and Nextcloud use fixed DNS/TCP and
+  optional HTTPS probes with separate UI_VPN service observations. OnlyOffice applies to explicit editor entries. General office
+  file and data problems retain control connectivity until a resource profile is known.
+  Telephony entries combine a fixed TCP/5060 probe of the PBX and local audio inventory
+  with the independent UI_VPN SIP status.
+  ViPNet uses a fixed `route.get` source-address inference, independent Helpdesk
+  connectivity and the UI_VPN routing observation. Protected resource availability
+  remains a separate check that requires a confirmed service target.
+  Published scan, office and share fields may select an allowlisted SMB server by
+  UNC path or SMB URL. Only the server profile reaches the fixed TCP/445 recipe
+  and corresponding UI_VPN observation. Share names and paths remain in the ticket.
+
+- `diagnostics/providers/ui_vpn.py` registers a playbook-only connector for a
+  fixed IPv4 destination over HTTPS. It projects the route status and timestamp
+  as internal ticket evidence. See [UI_VPN playbook actions](../../docs/UI_VPN_PLAYBOOK_ACTIONS.md).
+- `playbooks/vpn_diagnostics.py` and `playbooks/form_triggers.py` restrict the
+  route-only playbook to tickets from the published `vpn` entrance.
+  `scripts/provision_vpn_diagnostics.py` publishes the playbook and its catalog
+  policy. The scheduler executes the route check after ticket commit.
+- `diagnostics/service.py` projects the VPN workflow into the ticket overview.
+  `latest_evidence` holds the eight most recent facts. `automatic_evidence`
+  includes every scenario summary and automatic Endpoint result for the ticket,
+  ordered from newest to oldest, for the operator's automatic checks panel.
+  `diagnostics/handlers.py` checks ticket access, operator permission, and
+  Endpoint presence before submitting a separate operator-initiated operation
+  for the verified device. The reconciler persists the Endpoint result.
 
 ## Review hardening (2026-10-26)
 
@@ -65,9 +154,19 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   available through explicit advanced functions. Terminal public conversations
   omit the unusable editor while authorized internal notes retain drafts.
 - `tickets/smart_views.py` adds server-side operational views before queue limits.
+- Support queue rows expose `sla_timer` for the outstanding first response or
+  resolution. The queue and ticket detail use `tickets/timer_projection.py`
+  so the remaining time includes earlier pauses and stays frozen while paused.
+  An independent next-action deadline retains precedence in the workspace.
+- The SLA watchdog rechecks an eligible ticket under its row lock and evaluates
+  unfinished timers at the pause timestamp while SLA is frozen.
 - `web_api/support_handlers.py` locks status/ownership before take-in-work and
   public reply. Rejected replies write no event and do not finish first-response
   SLA. `web_api/dto/support.py` projects `actions.can_send_public_message`.
+  A waiting-on-user status change with an explicit `public_comment` saves a
+  public chat message in the status transaction and broadcasts it after commit.
+  `tickets/visibility_policy.py` keeps its internal status reason out of the
+  requester/public ticket projection.
   Support resolution requires the current assignee even for administrators.
   Legacy active/waiting work exposes status-preserving self-claim through the
   existing assign route with `claim`/`expected_assignee_id`, rechecked under lock.
@@ -108,16 +207,20 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   optional stored classification metadata is preserved.
 - Required requester acceptance filters staff `closed` status actions and is
   checked again by `TicketWorkflowService` under the ticket lock. Direct staff
-  closure returns409 `REQUESTER_CONFIRMATION_REQUIRED`; the owner's requester
-  confirmation remains the closing authority. `requester_confirmation_required`
+  closure returns HTTP 409 with `REQUESTER_CONFIRMATION_REQUIRED`. The owner may confirm
+  immediately and `app/services/ticket_auto_close_watchdog.py` closes pending
+  confirmations once their configured deadline passes (24 hours by default).
+  It locks expired rows, uses the ordinary workflow transition, and clears
+  pending state with an audited system decision. `requester_confirmation_required`
   explains the waiting step in the support UI; resolved requester handling points
-  the next action to the requester while confirmation is pending. The reviewed
-  `scripts/helpdesk_requester_confirmation.py` publishes ordinary1.0.3, with a
-  content-bound plan, audited policy version, no automatic expiry, and reconciliation
+  the next action to the requester while confirmation is pending. The support
+  observer records the presence of the hour-based timeout as a boolean.
+  The reviewed `scripts/helpdesk_requester_confirmation.py` publishes ordinary 1.0.3 with a
+  content-bound plan, audited policy version, and reconciliation
   of newly affected resolved tickets to pending confirmation. Existing decisions
-  and special policies are preserved; pending ordinary expiry is cleared without
-  replacing its request ID. Pending acceptance can be rejected independently of
-  the optional rating window. See the support workspace procedure.
+  and special policies are preserved. Support queue and detail suppress the
+  active SLA deadline while waiting for confirmation. Rejection and rating are
+  separate actions. See the support workspace procedure.
 - Requester message/confirm/feedback/reopen reuse requester identity scope for
   users and administrators, rereading ownership under the ticket lock. Public
   result views use `requester_resolution_summary`; internal results stay private.
@@ -190,6 +293,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   Browser login/callback failures return to the fixed login page with a whitelisted
   local category and Russian recovery guidance; JSON API errors keep their status.
   Recovery never binds identities or grants roles.
+  Refresh ID tokens may omit nonce; initial login requires it and a nonce present
+  during refresh must match. See `docs/OIDC_REFRESH_NONCE.md`.
   Configuration/contracts/pilot limits: `docs/SSO_IDENTITY.md`.
   `scripts/configure_helpdesk_sso_password.py` plans/applies the fixed staging
   provider client's password assurance with private backup and exact readback.
@@ -199,6 +304,63 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   navigation, never identity authority. `webapp/src/features/auth/`
   owns the conditional SSO entry, actor-cache logout boundary and shared
   WorkTime link used by requester desktop/mobile navigation.
+
+- `vk_teams/` owns the opt-in cloud bot. `web_api/vk_teams_handlers.py` exposes
+  the browser handoff at `/api/web/session/vk-teams` and the administrator
+  snapshot at `/api/web/admin/vk-teams`. One-use proofs expire after five
+  minutes. The opt-in `/api/web/session/vk-teams/open` redirects to
+  `/app/login?vk_teams=1` without claiming the proof. A short-lived HttpOnly
+  cookie carries the proof through requester registration, password sign-in,
+  or a successful domain sign-in. Registration and OIDC accept this fixed
+  return path so the employee can confirm the link on the login page. An
+  already signed-in employee sees confirmation before opening the cabinet. The proxy
+  and HTTP error boundary omit credential-bearing request parameters. A
+  private-chat code remains available in the legacy fragment flow.
+  With the browser handoff enabled, the unlinked menu's «Войти в Helpdesk»
+  button opens the fresh private link directly. Old callback buttons and
+  `/login` replace the tracked prompt at the bottom of the chat.
+  `auth/service.py`
+  revalidates the linked requester on VK-issued
+  browser sessions. The requester home shows the connected or disconnected
+  VK Teams status alongside computer status and links to the profile settings.
+  `login_chat.py` tracks one confirmation message per private
+  chat and schedules the main menu when the browser confirms a link or login.
+  The web login screen reads VK Teams availability from the session capabilities
+  response. Its VK Teams button offers web messenger instructions and a separate
+  desktop app link. The requester cabinet checks the account link only when the
+  authenticated session advertises VK Teams. The requester home and profile
+  tests cover this through the session provider. The linked chat menu shows the
+  verified Helpdesk login, offers a direct web link and requests a fresh
+  browser sign-in link on demand. The `/login` command follows the same flow.
+  Incoming chat messages move the interactive screen below the user's message
+  and replace the old screen. Free-form messages outside search, creation or
+  reply input show the main menu. Studio buttons use the current field options.
+  `presentation.py` supplies menu and draft cancellation controls for screens,
+  notifications and file captions.
+  The poller stores its cursor, private account links and conversation state in
+  PostgreSQL. `scenario_chat.py` runs the same pinned Studio sessions and
+  `web_api/request_scenario_submit.py` submission as the web cabinet.
+  The menu labels the active draft from its pinned topic and current step.
+  Catalog navigation uses `service_catalog_search` and the published Studio
+  guide for optional area and symptom refinements. `conversation.py` groups
+  catalog navigation below the choices in the same inline keyboard. Selecting
+  a published topic starts a Studio draft.
+  `scenario_files.py` serves published materials from the current authorized
+  step and stores uploads within the current Studio session scope. Existing
+  tickets and replies use canonical requester scope. The ticket list opens on
+  the first page, with closed tickets excluded before search and pagination.
+  Ticket history and notifications link to the authenticated requester detail
+  page through `presentation.py`.
+  `notifications.py` delivers public updates from a transactional outbox governed
+  by notification rules.
+  Public support replies and requester-visible status changes are sent as
+  separate VK Teams messages with ticket actions, without replacing the open
+  chat screen. Pending resolutions expose
+  confirmation and reopen actions in chat history and notifications.
+  `web_api/requester_handlers.py` shares the requester closure and reopen
+  workflow with the web cabinet. The chat action checks the resolution version
+  under the same ticket lock used for the transition.
+  See `docs/HELPDESK_VK_TEAMS.md` for runtime configuration and acceptance.
 
 - `server/observability/browser_runtime.py` validates the independent public
   browser DSN/rate and reuses backend environment/release identity. Its fixed
@@ -225,6 +387,21 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
 - `server/tech/snapshot.py` builds the read-only Tech Panel readiness model;
   the `endpoint_platform` connection-policy state is valid after the legacy
   Helpdesk agent runtime is retired.
+- `server/tech/system_status.py` serves the admin landing page at
+  `GET /api/web/admin/tech/status` with host load (1/5/15 minutes), memory, the
+  Helpdesk installation volume, a bounded PostgreSQL ping and Observer runtime
+  status. Unsupported measurements are null.
+- The manager role opens the shared support workspace and uses the existing
+  ticket queue, detail, workflow and service settings in `server/web_api/`.
+  Studio access reuses `request_scenario_admin_handlers.py` and the canonical
+  `/app/admin/request-template-studio` routes with a scoped authoring grant.
+  `management_handlers.py` retains compatibility for older browser bundles.
+  Reports use `/api/web/reports/summary` and return `REPORTS_UNAVAILABLE`
+  (HTTP 503) when the data read fails.
+- The Observer log at `/app/admin/settings/observer` uses
+  `GET /api/web/admin/observer/traces` and shared Observer service filters.
+  The server-debug MCP tool `observer_trace_list` reads the persisted
+  projection. Ticket workspace responses skip Observer summary projection.
 - `server/control_plane.py` controls the independent Helpdesk server lifecycle.
 - `server/runtime_control.py` manages only the Helpdesk server and control
   plane units.
@@ -273,12 +450,18 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   `app/db/request_scenario_models.py`, additive migration 147. See
   `GUIDED_REQUEST_SCENARIOS.md` for limits, immutable version/session pins,
   cleanup classification and the 147 → 146 rollback boundary.
+  `web_api/request_scenario_admin_handlers.py` returns bounded `issues`
+  (`code`, Pydantic `path`, safe Russian `message`) on DTO validation failures,
+  without submitted values or exception details. Frontend `scenario-issues.ts`
+  resolves indexed/graph paths to step/field labels and explains the required
+  explicit Else route separately from configured conditional branches.
 - Studio materials and answer files: migration155 adds `RequestStudioAsset`;
   `tickets/request_scenario_assets.py` validates scenario material refs, projects
   owned session files and claims retained visible answers into canonical ticket
   Artifacts/initial chat/context in the submission transaction. Authenticated
   `web_api/request_scenario_asset_handlers.py` owns scoped streaming/upload/remove
-  and safe download. `request_scenario_session_repo` integrates projection/back/
+  and safe download using published category ancestry or pinned session access.
+  `request_scenario_session_repo` integrates projection/back/
   submit; scalar answer DTOs/policy semantics remain unchanged. Frontend
   `scenario-author-attachments.tsx` and requester `scenario-attachments.tsx`
   add picker/drop/paste and reuse the safe in-page raster viewer.
@@ -299,7 +482,7 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   cannot supply facts. Validation/readiness cover all entrances under one bounded
   coverage budget. No new migration or external Endpoint contract is introduced.
 - Unified service Studio: `webapp/src/pages/admin/request-template-studio-page.tsx`
-  opens the catalog and creates an empty v3 map directly. Five palette kinds and a
+  opens the catalog and creates an empty v3 map directly. The palette and a
   unique Start node use `scenario-map-*`; dashed Start edges create named catalog
   entrances, never executable transitions. `scenario-purpose` owns placement;
   `scenario-processing-facts` sends typed facts to existing server policies.
@@ -343,7 +526,7 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   from editing status using the shared public-ancestor guard. Admin catalog query
   adds bounded `service_code` and exact `offering_code` selectors. `offering-card`
   and `catalog-services-workbench`/`catalog-offering-inspector` render the
-  full-width tree/list/inspector. `catalog-service-model` projects named entrances
+  tree/list with inline selected-service settings. `catalog-service-model` projects named entrances
   separately from their canonical Offering, preserving active published labels
   and draft differences. `catalog-geometry` owns pointer/keyboard resizing.
   `catalog-structure-data` assembles unfiltered catalog pages for service leaves
@@ -360,6 +543,53 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   links the immutable publication result to `/app/requester/new?offering=...`.
   Requester selection is validated against its existing public catalog; keyed
   request-page content keeps draft restoration isolated per intent/offering.
+- Local Studio v4 implementation (not deployed): explicit CAS POST
+  `/api/web/admin/request-studio/scenarios/{identifier}/upgrade-v4` preserves the
+  prior `execution_semantics` and checks normalized source equivalence; ordinary
+  saves cannot silently upgrade a persisted draft. Immutable versions and pinned
+  legacy sessions remain unchanged. `request_scenario_runtime` and session/processing
+  replay server-validated `action_key` history; form step-preview projects conditional
+  actions. `request_scenario_conversion`, DTO, readiness and canonical schema own
+  the v4 rules. Navigation and SLA nodes are separate; legacy SLA settings remain
+  represented. Rich documents and scoped author assets use `scenario-rich-*` and
+  `request_scenario_assets`, with asset rebinding on copy.
+  v4 `sla_attachment`/`routing_attachment` add one setting of each kind per
+  ordinary `attached_to` target. Their strict DTOs have no transitions; graph
+  validation excludes them from employee flow and reports invalid/duplicate
+  targets. Submission replays settings only for retained targets before selected
+  edge assignments; terminal attachments precede explicit final overrides.
+  `submit_ticket.route/routing_policy_ref` adds the analogous final route choice;
+  inherited fields remain omitted on the wire. `request_scenario_processing`
+  validates SLA and routing policy availability for save/import/publication.
+  Scoped admin simulation retains settings attached to reachable targets;
+  readiness uses the unchanged canonical employee traversal. Fragment extraction
+  reports external `attachment_target` dependencies (`mappings.blocks`) and
+  remaps internal targets plus routes/profiles/policies without schema migration.
+  Policy fragment dependencies are kind-specific (`sla_policy_ref` and
+  `routing_policy_ref`) with separate `sla_policy_refs`/`routing_policy_refs`
+  maps. Legacy `policy_refs` remains a fallback for SLA and unambiguous routing-
+  only codes; an identical code in both registries requires a distinct route map.
+  `test_request_scenario_attachments.py` covers retained branches, backtracking,
+  precedence, validation, legacy semantics, interchange and readiness.
+  Optional v4 `submit_ticket.sla_profile/policy_ref` selects a final SLA after the
+  retained path; omission preserves inheritance and the prior wire format.
+  Graph/source checks, publication/import policy availability and fragment remapping
+  share existing validators. `service_catalog_preview` returns trusted SLA source
+  metadata and canonical simulation time basis. `scenario-terminal-sla-model`
+  bounds structural route alternatives; `scenario-terminal-sla` shows inherited
+  choices and the actual tested path/queue/SLA, without evaluating policy durations
+  or claiming conditional paths feasible. Finish creates no ticket/SLA obligation.
+  `request_scenario_fragment_handlers`, `request_scenario_fragment_library` and
+  `request_scenario_fragments` provide list/create/detail/archive and CAS insert;
+  explicit dependency and fact mappings, copied asset claims and destination v4
+  checks protect reuse. `scenario-fragments` owns the author UI. Migration 157
+  follows 156 and permits v4; 158 follows 157 and adds retained fragment tables.
+  Downgrades refuse persisted v4 drafts/versions or saved fragments respectively.
+  `scenario-map-workbench`/canvas now render the selected editor within a node,
+  with viewport-relative insertion and context actions; contextual controls are
+  temporary. `scenario-save-recovery` rechecks the same admin identity after login
+  in a separate tab without remounting the draft. See
+  `docs/STUDIO_INLINE_V4_IMPLEMENTATION_2026_11_06.md` for verification and limits.
 - Studio v3 `scenario-wizard` composes map/testing/publication/version panels.
   Processing readiness remediation opens the separate `scenario-processing`
   inspector with the requested policy first and focused; `Обработка услуги`
@@ -389,7 +619,7 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   `RequestScenarioRepo.simulate` retains the reached route on form/policy preview
   failure, returning optional `processing_error` and null `processing`; this never
   changes requester creation or publication guards. Stable geometry keeps entrances
-  independent of their targets. `scenario-entry-inspector` edits catalog entrances on blocks;
+  independent of their targets. `scenario-pending-entrances` persists unfinished Start-connected entry cards in bounded optional editor_layout.pending_entrances and atomically completes entry_points. `scenario-connection-menu`/`scenario-map-connections` add steps from dropped native handles, preserving typed branches/continuations; `scenario-catalog-entrance` edits pending card names without a target form; `scenario-entry-inspector` edits entrance names and destinations. Canvas connect/reconnect guards prevent route links into entrance cards;
   `scenario-edge-inspector` edits canonical transitions using the existing typed
   condition editor. Настройки карты is visual metadata, never a runtime node. Seven visual
   types reuse the eight existing runtime kinds. `scenario-approvals` reuses the
@@ -407,6 +637,18 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   and returning a visible limited-scope disclosure. Publication and sessions still
   validate the full definition. Category archive guards include entrance-bound
   drafts/current versions and usable pinned sessions; archived maps release guards.
+  Admin simulation's explicit `author_preview` mode uses
+  `request_scenario_author_preview.py` to walk unfinished draft prefixes with the
+  same canonical answer/condition engine. Only missing continuations, unset
+  processing defaults and disconnected draft blocks may remain unfinished;
+  unknown targets, ambiguous fallbacks, cycles and unsafe inputs still fail.
+  It returns `preview_stop` at unfinished routes and guarded incomplete-processing
+  results, never synthetic ticket success/SLA. Normal sessions, publication and
+  the default simulation path remain strict. The employee full-page preview
+  prepares the current draft automatically and uses this read-only replay API.
+    Admin catalogue rows expose `has_draft_changes` from normalized complete draft
+    versus published definitions; `request_studio_catalog_projection.py` includes
+    both unpublished maps and edited published maps in the draft filter.
   `web_api/request_scenario_admin_handlers.py` exposes authenticated admin CRUD,
   catalog/search/version reads and simulation; `dto/request_scenario_admin.py`
   defines strict bodies and bounded inputs. `app/repos/request_scenario_repo.py`
@@ -618,6 +860,56 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   Migration `132` owns the partial unique indexes; the test does not substitute
   for actual browser/WSS acceptance.
 
+## Requester inventory projection
+
+- `web_api/inventory_handlers.py`: administrator search, confirmation/removal and a
+  requester-only inventory read; `registry_inventory_links` stores the
+  approval and last accepted inventory snapshot (migration 159).
+- `POST /api/web/admin/registry/inventory-people/search` exposes selectable
+  inventory employee records only to administrators. The profile form
+  `features/inventory/inventory-link-form.tsx` confirms the selected record
+  through the existing audited `PUT .../people/{person_id}/inventory-link`.
+- `registry/inventory_directory.py`: bounded verified HTTPS consumer of the
+  web_ovpn employee and assignment contract. No Endpoint control calls.
+- `GET /api/web/support/tickets/{ticket_id}/inventory-devices` and
+  `GET /api/web/admin/registry/people/{person_id}/inventory-devices` serve
+  operator views of confirmed assignments from `web_api/inventory_handlers.py`.
+  The ticket read uses the standard queue ACL and ticket requester identity.
+  The administrator read is scoped to the selected Registry person. Both
+  recheck account approval after the provider read and return stale presence
+  as unknown. The shared `features/inventory/operator-inventory-devices.tsx`
+  component uses the ticket capability readiness API for the exact Endpoint
+  target and links to the operator-facing inventory origin.
+- `web_api/inventory_status.py` serves the dedicated bearer-authenticated
+  `POST /api/internal/inventory/v1/helpdesk-account-status` for web_ovpn.
+  The batch query projects only explicitly requested inventory UUIDs whose
+  active account and verified alias still match their approval.
+- `registry/inventory_binding_refresh.py` refreshes linked employee assignments
+  at requester bootstrap and every two minutes when the worker is running.
+  `registry/inventory_device_binding.py` reconciles confirmed assignments
+  from UI VPN with exact Endpoint references and records changes to managed
+  bindings. This reconciliation does not query AD.
+  `app/repos/inventory_binding_authority.py` limits their effective scope to a
+  current employee approval and a five-minute lease (migration 161).
+- `auth/inventory_invitation.py`: one-time employee invitations tied to
+  registry department and inventory ID (migration 160). Registration
+  commits the new profile, link and invitation consumption together.
+  Valid invitations preview and confirm one employee. The separate optional
+  registration search in `web_api/inventory_handlers.py` reads bounded
+  suggestions through `registry/inventory_directory.py` and grants no access.
+  `registry/registration_account_status.py` marks suggestions with existing
+  accounts using verified login aliases and inventory IDs or name/department;
+  the public response hides the private IDs. Registration lists up to five
+  matches and disables already registered employees.
+- Signup records an explicit employee selection as a profile declaration.
+  `web_api/inventory_handlers.py` resolves it only in staff inventory views,
+  displays fresh confirmed UI VPN assignments for a unique exact match, and
+  skips employees already linked to a confirmed account. The `suggested`
+  projection cannot grant requester device access or select a diagnostic target.
+- The requester profile uses the projection for display. Ticket-device access
+  and diagnostic authorization remain on their existing paths. See
+  [staging integration](../../docs/HELPDESK_INVENTORY_STAGING.md).
+
 ## Endpoint operation facade
 
 - `webapp/src/features/queues/api.ts::postSupportTicketToolRun` reuses
@@ -630,6 +922,8 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
 - `server/web_api/session_handlers.py` projects registration capabilities and the
   bounded public `GET /api/web/session/registration-options` schema/department
   list; `POST /api/web/session/register-requester` completes requester signup.
+  `POST /api/web/session/registration-mail-code` starts mandatory mailbox proof
+  for both public local-account creation routes.
   Neither route grants caller-selected roles, profiles or device bindings.
 - `server/auth/requester_registration.py` owns transliteration, concurrent login
   allocation and atomic account/own-profile creation through the canonical
@@ -670,6 +964,15 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   profile/device readiness, preserving consent decisions and no-device form policies.
   `components/shell/requester-sidebar.tsx` and `requester-shell.css` scope the light
   navigation to requesters; the shared shell keeps staff workspace switching available.
+- The КООРДИНАТА brand uses the white/gold sign-in emblem and the compact green/gold
+  mark in `webapp/src/assets`. The compact mark is built into a fingerprinted asset
+  for the browser tab and the requester and admin navigation. Direct requests to
+  `/favicon.svg` use the compatibility copy in `webapp/public/favicon.svg`.
+  The login styles are in `webapp/src/features/auth/login-page.css`; the requester
+  sidebar and mobile topbar link back to the requester dashboard.
+- The admin landing page uses the same emblem with a dashboard header and
+  permission-filtered domain cards. The admin sidebar and mobile topbar
+  link to `/app/admin` with the compact Координата mark.
 - Requester preview/create carry explicit `device_scope: none` through
   `TicketContextBuilder`; optional device selection cannot silently fall back to
   the primary computer. Ticket Endpoint snapshots require an exact Registry
@@ -723,7 +1026,9 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   Role, verified login linkage, direct queues, groups and audit share one
   transaction; passwords never enter response/audit projections.
   `webapp/src/pages/admin/users-page.tsx` composes the Users workspace; the
-  registry page retains device/reference jobs and selected-person advanced tools.
+  registry page retains device/reference jobs. `features/users/user-card.tsx`
+  hosts selected-person operations and password recovery. Users registry settings
+  contain the global password request list, CSV operations and profile schema.
   Registry presentation, state/actions, dialogs and tab definitions are split
   across `registry-workspace.tsx`, `use-registry-workspace.ts`,
   `registry-workspace-dialogs.tsx` and `registry-workspace-tabs.ts` under
@@ -732,6 +1037,13 @@ See [review evidence](../../docs/PROJECT_REVIEW_2026_10_26.md).
   operations invalidate account/access caches; clean cards adopt new state and
   dirty conflicting drafts require an explicit reload before saving.
   See [the admin Users workflow](../../docs/ADMIN_USERS_WORKSPACE.md).
+- `server/registry/password_reset_service.py` projects password request targets
+  for the admin-only registry handlers. Exact local logins take precedence.
+  A contact email can identify a target through a unique profile and confirmed
+  UI login. For unrecognized email only, an admin can explicitly choose a
+  verified local account from its profile and record how identity was checked.
+  Completion rechecks the selected target and saves the password,
+  request resolution, UI token revocation and audit in one transaction.
 - `app/repos/ui_actor_memberships.py` resolves only the stored/canonical forms
   of one uniquely matched UI login for read-only membership checks. Access,
   ticket visibility and saved-view queries use this helper; queue mutation
@@ -759,34 +1071,6 @@ This also includes the retired UIA create-ticket harness for the local agent.
   surfaces.
 - `server/tests/test_endpoint_contract_lock.py` protects the consumed Endpoint
   API contract.
-## Browser notifications
-
-- `tickets/browser_notifications.py` projects safe bell/browser messages and
-  creates notifications from deduplicated chat/status events in the event transaction.
-- `tickets/notification_scope.py` applies current ticket read scope in SQL before
-  notification pagination/counting, including membership aliases/unified queues.
-- Notification recipients, inbox acknowledgements, preferences and browser
-  subscriptions reuse `app/repos/ui_actor_memberships.py` for validated stored /
-  normalized UI login aliases, with duplicate/self suppression and exact-only
-  unknown principals; ambiguous UI identities fail closed.
-- `app/repos/web_push_repo.py`, `app/db/web_push_models.py` and migration `156`
-  own actor/browser subscriptions and transactional push deliveries.
-- `tickets/web_push.py` validates provider endpoints and signs payload-free VAPID
-  wakeups; `app/services/web_push_dispatcher.py` owns bounded delivery/retry and
-  startup/cleanup through `server.py`.
-- `web_api/push_handlers.py` exposes `/api/web/notifications/push/*`; the
-  notification-only worker is served at `/helpdesk-notifications-sw.js`.
-- `webapp/src/features/notifications/` owns the shared bell and opt-in controls;
-  `webapp/public/helpdesk-notifications-sw.js` owns closed-tab browser handling.
-- `POST /api/web/notifications/read_ticket` marks only the authenticated actor's
-  currently visible ticket events; `expected_actor_id` rejects stale-account tabs.
-  The bell requests unread-only rows, retaining database history after reads.
-- `use-active-chat-notifications.ts` checks loaded conversation markers, focus,
-  visibility and modal coverage; bounded worker probes confirm active chat before
-  consuming an event without a popup. `notification-introduction.tsx` provides
-  dismissible per-actor/browser help and explicit opt-in without automatic permission.
-- Activation, API, privacy and acceptance boundaries: `docs/BROWSER_NOTIFICATIONS.md`.
-
 # Production security policy
 
 - `shared/production_security.py`: shared dependency-free production transport,
@@ -867,6 +1151,13 @@ does not interrupt active intents. See `ENDPOINT_TOOLS_WORKSPACE.md`.
 `endpoint_adapter/modules_wire.py` validates closed safe results against the
 saved recipe bindings; `diagnostics/endpoint_tool_evidence.py` repeats that check
 before copying one selected step into immutable passport evidence.
+`endpoint_adapter/modules_http.py` requests HTTPS and peripheral metadata from
+Endpoint. The generated DTOs and `endpoint-tools/tool-result.tsx` preserve TLS,
+HTTP status, device class and counts through the ticket result view.
+The same ticket flow accepts fixed service-path destinations, resource samples,
+printer queue facts and event metadata from the linked Endpoint contract.
+The reconciler saves the latest matching Endpoint delivery snapshot and
+exposes it in the authorized run detail and selected passport evidence.
 `webapp/tests/endpoint-tools.spec.ts` covers fixture browser races, partial batches,
 passport capture, degradation and390/1366/1920/2582 layouts; it is not live Agent proof.
 
@@ -890,6 +1181,25 @@ search rows expand categories; the configured published fallback identifies an
 explicit entrance. `scripts/helpdesk_catalog_service_search.py` publishes the two
 additional information-system maps through canonical audited services. Ordinary
 categories delegate to the existing form panel; drafts and direct links remain.
+Named requester entrances use `?offering=<public-code>&entry=<public-entry>`;
+Back/Forward and reload restore that explicit entrance without a default-entry
+fallback. A bare offering link renders its published problem choices. Switching
+from a linked service clears its entry; standalone forms use `?form=<public-key>`.
+An explicit link takes precedence over a mismatched saved form draft. Catalog
+browsing hides (without unmounting) the current form/session, with Escape and an
+explicit close action to resume it. The selected device follows catalog navigation.
+`catalog-search-results.tsx` groups hits by offering and limits each visible group
+to three problems plus full-service navigation; `catalog-display.ts` removes
+duplicate descriptions. `catalog-categories.tsx` retains standalone forms under
+an explicit compatibility disclosure. New ordinary form choices also own URL
+history/draft keys; reselecting a restored base-URL draft keeps its answers.
+`service_catalog_search` prioritizes service-name matches without changing
+symptom ranking; current-catalog logs record only aggregate counts/latency.
+`form_pack_handlers` honors explicit template discovery config, independent of
+submission authorization. `scripts/helpdesk_requester_catalog_cleanup.py` owns
+the fingerprinted staging-only audited test-template unlisting;
+`benchmark_requester_catalog.py` evaluates a fixed public-query corpus. See
+[requester catalog](../../docs/REQUESTER_CATALOG_UNIFICATION.md).
 `tickets/request_scenario_submission.py` revalidates visited pages and maps typed
 facts/roles into the existing form submission, retaining a support snapshot.
 `tickets/request_scenario_optional_evidence.py` supplies a copied effective
@@ -935,7 +1245,7 @@ Synthetic admission checks live in `.github/tests/test_dev_scanner_candidate_wor
 ## Independent service authoring entry
 
 `webapp/src/pages/admin/service-create-page.tsx` serves
-`/app/admin/request-template-studio/services/new`: admin-only offering draft
+`/app/admin/request-template-studio/services/new`: offering draft
 creation via the existing catalog API, followed by dedicated offering details.
 `offering-publication.tsx` confirms canonical standalone offering publication;
 scenario authoring is optional. Simulation renders safe structured issue codes
@@ -962,3 +1272,129 @@ and paths from the existing admin handler without altering backend contracts.
 - Migration153: ephemeral code/lease tables and OIDC return_path. Browser entry
   `/app/worktime/connect` is public/self-gated; session flag wires WorktimeLink.
 - Exact protocol/rollback: `SSO_IDENTITY.md`; no new Endpoint agent contract.
+
+## Koordinata outbound email
+
+- `server/mail_service/accounts.py` owns mailbox proof, local recovery and
+  UI-session revocation. `server/web_api/mail_handlers.py` exposes
+  `/api/web/profile/mail` and the public POST routes under `/api/web/session/mail/`.
+- `server/mail_service/registration.py` issues short-lived codes and binds
+  confirmed addresses in the requester signup transaction. Migration 169 stores
+  code attempts, independently of the already deployed recovery links.
+- `server/mail_service/ticket_events.py` enqueues requester-only create, public
+  status and public support reply mail in the originating transaction. The SMTP
+  worker owns delivery and retry independently of bell, Web Push and VK Teams.
+- The login page handles mailed links and keeps the existing administrator
+  request. The requester profile owns the verified address and email opt-in.
+  `server/web_api/session_handlers.py` can require a separate ticket-email
+  acknowledgment before issuing a local requester password session. It updates
+  notifications only for an already confirmed, unblocked address.
+  See [SMTP configuration and delivery](../../docs/KOORDINATA_SMTP.md).
+
+## Browser notifications
+
+- `tickets/browser_notifications.py` projects safe bell/browser messages and
+  creates notifications from deduplicated chat/status events in the event transaction.
+- `tickets/notification_scope.py` applies current ticket read scope in SQL before
+  notification pagination/counting, including membership aliases/unified queues.
+- `app/repos/web_push_repo.py`, `app/db/web_push_models.py` and migration `156`
+  own actor/browser subscriptions and transactional push deliveries.
+- `tickets/web_push.py` validates provider endpoints and signs payload-free VAPID
+  wakeups; `app/services/web_push_dispatcher.py` owns bounded delivery/retry and
+  startup/cleanup through `server.py`.
+- `web_api/push_handlers.py` exposes `/api/web/notifications/push/*`; the
+  notification-only worker is served at `/helpdesk-notifications-sw.js`.
+- `webapp/src/features/notifications/` owns the shared bell and opt-in controls;
+  `webapp/public/helpdesk-notifications-sw.js` owns closed-tab browser handling.
+- `POST /api/web/notifications/read_ticket` marks only the authenticated actor's
+  currently visible ticket events; `expected_actor_id` rejects stale-account tabs.
+  The bell requests unread-only rows, retaining database history after reads.
+- `use-active-chat-notifications.ts` checks loaded conversation markers, focus,
+  visibility and modal coverage; bounded worker probes confirm active chat before
+  consuming an event without a popup. `notification-introduction.tsx` provides
+  dismissible per-actor/browser help and explicit opt-in without automatic permission.
+- Activation, API, privacy and acceptance boundaries: `docs/BROWSER_NOTIFICATIONS.md`.
+
+## Requester funnel metrics
+
+`web_api/catalog_funnel_contract.py` owns the dependency-free event allowlist.
+`web_api/catalog_funnel_handlers.py` accepts bounded authenticated UX events at
+`POST /api/web/requester/catalog-events`; `features/requester/catalog-funnel.tsx`
+owns one anonymous flow across form/entrance remounts. The journal contains no
+queries, answers or actor references. `scripts/catalog_funnel_report.py` reports
+deduplicated, best-effort funnel metrics; see [metrics](../../docs/REQUESTER_CATALOG_METRICS.md).
+
+Studio authoring metadata: PendingCatalogEntrance/ScenarioEditorLayout in request_scenario DTO and exported JSONSchema retain pending entry key/title/position. validate_scenario blocks unconnected entries, duplicates and combined64 limit before publication/runtime; admin AuthorPreviewRuntime ignores only safe unconnected-entry issues. Empty pending metadata omitted for old wire shape. No DB migration or requester authority change.
+
+Studio publication workbench: `scenario-wizard` keeps the canvas mounted while full-width `scenario-publication` renders authoritative checks, branch outcomes, diff and confirmation; visibility invalidates preview. `scenario-catalog-visibility` calls admin-only POST `/api/web/admin/request-studio/scenarios/{identifier}/catalog-visibility` with strict expected_visibility and visibility; RequestScenarioRepo delegates to row-locked audited ServiceCatalogRepo comparison/update, leaving draft/version/lifecycle unchanged. Hidden offerings can be checked/published through server-only preview allowance without weakening requester gates. Configured unified queue mode/common code are exposed in scenario catalogue and applied only to new service routes/default queue; historical queue rows/references remain intact. Route/SLA attachments own scoped ScenarioMapProcessing editors; Start separates catalogue availability, ticket visibility and other service policies.
+
+Studio publication guidance: schema4 blank map route/SLA selections independently inherit canonical service policies; explicit last path/terminal selections remain authoritative and schema3 defaults remain required. request_scenario_publication.py reports actual path queue/SLA blockers without derivative unreachable errors; request_scenario_processing.py, request_scenario_submission.py and helpdesk_policy_runtime.py preserve per-kind inheritance; service_catalog_preview.py/create_flow.py reject missing effective deadlines before side effects. Map selection result members may be null; scenario-publication-settings.tsx owns service rules/fallbacks and scenario-publication-definitions.tsx retains scoped legacy/unbound direction/profile editing and scenario-publication-guidance.ts explains repairs. Movable editor owns its frame/hit area; no empty map popover. See docs/UNIFIED_SERVICE_SCENARIOS.md. No new routes, migrations or definition rewrite.
+
+
+## Unified support ticket (2026-11-09)
+
+The ordinary ticket composes the retained inspector directly in `SimpleSupportTicket`.
+`selectRightTab` and the selected inspector tab expose full tools/SLA/passport content
+without replacing the conversation. The inspector has one navigation row.
+`ticket-request-context.tsx` owns the submitted service title, form answers,
+description and public result; `ticket-requester-context.tsx` uses the actor-scoped
+profile/account projection. `TicketDeviceAgentPanel` merges provider inventory
+and ticket agent presence/version, distinguishing unmapped/unavailable/no-device states.
+Compact next-action and collapsible queue retain persisted widths, SLA-risk filtering,
+visibility markers and access to saved views/bulk queue actions. Extra ticket actions
+reuse existing authorized mutations. Quality labels reuse the Russian quality dictionary;
+problem-read failures remain distinct from empty links. SLA history has a separate
+filtered history read and displays only SLA/OLA event types. No new API, migration,
+dependency or change to Endpoint contracts. See `docs/UNIFIED_TICKET_2026_11_09.md`.
+
+Studio entry-first editor: scenario-map-canvas.tsx renders catalogue entrances as root cards without the metadata Start node or incoming entrance edges; existing implicit/named entry wire semantics remain unchanged. Incoming links to actual navigation blocks render directly, ordinary transition cards remain. scenario-wizard.tsx opens new-service metadata on publication (including before detail/save); publication service settings own former Start fields and validation destinations. Workbench library/context menus create independent pending entrances; toolbar groups rare actions under Ещё. No route, runtime, schema or migration change; see docs/UNIFIED_SERVICE_SCENARIOS.md.
+
+Support queue actions: `/app/tickets?view=actions` embeds `pages/support/command-center-page.tsx` through `SimpleSupportQueue`; `/app/support/advanced` redirects there. Existing command-center read APIs and ticket/approval mutations are unchanged. See `docs/SUPPORT_QUEUE_ACTIONS.md`.
+
+
+## Automatic ordered service readiness (2026-11-09)
+
+`scenario-publication.tsx` presents five numbered requirements and checks the saved
+revision automatically, debounced250ms. Wizard retains the assessment across map
+navigation and lazily renders service/processing settings. Actor/revision/dirty/
+permission/visibility changes clear readiness and confirmation. Blocked assessments
+refresh every30s and on focus/online/resume; valid confirmation refreshes on expiry.
+Highlight-only navigation does not call the preview endpoint. Canonical publish-preview
+still owns assessment and persisted one-use token issuance; final publish retains
+explicit confirmation and server source/revision revalidation. Failed autosave has an
+explicit retry in the editor; normal editing has no floating create/manual-save bar.
+Issue grouping/focus reuse `scenario-publication-checks` and issue navigation; optional
+v4 fallback definitions are collapsed after the ordinary processing controls.
+See `docs/STUDIO_READINESS_STAGING_ACCEPTANCE_2026_11_09.md`. No new API or migration.
+
+Support layout modes: `SupportQueueModes` and `TicketListPage` retain the selected ticket/composer in full queue mode and defer read receipts while conversation is hidden. Support `AppSidebar` previews on hover/focus with account/workspace-scoped pin; SLA/OLA inspector grids use their own width. No API/DB changes. See `docs/SUPPORT_LAYOUT_MODES.md`.
+
+Support queue mini: `SimpleSupportQueue` provides five colored status filters, two compact header controls and96px number/status/SLA miniatures; ticket entry and successful start collapse the simple queue. See `docs/SUPPORT_QUEUE_MINI.md`. No API/schema change.
+
+Support queue preview: ticket navigation preserves adjacent/mini mode, and only successful work-start/claim automatically collapses. Direct previews begin expanded; full-list selection opens adjacent.144px miniatures add subject previews, sticky controls, unread/active cues. Supersedes the earlier ticket-entry-collapse rule; see `docs/SUPPORT_QUEUE_PREVIEW.md`. No API/schema change.
+
+Support queue rows: simple queue rows open the detailed ticket without starting work; action column/topmode selector removed, mobile controls remain in ticket actions. OLA remains a policy reference, not a visual scenario block. See `docs/SUPPORT_QUEUE_ROW_OPEN.md`. No API/schema change.
+
+
+## Personal and service settings (2026-11-10)
+
+`/app/settings` renders personal notifications and existing browser workspace preferences without requesting the service-settings payload. `/app/admin/settings` renders URL-addressable service sections; admin workspace and existing server permission checks remain authoritative. `webapp/src/pages/settings/` separates page orchestration, draft state, mutations, bounded editors and form/workflow mapping. Draft groups survive background cache updates and sibling saves; navigation and refresh guard unsaved work. Explicit create selections never fall back to an existing object. Technical alerts consume the provider summary/details/link DTO. Missing duration/matrix rows remain unset. No API routes, database schema or Endpoint contract changed. See `docs/SETTINGS_REFACTOR_2026_11_10.md`.
+
+Studio OLA blocks: `tickets/request_scenario_ola.py` composes server-owned retained-path OLA targets into the existing lifecycle; v4 attachment/terminal DTO, validation, fragments and preview/create boundaries preserve old definitions. `scripts/configure_helpdesk_staging_ola.py` enables only staging with exact-release/environment guards. See `docs/STUDIO_OLA_BLOCKS.md`.
+
+Support OLA completion: `web_api/support_handlers.py::_build_support_sla_ola_payload` projects `ola_ack_at` and `ola_processing_at` through the shared timer projection so stopped clocks remain completed after their deadlines. Regression coverage: `tests/test_support_ola_timer_completion.py`. No route, schema or authorization change.
+
+Studio processing deadlines: the v4 `SlaAttachment` accepts optional internal `ola_targets`/`ola_policy_ref`, omitted when inherited. `request_scenario_ola.py` replays combined and legacy internal assignments; validation/reference checks and typed fragment mappings preserve authority. The map library offers one Russian «Сроки обработки» editor for independent employee/internal sections. Old schemas and separate OLA blocks remain readable. See `docs/STUDIO_PROCESSING_DEADLINES.md`; no migration or Endpoint contract change.
+
+## Catalog guidance
+
+Request Studio definitions store catalog_areas, catalog_symptoms and the guide
+entrance key. The entry may override either facet. request_scenario_catalog.py
+projects classifications and the two public questions from the published
+version. service_catalog_search.py intersects area and symptom with the
+optional q on the same requester catalog route. The Studio list exposes the
+designated editor shortcut independently of pagination. The requester keeps
+guide prefills in navigation state until ordinary form validation and
+submission. scripts/helpdesk_catalog_guidance.py prepares and publishes the
+initial classified versions through Studio. See
+[requester catalog](../../docs/REQUESTER_CATALOG_UNIFICATION.md).

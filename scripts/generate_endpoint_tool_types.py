@@ -6,6 +6,11 @@ import re
 import subprocess
 from pathlib import Path
 
+if __package__:
+    from .generate_endpoint_tool_contracts import diagnostic_schema_digest, diagnostic_schemas
+else:
+    from generate_endpoint_tool_contracts import diagnostic_schema_digest, diagnostic_schemas
+
 
 def name(value): return re.sub(r"[^A-Za-z0-9_]","_",value)
 
@@ -16,6 +21,8 @@ def expression(schema):
     if "enum" in schema: return " | ".join(json.dumps(v) for v in schema["enum"])
     for key in ("anyOf","oneOf"):
         if key in schema: return " | ".join(expression(v) for v in schema[key])
+    if "prefixItems" in schema:
+        return "readonly [" + ", ".join(expression(item) for item in schema["prefixItems"]) + "]"
     kind=schema.get("type")
     if kind=="array": return "ReadonlyArray<"+expression(schema["items"])+">"
     if kind=="object":
@@ -29,12 +36,18 @@ def expression(schema):
 def generate(repo):
     raw=subprocess.check_output(["git","-C",str(repo),"show","HEAD:contracts/jsonschema/endpoint-module-operation-detail-v1.json"])
     digest_file=Path(__file__).resolve().parents[1]/"integration/endpoint_tool_schema_digests.json"
-    expected=json.loads(digest_file.read_text(encoding="utf-8"))["endpoint-module-operation-detail-v1.json"]
+    digests=json.loads(digest_file.read_text(encoding="utf-8"))
+    expected=digests["endpoint-module-operation-detail-v1.json"]
     if hashlib.sha256(raw).hexdigest()!=expected: raise ValueError("provider schema is not the accepted consumer contract")
     schema=json.loads(raw)
     output=["// Generated from the accepted public module-operation schema. Do not edit."]
     for key,value in sorted(schema["$defs"].items()): output.append("export type "+name(key)+" = "+expression(value)+";")
     output.append("export type ModuleOperationDetailV1 = "+expression(schema)+";")
+    for digest, diagnostic in diagnostic_schemas(repo).items():
+        if diagnostic_schema_digest(diagnostic) != digests[digest]:
+            raise ValueError("provider diagnostic schema is not the accepted consumer contract")
+        for key, value in sorted(diagnostic.items()):
+            output.append("export type "+name(key)+" = "+expression(value)+";")
     output.append("export type EndpointPrimitiveResult = NonNullable<ModuleOperationStepV1['safe_result']>;")
     return "\n\n".join(output)+"\n"
 

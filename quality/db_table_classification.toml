@@ -58,6 +58,18 @@ tables = ["confirmed_identity_bindings", "identity_migration_candidates", "oidc_
 reason = "Pilot identity confirmations and bounded authentication flows/sessions are independent test data."
 
 [[rules]]
+name = "VK Teams login and bot runtime"
+classification = "ephemeral_test_data"
+tables = ["vk_teams_account_links", "vk_teams_activity", "vk_teams_bot_state", "vk_teams_browser_sessions", "vk_teams_conversations", "vk_teams_login_chats", "vk_teams_login_intents", "vk_teams_notifications"]
+reason = "VK Teams grants, account links and activity are created per isolated test run."
+
+[[rules]]
+name = "Koordinata mail runtime rows"
+classification = "ephemeral_test_data"
+tables = ["mail_addresses", "mail_deliveries", "mail_links", "mail_registration_codes"]
+reason = "Mailbox ownership, recovery proofs, and the delivery queue are generated in isolated test runs."
+
+[[rules]]
 name = "knowledge runtime rows"
 classification = "ephemeral_test_data"
 patterns = ["knowledge_*"]
@@ -219,6 +231,8 @@ classification = "persistent_reference_fixture"
 patterns = ["form_*"]
 tables = [
   "request_studio_categories",
+  "request_studio_fragments",
+  "request_studio_fragment_assets",
   "request_studio_scenarios",
   "request_studio_scenario_versions",
   "request_studio_drafts",

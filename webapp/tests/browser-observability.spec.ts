@@ -12,7 +12,7 @@ test('disabled runtime preserves clean login UI and immutable assets', async ({ 
   page.on('requestfailed', request => failed.push(request.url()));
   page.on('request', request => { if (request.url().includes('/envelope/')) ingestion.push(request.url()); });
   await page.goto('/app/login');
-  await expect(page.getByRole('heading', { name: 'Добро пожаловать' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Вход в систему' })).toBeVisible();
   expect(await page.locator('#helpdesk-runtime-config').textContent()).toBe('{"sentry":null}');
   for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]]) {
     await page.setViewportSize({ width, height });
@@ -51,7 +51,7 @@ test('real SDK sanitizes global errors and restricts fetch/XHR propagation', asy
     });
   }
   await page.goto('/app/login?token=' + marker + '#' + marker);
-  await expect(page.getByRole('heading', { name: 'Добро пожаловать' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Вход в систему' })).toBeVisible();
   await page.evaluate(async privateMarker => {
     await fetch('/api/web/privacy-check/12345?token=' + privateMarker, { headers: { Authorization: privateMarker } });
     await new Promise<void>(resolve => {
