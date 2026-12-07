@@ -3,18 +3,19 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RegisterPage } from "./register-page";
+import { LoginPage } from "./login-page";
 import { SessionProvider } from "./session-provider";
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {status, headers: {"Content-Type":"application/json"}});
 }
 function Home() { const location = useLocation(); return <p data-testid="destination">{location.pathname}</p>; }
-function install(options: { failOnce?: boolean; changedSchema?: boolean; invitation?: boolean; rejectInvite?: boolean; inventoryAgent?: boolean; registered?: boolean; mail?: boolean } = {}) {
+function install(options: { failOnce?: boolean; changedSchema?: boolean; invitation?: boolean; rejectInvite?: boolean; inventoryAgent?: boolean; registered?: boolean; mail?: boolean; loginConsent?: boolean } = {}) {
   let submissions = 0;
   let optionReads = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.endsWith("/capabilities")) return json({status:"success",data:{self_registration_enabled:true}});
+    if (url.endsWith("/capabilities")) return json({status:"success",data:{self_registration_enabled:true,ticket_email_login_consent_required:options.loginConsent}});
     if (url.endsWith("/me")) return json({status:"error"},401);
     if (url.endsWith("/registration-options")) {
       optionReads++;
@@ -45,7 +46,11 @@ function install(options: { failOnce?: boolean; changedSchema?: boolean; invitat
       if (options.failOnce && submissions === 1) throw new TypeError("Network failed");
       return json({status:"success",data:{user_login:"ipetrov2",actor_role:"user",profile_complete:true}},201);
     }
-    if (url.endsWith("/login")) return json({status:"success",data:{user_login:"ipetrov2",actor_role:"user",auth_type:"ui_token",default_workspace:"requester",available_workspaces:["requester"]}});
+    if (url.endsWith("/login")) {
+      if (options.loginConsent && JSON.parse(String(init?.body)).ticket_email_consent !== true)
+        return json({status:"error",error:"Подтвердите служебные уведомления",error_code:"TICKET_EMAIL_CONSENT_REQUIRED"},400);
+      return json({status:"success",data:{user_login:"ipetrov2",actor_role:"user",auth_type:"ui_token",default_workspace:"requester",available_workspaces:["requester"]}});
+    }
     throw new Error("Unexpected route " + url);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -53,7 +58,7 @@ function install(options: { failOnce?: boolean; changedSchema?: boolean; invitat
 }
 function show() {
   return render(<SessionProvider><MemoryRouter initialEntries={["/app/register?next=%2Fapp%2Frequester%2Fnew"]}>
-    <Routes><Route path="/app/register" element={<RegisterPage/>}/><Route path="/app/requester" element={<Home/>}/></Routes>
+    <Routes><Route path="/app/register" element={<RegisterPage/>}/><Route path="/app/login" element={<LoginPage/>}/><Route path="/app/requester" element={<Home/>}/></Routes>
   </MemoryRouter></SessionProvider>);
 }
 async function names() {
@@ -99,6 +104,9 @@ describe("guided employee registration", () => {
     fireEvent.change(screen.getByLabelText("Почта"), {target:{value:"requester@example.test"}});
     fireEvent.click(screen.getByRole("button", {name:"Отправить код"}));
     expect(await screen.findByText(/Код действует 10 минут/)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Запрос на отправку кода принят.");
+    expect(screen.getByRole("status")).toHaveTextContent(/Если письмо не придёт, проверьте папку «Спам»/);
+    expect(screen.getByRole("button", {name:"Запросить новый код"})).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Код из письма"), {target:{value:"01234567"}});
     fireEvent.click(screen.getByLabelText("Получать уведомления по заявкам на почту"));
     await password();
@@ -109,6 +117,20 @@ describe("guided employee registration", () => {
     expect(JSON.parse(String(submit?.[1]?.body))).toMatchObject({
       ...JSON.parse(String(issue?.[1]?.body)), email_code:"01234567", email_notifications:true,
     });
+  });
+  it("takes a newly registered requester to the real login consent form", async () => {
+    const requests = install({mail:true, loginConsent:true});
+    show(); await names(); await contacts(); await password();
+    expect(await screen.findByLabelText("Логин")).toHaveValue("ipetrov2");
+    expect(screen.getByText(/Аккаунт создан/)).toBeInTheDocument();
+    const consent = await screen.findByRole("checkbox", {name:"Принимаю служебные уведомления по своим заявкам"});
+    expect(consent).not.toBeChecked();
+    expect(screen.getByLabelText("Пароль", {exact:true})).toHaveValue("");
+    expect(sessionStorage.getItem("helpdesk.requester-registration.v1")).toBeNull();
+    expect(requests.mock.calls.filter(([url]) => String(url).endsWith("/register-requester"))).toHaveLength(1);
+    expect(requests.mock.calls.filter(([url]) => String(url).endsWith("/login")).every(
+      ([, init]) => JSON.parse(String(init?.body)).ticket_email_consent !== true,
+    )).toBe(true);
   });
   it("fills an inventory match without an agent and submits ordinary registration", async () => {
     const requests = install({inventoryAgent:false, invitation:true});

@@ -1285,6 +1285,8 @@ and paths from the existing admin handler without altering backend contracts.
 - `server/mail_service/registration.py` issues short-lived codes and binds
   confirmed addresses in the requester signup transaction. Migration 169 stores
   code attempts, independently of the already deployed recovery links.
+  `webapp/src/features/auth/registration-wizard.tsx` shows request acceptance
+  while SMTP delivery can still be pending and offers a new code after a minute.
 - `server/mail_service/ticket_events.py` enqueues requester-only create, public
   status and public support reply mail in the originating transaction. The SMTP
   worker owns delivery and retry independently of bell, Web Push and VK Teams.

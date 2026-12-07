@@ -1,6 +1,6 @@
 import { AppWindow, Eye, EyeOff, LockKeyhole, UserRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import koordinataEmblem from "../../assets/koordinata-white-gold.svg?no-inline";
 import { Button } from "../../components/ui/button";
@@ -58,14 +58,17 @@ export function LoginPage() {
 function PasswordLoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { state } = useLocation();
   const { login, session, status } = useSession();
   const capabilities = useSessionCapabilities();
   const registrationEnabled = capabilities?.self_registration_enabled ?? null;
-  const [loginValue, setLoginValue] = useState("");
+  const registrationComplete = searchParams.get("registered") === "1";
+  const registrationLogin = registrationComplete && typeof state?.registrationLogin === "string" ? state.registrationLogin : "";
+  const [loginValue, setLoginValue] = useState(registrationLogin);
   const [passwordValue, setPasswordValue] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [ticketEmailConsent, setTicketEmailConsent] = useState(false);
-  const [serverRequiresConsent, setServerRequiresConsent] = useState(false);
+  const [serverRequiresConsent, setServerRequiresConsent] = useState(Boolean(registrationLogin));
   const showTicketEmailConsent = capabilities?.ticket_email_login_consent_required || serverRequiresConsent;
   const [passwordResetLogin, setPasswordResetLogin] = useState("");
   const [showPasswordReset, setShowPasswordReset] = useState(searchParams.get("forgot_password") === "1");
@@ -82,7 +85,6 @@ function PasswordLoginPage() {
   const oidcSearch = continuation && (vkTeamsHandoff || safeWorktimeContinuation(continuation))
     ? "?" + new URLSearchParams({ next: continuation }).toString()
     : "";
-  const registrationComplete = searchParams.get("registered") === "1";
   const ssoError = ssoErrorMessage(searchParams.get("sso_error"));
 
   if (status === "authenticated") {

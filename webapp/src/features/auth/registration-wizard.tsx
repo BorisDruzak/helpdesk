@@ -10,10 +10,12 @@ import { WebSessionApiError } from "./api";
 import { useSession } from "./session-provider";
 import { RegistrationInvitationField } from "./registration-invitation-field";
 import { RegistrationEmployeeSearch, useRegistrationEmployeeSearch } from "./registration-employee-search";
+import { VK_TEAMS_LOGIN_PATH } from "./vk-teams-login";
 import { clearRegistrationAttempt, clearPendingRegistrationSubmission, confirmRegistration, fetchRegistrationOptions, registerRequester, registrationAttempt, rememberRegistrationSubmission, sendRegistrationMailCode,
   registrationLoginPreview, RegistrationFieldError, type RegistrationAttempt, type RegistrationEmployee, type RegistrationInvitation, type RegistrationNames, type RegistrationOptions } from "./requester-registration";
 
 const INVITATION_CONFIRMATION_ERROR = "Подтвердите запись сотрудника или сверните блок приглашения.";
+const EMAIL_RESEND_DELAY_MS = 60_000;
 
 export function RegistrationWizard({switchAccount, returnPath = "/app/requester"}: {switchAccount:boolean; returnPath?:string}) {
   const navigate = useNavigate();
@@ -42,7 +44,7 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
   const [emailNotifications, setEmailNotifications] = useState(attempt?.submission?.mail?.notifications ?? false);
   const [emailCode, setEmailCode] = useState("");
   const [emailPending, setEmailPending] = useState(false);
-  const [emailSent, setEmailSent] = useState(false);
+  const [emailRequest, setEmailRequest] = useState<"idle" | "waiting" | "retry">("idle");
   const emailBusy = useRef(false);
   const [error,setError] = useState<string | null>(null);
   const [errors,setErrors] = useState<Record<string,string>>({});
@@ -64,6 +66,12 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
       .catch(() => {if(!controller.signal.aborted) setLoadError(true);});
     return () => controller.abort();
   },[reload]);
+
+  useEffect(() => {
+    if (emailRequest !== "waiting") return;
+    const timer = window.setTimeout(() => setEmailRequest("retry"), EMAIL_RESEND_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [emailRequest]);
 
   function showErrors(message: string, details: Record<string,string> = {}) {
     setError(message); setErrors(details);
@@ -87,7 +95,7 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
     setStep(step+1);
   }
   async function sendEmailCode() {
-    if (!attempt || !email.trim() || emailBusy.current || busy.current) return;
+    if (!attempt || !email.trim() || emailRequest === "waiting" || emailBusy.current || busy.current) return;
     emailBusy.current = true;
     setEmailPending(true);
     setError(null);
@@ -95,7 +103,7 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
     try {
       await sendRegistrationMailCode(attempt.request_id, email.trim());
       setEmailCode("");
-      setEmailSent(true);
+      setEmailRequest("waiting");
     } catch (cause) {
       const message = cause instanceof WebSessionApiError ? cause.message : "Не удалось отправить код. Повторите попытку.";
       showErrors(message, {email: message});
@@ -122,9 +130,9 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
       return showErrors("Введите код из письма.", {email_code: "Код состоит из восьми цифр."});
     }
     busy.current = true; setPending(true);setError(null);setErrors({});setCanDiscardInvite(false);
+    let actual = attempt.user_login;
     try {
       if(switchAccount && status === "authenticated") await logout();
-      let actual = attempt.user_login;
       if(!actual) {
         const submission = uncertain && attempt.submission ? attempt.submission : {
           names, profile: buildProfilePayload(profileValues, null, fields),
@@ -146,6 +154,14 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
       clearRegistrationAttempt();
       navigate(returnPath,{replace:true,state:{registrationCompleted:true}});
     } catch(cause) {
+      if (actual && cause instanceof WebSessionApiError && cause.errorCode === "TICKET_EMAIL_CONSENT_REQUIRED") {
+        const params = new URLSearchParams(returnPath === VK_TEAMS_LOGIN_PATH
+          ? { registered: "1", vk_teams: "1" }
+          : { registered: "1", next: returnPath });
+        clearRegistrationAttempt();
+        navigate(`/app/login?${params}`, { replace: true, state: { registrationLogin: actual } });
+        return;
+      }
       const retry = !(cause instanceof WebSessionApiError) || cause.status >= 500;
       setUncertain(retry);
       if (!retry && useInvitation && cause instanceof RegistrationFieldError && [400, 409].includes(cause.status)) {
@@ -199,7 +215,7 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
     setPassword("");
     setRepeat("");
     setEmailCode("");
-    setEmailSent(false);
+    setEmailRequest("idle");
     setError(null);
     setErrors({});
   }
@@ -260,17 +276,22 @@ export function RegistrationWizard({switchAccount, returnPath = "/app/requester"
               readOnly={uncertain} onChange={event => {
                 setEmail(event.target.value);
                 setEmailCode("");
-                setEmailSent(false);
+                setEmailRequest("idle");
               }}/>
             {errors.email ? <span className="block text-rose-700">{errors.email}</span> : null}
           </label>
           <p className="text-xs text-slate-600">Для регистрации подтвердите почту кодом из письма.</p>
           {!options.registration_mail_enabled && !emailCode && !uncertain ? <p role="status" className="text-sm text-slate-600">Отправка кода временно недоступна. Повторите позже или обратитесь в поддержку.</p> : null}
           {email.trim() ? <>
-            <Button type="button" variant="outline" disabled={emailPending || !options.registration_mail_enabled} onClick={() => void sendEmailCode()}>
-              {emailPending ? "Отправляем…" : emailSent ? "Отправить код повторно" : "Отправить код"}
+            <Button type="button" variant="outline" disabled={emailPending || emailRequest === "waiting" || !options.registration_mail_enabled} onClick={() => void sendEmailCode()}>
+              {emailPending ? "Запрашиваем код…" : emailRequest === "idle" ? "Отправить код" : "Запросить новый код"}
             </Button>
-            {emailSent ? <p role="status" className="text-sm">Проверьте почту. Код действует 10 минут. Повторная отправка доступна через минуту.</p> : null}
+            {emailRequest !== "idle" ? <p role="status" className="text-sm">
+              Запрос на отправку кода принят. Дождитесь письма. Код действует 10 минут.
+              {" "}{emailRequest === "waiting"
+                ? "Если письмо не придёт, проверьте папку «Спам» и запросите новый код через минуту."
+                : "Если письмо не придёт, проверьте папку «Спам». Теперь можно запросить новый код."}
+            </p> : null}
             <label className="block space-y-1 text-sm font-medium">
               Код из письма
               <Input required inputMode="numeric" autoComplete="one-time-code" maxLength={8} aria-invalid={Boolean(errors.email_code)} value={emailCode}
