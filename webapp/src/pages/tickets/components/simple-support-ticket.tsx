@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { TicketMailIntake } from "../../../features/mail-intake/ticket-mail-intake";
 import { TicketRequestContext } from "./ticket-request-context";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 import type { SupportTicketDetailPayload } from "../../../features/queues/api";
@@ -6,6 +7,7 @@ import type { SupportWorkspaceContext, SupportWorkspaceSelectedTicket } from "..
 
 export type SimpleSupportTicketProps = {
   detail: SupportTicketDetailPayload; ticket?: SupportWorkspaceSelectedTicket | null; context?: SupportWorkspaceContext | null;
+  canReadMail?: boolean; canManageMail?: boolean; canClassifyMail?: boolean;
   actorId?: string; isAdmin?: boolean; canWork: boolean; canOpenTechnicalActions?: boolean; canAssign?: boolean; pending?: boolean; error?: string | null;
   onStatus: (value: string) => void; onClaim?: () => void; onResolve: () => void; onAdvanced: (mode?: "passport" | "tools" | "sla" | "ticket") => void;
   onToggleQueue?: () => void; queueCollapsed?: boolean;
@@ -60,13 +62,15 @@ export function SimpleSupportTicket(props: SimpleSupportTicketProps) {
         <div><strong>Следующее действие · {ticket.nextAction.label}</strong><p>{ticket.nextAction.hint}</p></div>
         <div><span>{ticket.nextAction.ownerLabel}</span>{ticket.nextAction.timerType !== "none" ? <span>{ticket.nextAction.remainingLabel}</span> : null}</div>
       </section> : null}
+      {raw.source === "email" ? <TicketMailIntake key={raw.ticket_id} ticketId={raw.ticket_id}
+        requiresTriage={raw.requires_triage === true} canRead={props.canReadMail === true} canEdit={props.canManageMail === true} canClassify={props.canClassifyMail === true} /> : null}
       <div className="simple-ticket__content">
         {props.conversation}
       </div>
     </main>
     <aside className="simple-ticket__facts" data-open={Boolean(factsOpen)} aria-label="Сведения об обращении">
       <button className="simple-button simple-ticket__facts-close" type="button" onClick={() => { setDetailsOpen(false); props.onInspectorClose?.(); }}>Закрыть сведения <X size={15} aria-hidden /></button>
-      {!props.inspector ? <TicketRequestContext detail={detail} /> : null}
+      {!props.inspector ? <TicketRequestContext detail={detail} serviceContext={context?.classification} /> : null}
       {props.inspector ?? <><section className="simple-panel"><h3>Заявитель</h3><dl className="simple-facts">
         <div><dt>ФИО</dt><dd>{context?.requester.name ?? raw.requester_display_name ?? "Не указан"}</dd></div>
         <div><dt>Телефон</dt><dd>{context?.requester.phone ?? "Не указан"}</dd></div><div><dt>Email</dt><dd>{context?.requester.email ?? "Не указан"}</dd></div>

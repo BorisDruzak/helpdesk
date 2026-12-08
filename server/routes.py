@@ -271,6 +271,13 @@ from web_api.endpoint_tool_handlers import (
     handle_tool_catalog, handle_tool_run_create, handle_tool_run_get, handle_tool_runs_list,
     handle_tool_batch_create, handle_tool_batch_get, handle_tool_attach,
 )
+from web_api.mail_classification_handlers import (
+    handle_web_support_mail_classification_get, handle_web_support_mail_classification_put,
+)
+from web_api.mail_intake_handlers import (
+    handle_admin_mail_intake_status, handle_admin_mail_intake_contacts, handle_admin_mail_intake_contact_put,
+    handle_admin_mail_intake_contact_members, handle_support_ticket_mail_contact, handle_support_mail_contact_people,
+)
 from web_api.mail_handlers import (
     handle_mail_confirm, handle_mail_recovery_request, handle_mail_reset,
     handle_mail_settings, handle_registration_mail_code, handle_update_mail_settings,
@@ -644,6 +651,14 @@ def setup_routes(app: web.Application) -> None:
         web.post('/api/web/session/mail/reset', handle_mail_reset),
         web.post('/api/web/session/registration-mail-code', handle_registration_mail_code),
         web.get('/api/web/profile/mail', handle_mail_settings),
+        web.get('/api/web/admin/mail-intake', handle_admin_mail_intake_status),
+        web.get('/api/web/admin/mail-intake/contacts', handle_admin_mail_intake_contacts),
+        web.put('/api/web/admin/mail-intake/contacts/{contact_id}', handle_admin_mail_intake_contact_put),
+        web.get('/api/web/admin/mail-intake/contacts/{contact_id}/members', handle_admin_mail_intake_contact_members),
+        web.put('/api/web/admin/mail-intake/contacts/{contact_id}/members', handle_admin_mail_intake_contact_members),
+        web.get('/api/web/support/mail-contacts/people', handle_support_mail_contact_people),
+        web.get('/api/web/support/tickets/{ticket_id}/mail-contact', handle_support_ticket_mail_contact),
+        web.put('/api/web/support/tickets/{ticket_id}/mail-contact', handle_support_ticket_mail_contact),
         web.post('/api/web/profile/mail', handle_update_mail_settings),
         web.post('/api/web/session/logout', handle_web_session_logout),
         web.get('/api/web/session/me', handle_web_session_me),
@@ -664,6 +679,8 @@ def setup_routes(app: web.Application) -> None:
         web.get('/api/web/support/tickets/{ticket_id}/context-pack', handle_web_support_ticket_context_pack),
         web.post('/api/web/support/tickets/{ticket_id}/llm-context/preview', handle_web_support_ticket_llm_context_preview),
         web.get('/api/web/support/tickets/{ticket_id}/workspace', handle_web_support_ticket_workspace),
+        web.get('/api/web/support/tickets/{ticket_id}/mail-classification', handle_web_support_mail_classification_get),
+        web.put('/api/web/support/tickets/{ticket_id}/mail-classification', handle_web_support_mail_classification_put),
         web.get('/api/web/support/tickets/{ticket_id}/timeline', handle_web_support_ticket_timeline),
         web.get('/api/web/support/tickets/{ticket_id}', handle_web_support_ticket_detail, name='operator_ticket_detail'),
         web.get('/api/web/support/tickets/{ticket_id}/events', handle_operator_ticket_events, name='operator_ticket_events'),

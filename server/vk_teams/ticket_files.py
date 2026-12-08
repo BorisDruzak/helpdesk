@@ -4,7 +4,9 @@ import uuid
 from datetime import datetime, timezone
 
 from app.repos.artifacts_repo import ArtifactsRepo
+from app.services.artifact_service import active_requester_account_created_at
 from config import ARTIFACT_MAX_BYTES, UPLOAD_DIR
+from mail_service.models import MailInboundTicket
 from tickets.request_scenario_assets import asset_mime_type, safe_asset_name
 from vk_teams.api import VkTeamsFile
 
@@ -12,7 +14,10 @@ from vk_teams.api import VkTeamsFile
 MAX_FILE_BYTES = min(20 * 1024 * 1024, ARTIFACT_MAX_BYTES)
 
 
-async def save_reply_file(session, ticket, api, provider_file_id):
+async def save_reply_file(session, ticket, api, provider_file_id, *, requester_login: str):
+    requester_created_at = None
+    if await session.get(MailInboundTicket, ticket.ticket_id) is not None:
+        requester_created_at = await active_requester_account_created_at(session, requester_login)
     identifier = str(uuid.uuid4())
     path = UPLOAD_DIR / ("vk_reply_" + identifier + ".bin")
     try:
@@ -24,6 +29,8 @@ async def save_reply_file(session, ticket, api, provider_file_id):
             identifier, path.name, name, mime_type, size, digest,
             ticket.device_id, kind="screenshot" if mime_type.startswith("image/") else "file",
             ticket_id=ticket.ticket_id,
+            mail_requester_upload_login=requester_login if requester_created_at is not None else None,
+            mail_requester_upload_created_at=requester_created_at,
         )
     except BaseException:
         path.unlink(missing_ok=True)

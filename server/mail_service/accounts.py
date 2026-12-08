@@ -17,6 +17,7 @@ from app.repos.ui_users_repo import normalize_user_login
 from auth.password_service import hash_password, validate_password_policy, verify_password
 from auth.service import AuthService
 from mail_service.config import normalize_address
+from mail_service.inbound_identity import claim_verified_mailbox, lock_inbound_address
 from mail_service.models import MailAddress, MailLink
 from mail_service.queue import digest, enqueue, utcnow
 
@@ -140,6 +141,7 @@ async def use_link(session, kind: str, token: str, password: str | None = None) 
         link.failed_attempts += 1
         return False
     if kind == "confirm":
+        await lock_inbound_address(session, address.email)
         try:
             async with session.begin_nested():
                 address.confirmed_at = now
@@ -148,6 +150,7 @@ async def use_link(session, kind: str, token: str, password: str | None = None) 
         except IntegrityError:
             # The address is already confirmed by another account. Keep the public error generic.
             return False
+        await claim_verified_mailbox(session, address.email)
         return True
     if not address.confirmed_at or password is None or len(password) > 1024:
         return False

@@ -911,6 +911,17 @@ describe("support workspace mappers", () => {
     expect(mapWorkspaceContext(detail)?.classification).toMatchObject({ service: "Настройка принтера", category: "Не указана", ticketType: "Инцидент" });
   });
 
+  it("shows the recorded catalog service and offering for a classified email ticket", () => {
+    const detail = detailPayload();
+    detail.ticket = {
+      ...detail.ticket, source: "email", requires_triage: false,
+      mail_classification: { service_label: "Печать", offering_label: "Не печатает" },
+    };
+    expect(mapWorkspaceContext(detail)?.classification).toMatchObject({
+      service: "Печать", offering: "Не печатает", serviceSourceLabel: "Каталог услуг",
+    });
+  });
+
   it("builds passport readiness from missing facts", () => {
     const viewModel = mapSupportWorkspaceViewModel({
       activeQueueId: null,

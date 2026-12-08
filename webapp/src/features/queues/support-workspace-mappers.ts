@@ -721,6 +721,7 @@ export function mapWorkspaceContext(
   }
   const registry = detail.snapshot.registry;
   const device = detail.snapshot.device;
+  const mailClassification = detail.ticket.mail_classification;
   const locationFallback = [
     registry?.building,
     registry?.floor ? `${registry.floor} \u044d\u0442\u0430\u0436` : null,
@@ -788,10 +789,11 @@ export function mapWorkspaceContext(
     classification: {
       ticketType: ({ incident: "Инцидент", request: "Запрос на обслуживание", service_request: "Запрос на обслуживание" } as Record<string, string>)[detail.ticket.ticket_type ?? detail.request_form?.request_kind ?? ""] ?? "Не указан",
       category: "Не указана",
-      service: registry?.service_name?.trim() || detail.request_form?.form_title?.trim() || "Услуга не указана",
+      service: mailClassification?.service_label || registry?.service_name?.trim() || detail.request_form?.form_title?.trim() || "Услуга не указана",
+      offering: mailClassification?.offering_label,
       serviceOwner: registry?.service_owner_queue_name ?? (registry?.service_owner_queue_id ? `Очередь #${registry.service_owner_queue_id}` : "Не указан"),
-      serviceSourceLabel: registry?.service_source ? serviceSourceLabel(registry.service_source) : detail.request_form?.form_title ? "Форма обращения" : "Не указан",
-      source: detail.request_form?.form_title ?? detail.request_form?.form_key ?? "Не указан",
+      serviceSourceLabel: mailClassification ? "Каталог услуг" : registry?.service_source ? serviceSourceLabel(registry.service_source) : detail.request_form?.form_title ? "Форма обращения" : "Не указан",
+      source: detail.ticket.source === "email" ? "Почта" : detail.request_form?.form_title ?? detail.request_form?.form_key ?? "Не указан",
       similarTicketsCount,
     },
   };

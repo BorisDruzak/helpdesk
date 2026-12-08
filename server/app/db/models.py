@@ -5138,6 +5138,8 @@ class Artifact(Base):
     device_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     ticket_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     operation_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    mail_requester_upload_login: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    mail_requester_upload_created_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     expires_at: Mapped[Optional[datetime]] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True, index=True
     )
@@ -5152,6 +5154,10 @@ class Artifact(Base):
         sa.CheckConstraint(
             "device_id IS NOT NULL OR ticket_id IS NOT NULL",
             name="ck_artifacts_device_or_ticket",
+        ),
+        sa.CheckConstraint(
+            "(mail_requester_upload_login IS NULL) = (mail_requester_upload_created_at IS NULL)",
+            name="ck_artifacts_mail_requester_upload",
         ),
     )
     

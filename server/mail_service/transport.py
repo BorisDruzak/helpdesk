@@ -19,13 +19,28 @@ def _reply(stage: str, code: int) -> DeliveryResult:
     return DeliveryResult("failed", f"{stage}_{code}", stage == "rcpt" and code in {550, 551, 553})
 
 
-def send_message(config, recipient: str, delivery_id: str, subject: str, body: str) -> DeliveryResult:
+def send_message(
+    config, recipient: str, delivery_id: str, subject: str, body: str, *,
+    outbound_message_id: str | None = None, reply_to: str | None = None,
+    thread_parent: str | None = None, automatic: bool = False,
+    attachments: tuple[tuple[str, str, bytes], ...] = (),
+) -> DeliveryResult:
     message = EmailMessage(policy=policy.SMTP)
     message["From"] = config.sender
     message["To"] = recipient
     message["Subject"] = subject
-    message["Message-ID"] = f"<{delivery_id}@{config.sender.split('@')[1]}>"
+    message["Message-ID"] = outbound_message_id or f"<{delivery_id}@{config.sender.split('@')[1]}>"
+    if reply_to:
+        message["Reply-To"] = reply_to
+    if thread_parent:
+        message["In-Reply-To"] = thread_parent
+        message["References"] = thread_parent
+    if automatic:
+        message["Auto-Submitted"] = "auto-replied"
     message.set_content(body, cte="quoted-printable")
+    for filename, mime_type, content in attachments:
+        media_type, subtype = mime_type.split("/", 1)
+        message.add_attachment(content, maintype=media_type, subtype=subtype, filename=filename)
     message_bytes = message.as_bytes()
     smtp = None
     stage = "connect"

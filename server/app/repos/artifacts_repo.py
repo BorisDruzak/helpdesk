@@ -29,6 +29,9 @@ class ArtifactsRepo:
         ticket_id: Optional[str] = None,
         operation_id: Optional[str] = None,
         expires_at: Optional[datetime] = None,
+        *,
+        mail_requester_upload_login: str | None = None,
+        mail_requester_upload_created_at: datetime | None = None,
     ) -> Artifact:
         """
         Создаёт запись об артефакте.
@@ -48,6 +51,8 @@ class ArtifactsRepo:
             ticket_id=ticket_id,
             operation_id=operation_id,
             expires_at=expires_at,
+            mail_requester_upload_login=mail_requester_upload_login,
+            mail_requester_upload_created_at=mail_requester_upload_created_at,
         )
         self.session.add(artifact)
         await self.session.flush()

@@ -281,8 +281,12 @@ async def handle_upload(request: web.Request) -> web.StreamResponse:
         from app.db import get_session
         from app.repos import ArtifactsRepo
         from app.repos.ticket_events_repo import TicketEventsRepo
+        from app.services.artifact_service import active_requester_account_created_at
+        from mail_service.models import MailInboundTicket
 
         async with get_session() as session:
+            mail_requester_login = None
+            mail_requester_created_at = None
             if is_agent_upload and ticket_id:
                 if operation_id:
                     access_error = await _require_agent_operation_artifact_access(
@@ -323,6 +327,14 @@ async def handle_upload(request: web.Request) -> web.StreamResponse:
                         status=403,
                     )
                 device_id = ticket.device_id
+                if (
+                    auth_context.auth_type == AuthType.UI_TOKEN and auth_context.actor_role == "user"
+                    and await session.get(MailInboundTicket, ticket_id) is not None
+                ):
+                    mail_requester_created_at = await active_requester_account_created_at(session, auth_context.actor_id)
+                    if mail_requester_created_at is None or operation_id:
+                        return web.json_response({"status": "error", "error": "forbidden"}, status=403)
+                    mail_requester_login = auth_context.actor_id
 
             repo = ArtifactsRepo(session)
             # Этап 7.3: идемпотентность — при совпадении sha256+operation_id возвращаем существующий artifact
@@ -359,6 +371,8 @@ async def handle_upload(request: web.Request) -> web.StreamResponse:
                 ticket_id=ticket_id,
                 operation_id=operation_id,
                 expires_at=None,
+                mail_requester_upload_login=mail_requester_login,
+                mail_requester_upload_created_at=mail_requester_created_at,
             )
             # A failed/cancelled commit may already be durable. Retain its blob
             # for reconciliation instead of risking deletion of committed data.

@@ -133,9 +133,10 @@ import {
   type WorkspaceRightTab,
 } from "./workspace-types";
 import { getTicketsWorkspaceUrlState } from "./url-state";
+import { TicketMailIntake } from "../../features/mail-intake/ticket-mail-intake";
 import { SupportCommandCenterPage } from "../support/command-center-page";
 import type { SupportQueueDisplayMode } from "./components/support-queue-modes";
-import { SimpleSupportQueue, type SimpleQueueFilter } from "./components/simple-support-queue";
+import { MailQueueFilterSelect, SimpleSupportQueue, type MailQueueFilter, type SimpleQueueFilter } from "./components/simple-support-queue";
 import { TicketRequestContext } from "./components/ticket-request-context";
 import { TicketRequesterContext } from "./components/ticket-requester-context";
 import { qualityLabel } from "../../features/quality/labels";
@@ -1110,6 +1111,7 @@ export function TicketListPage() {
   const initialUrlStateRef = useRef(getTicketsWorkspaceUrlState(searchParams));
   const [simpleMode, setSimpleMode] = useState(() => isManager || searchParams.get("advanced") !== "1" && (!initialUrlStateRef.current.smartView || initialUrlStateRef.current.smartView === "all"));
   const [simpleFilter, setSimpleFilter] = useState<SimpleQueueFilter>("open");
+  const [mailFilter, setMailFilter] = useState<MailQueueFilter>("");
   const simpleTextDraftsRef = useRef({ public: "", internal: "" });
   const simpleAttachmentDraftsRef = useRef<{ public: SupportTicketAttachmentUpload[]; internal: SupportTicketAttachmentUpload[] }>({ public: [], internal: [] });
   const shouldKeepQueueRouteRef = useRef(initialUrlStateRef.current.shouldOpenQueue || (!params.ticketId && (isManager || searchParams.get("advanced") !== "1")));
@@ -1344,7 +1346,7 @@ export function TicketListPage() {
   const effectiveSmartView = simpleMode ? (simpleFilter === "mine" ? "open" : simpleFilter) : smartView;
   const includeArchived = showArchive || (simpleMode && simpleFilter === "completed");
   const queueQuery = useQuery({
-    queryKey: ["tickets-workspace-queue", effectiveQueueScope, effectiveSmartView, deferredSearch, includeArchived],
+    queryKey: ["tickets-workspace-queue", effectiveQueueScope, effectiveSmartView, deferredSearch, includeArchived, mailFilter],
     queryFn: () =>
       fetchSupportQueue({
         scope: effectiveQueueScope,
@@ -1352,6 +1354,8 @@ export function TicketListPage() {
         smartView: effectiveSmartView,
         query: deferredSearch,
         includeArchived,
+        source: mailFilter ? "email" : undefined,
+        requiresTriage: mailFilter === "triage",
       }),
     retry: false,
     refetchInterval: SUPPORT_QUEUE_REFRESH_MS,
@@ -2152,6 +2156,9 @@ export function TicketListPage() {
     ticketVisibilityMutation.error ||
     cleanupNoiseMutation.error;
   const isAdmin = session?.actor_role === "admin";
+  const canReadMail = isAdmin || session?.actor_role === "support";
+  const canManageMail = canReadMail && !workspaceErrorState;
+  const canClassifyMail = canManageMail && hasPermission("ticket.queue.change");
   const operatorActionMeta = operatorActionDraft ? operatorActionLabels[operatorActionDraft.kind] : null;
   const operatorReasonReady = (operatorActionDraft?.reason.trim().length ?? 0) >= 3;
   const showRequesterMessage = operatorActionDraft?.kind === "status" && operatorActionDraft.targetStatus === "waiting_on_user" &&
@@ -2346,7 +2353,9 @@ export function TicketListPage() {
 
             {selectedTicket && sidebarTab === "context" && viewModel.right.context ? (
               <TicketContextPanel
-                requester={<><TicketRequestContext detail={workspaceQuery.data!.detail} serviceContext={viewModel.right.context.classification} /><TicketRequesterContext requester={viewModel.right.context.requester} /></>}
+                requester={<>{!simpleMode && rawTicket?.source === "email" ? <TicketMailIntake key={rawTicket.ticket_id}
+                  ticketId={rawTicket.ticket_id} requiresTriage={rawTicket.requires_triage === true} canRead={canReadMail} canEdit={canManageMail} canClassify={canClassifyMail} /> : null}
+                  <TicketRequestContext detail={workspaceQuery.data!.detail} serviceContext={viewModel.right.context.classification} /><TicketRequesterContext requester={viewModel.right.context.requester} /></>}
                 device={isManager ? null : <TicketDeviceAgentPanel ticketId={selectedTicket.id} deviceContext={viewModel.right.context.device} inventoryContext={viewModel.right.inventoryContext} deviceSnapshot={workspaceQuery.data?.detail.snapshot.device} />}
                 agent={null}
               >
@@ -3515,7 +3524,7 @@ export function TicketListPage() {
     tickets: queueQuery.data.tickets.filter((item) => item.queue_code === activeQueueId) } : queueQuery.data;
   const simpleQueueProps = {
     queue: simpleQueueData, actorId: session?.user_login, canWork: hasPermission("ticket.status.change") && hasPermission("ticket.assign"),
-    filter: simpleFilter, search, loading: queueQuery.isLoading, error: queueQuery.isError,
+    filter: simpleFilter, mailFilter, onMailFilterChange: setMailFilter, search, loading: queueQuery.isLoading, error: queueQuery.isError,
     pending: takeTicketMutation.isPending, selectedTicketId, activeQueueId,
     onFilterChange: setSimpleFilter, onSearchChange: setSearch, onOpenTicket: openTicket,
     onTakeTicket: (id: string) => takeTicketMutation.mutate(id), onQueueChange: unifiedQueue ? undefined : setActiveQueueId,
@@ -3557,7 +3566,7 @@ export function TicketListPage() {
           <SimpleSupportQueue {...simpleQueueProps} compact collapsed={effectiveListCollapsed} onToggleCollapsed={toggleTicketList} />
           {workspaceQuery.data && selectedTicket ? <SimpleSupportTicket detail={workspaceQuery.data.detail} ticket={selectedTicket} context={viewModel.right.context}
             actorId={session?.user_login} isAdmin={isAdmin} canOpenTechnicalActions={!isManager} canWork={hasPermission("ticket.status.change") && !workspaceErrorState}
-            canAssign={hasPermission("ticket.assign")}
+            canAssign={hasPermission("ticket.assign")} canReadMail={canReadMail} canManageMail={canManageMail} canClassifyMail={canClassifyMail}
             pending={operatorActionMutation.isPending || takeTicketMutation.isPending}
             error={workspaceErrorState ? "Не удалось обновить обращение. Обновите данные перед действием." : actionError instanceof Error ? actionError.message : null}
             onStatus={(value) => {
@@ -3695,6 +3704,10 @@ export function TicketListPage() {
           {selectedTicket && workspaceMode!=="queue" ? <button aria-label={effectiveListCollapsed?"Показать список заявок":"Скрыть список заявок"} aria-expanded={!effectiveListCollapsed} className="m-2 rounded-lg border border-white/10 p-2 text-xs font-semibold" onClick={toggleTicketList} type="button">{effectiveListCollapsed?<><ClipboardList className="mx-auto h-4 w-4"/><span className="sr-only">Заявки</span></>:"Скрыть список заявок"}</button>:null}
           {effectiveListCollapsed?<span className="text-center text-xs text-slate-500">{visibleTickets.length}</span>:<>
           {workspaceMode === "queue" ? (
+            <>
+            <div className="px-3 py-2 text-sm text-slate-950">
+              <MailQueueFilterSelect value={mailFilter} onChange={setMailFilter} />
+            </div>
             <QueueExplorer
               activeQueueId={activeQueueId}
               cleanupNoisePending={cleanupNoiseMutation.isPending}
@@ -3738,6 +3751,7 @@ export function TicketListPage() {
               slices={viewModel.left.slices}
               tickets={visibleTickets}
             />
+            </>
           ) : (
           <>
           <div className="border-b border-white/10 px-4 py-4">

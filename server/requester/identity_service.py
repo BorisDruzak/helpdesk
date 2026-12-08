@@ -22,6 +22,7 @@ from app.repos.inventory_binding_authority import INVENTORY_ACTIVE
 from app.repos.registration_repo import RegistrationRepo, is_person_active, normalize_identifier
 from app.repos.registry_repo import RegistryRepo
 from consent.service import UserConsentService
+from mail_service.inbound_identity import inbound_requester_access_clause, inbound_ticket_clause
 from registry.primary_agent_resolver import PrimaryAgentResolver
 from registry.profile_schema_service import RequesterProfileSchemaService
 from tickets.requester_policy import annotate_requester_ticket_policy_state, requester_ticket_actions
@@ -871,7 +872,11 @@ class RequesterIdentityResolver:
             clauses.append(
                 and_(legacy_scope, Ticket.requester_binding_id.in_(binding_ids))
             )
-        return or_(*clauses)
+        # Mail-linked tickets always use the current mailbox authorization policy.
+        return or_(
+            and_(~inbound_ticket_clause(), or_(*clauses)),
+            inbound_requester_access_clause(login=str(actor_id), person_id=person.person_id if person else None),
+        )
 
     async def list_tickets(
         self, *, actor_id: str, limit: int = 100, offset: int = 0, query: str = "", include_closed: bool = True,

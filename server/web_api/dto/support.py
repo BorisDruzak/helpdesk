@@ -87,6 +87,8 @@ class SupportQueueTicketItem(BaseModel):
 
     ticket_id: str
     ticket_code: str | None
+    source: str | None = None
+    requires_triage: bool = False
     title: str
     status: str
     status_label: str
@@ -403,11 +405,21 @@ class SupportTicketApprovalSummary(BaseModel):
     items: list[SupportTicketApprovalItem] = Field(default_factory=list)
 
 
+class SupportMailClassificationSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    service_label: str
+    offering_label: str
+
+
 class SupportTicketDetail(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ticket_id: str
     ticket_code: str | None
+    source: str | None = None
+    requires_triage: bool = False
+    mail_classification: SupportMailClassificationSummary | None = None
     title: str
     description: str | None
     status: str
@@ -461,6 +473,21 @@ class SupportTicketDetail(BaseModel):
     requester_visible_fields: list[str] = Field(default_factory=list)
     support_visible_fields: list[str] = Field(default_factory=list)
     queue_members: list[SupportTicketQueueMember]
+
+
+class SupportMailClassificationOffering(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    offering_id: str
+    label: str
+    service_label: str
+
+
+class SupportMailClassificationPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    offerings: list[SupportMailClassificationOffering]
+    offering_id: str | None
 
 
 class SupportTicketObserverSignature(BaseModel):

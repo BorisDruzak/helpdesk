@@ -428,7 +428,9 @@ class ConversationChat:
             path = None
             try:
                 async with self.session.begin_nested() as upload:
-                    artifact_id, path = await save_reply_file(self.session, current, api, file_id)
+                    artifact_id, path = await save_reply_file(
+                        self.session, current, api, file_id, requester_login=self.actor_id,
+                    )
                     data["attachment_refs"] = [artifact_id]
                     response = await write_requester_ticket_message(
                         self.request, identifier, data, pushes=self.pushes, session=self.session,

@@ -1404,3 +1404,34 @@ guide prefills in navigation state until ordinary form validation and
 submission. scripts/helpdesk_catalog_guidance.py prepares and publishes the
 initial classified versions through Studio. See
 [requester catalog](../../docs/REQUESTER_CATALOG_UNIFICATION.md).
+
+## Koordinata inbound email
+
+- [2026-12-08 implementation plan](../../docs/superpowers/plans/2026-12-08-helpdesk-email-intake.md)
+  and [mail configuration and acceptance](../../docs/KOORDINATA_SMTP.md#входящие-заявки).
+- `mail_service/inbound_transport.py` and `inbound_parser.py` read a verified
+  TLS IMAP connection, normalize MIME and evaluate a configured trusted
+  gateway. `inbound_worker.py` checkpoints only durably handled UIDs.
+- `mail_service/intake.py` stores a bounded message and its ticket side
+  effects in one database transaction. Message receipts deduplicate delivery
+  and match threads within the same mailbox and authenticated participant.
+  `inbound_outbound.py` reuses the SMTP outbox for confirmation and public
+  operator replies after contact mapping. Mail-specific pending rows are
+  independent of the legacy worker's claim state.
+- `scripts/configure_helpdesk_mail_intake.py` provisions a root-owned inbox
+  profile for the selected Helpdesk service and supports disabling intake.
+- `web_api/mail_intake_handlers.py` exposes admin integration status and
+  contacts plus scoped ticket contact mapping and Registry search. A durable
+  audit records mapping and organization membership changes.
+- `web_api/support_handlers.py` projects `source` and `requires_triage`.
+  `/api/web/support/queue?source=email&requires_triage=true` filters before
+  the queue limit. `mail_classification_handlers.py` owns browser GET/PUT
+  `/api/web/support/tickets/{ticket_id}/mail-classification`. It validates
+  the published catalog, persists reporting and routing decisions and clears
+  triage. The initial classification can route an unassigned new/queued
+  ticket in partitioned mode while preserving SLA times.
+- `mail_service/inbound_identity.py` serializes contact creation and current
+  mailbox proof. Requester ticket access uses the retained account identity
+  and verified address for personal tickets, or explicit organization contact
+  membership for shared tickets. Ticket-bound attachments use the requester
+  visibility boundary.

@@ -111,3 +111,49 @@ async def test_public_ticket_file_is_delivered_and_requester_can_send_a_file(tes
         items = await TicketEventsRepo(session).get_recent_timeline_events(ticket.ticket_id, chat_visibility="public")
         assert items[-1].payload["attachment_refs"] == [stored.artifact_id]
         assert items[-1].payload["text"] == "Файл к обращению"
+
+
+async def test_vk_requester_can_reply_with_a_file_to_an_email_ticket(test_engine, tmp_path, monkeypatch):
+    from mail_service.models import MailInboundContact, MailInboundContactMember, MailInboundTicket
+
+    monkeypatch.setenv("HELPDESK_VK_TEAMS_ENABLED", "1")
+    monkeypatch.setattr(ticket_files, "UPLOAD_DIR", tmp_path)
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    login, actor = "vk-mail-requester", PrivateChat("vk-mail-user", "vk-mail-dm")
+    content = b"Requester reply file"
+    async with sessions.begin() as session:
+        account = UiUser(user_login=login, actor_role="user", password_hash="unused")
+        contact = MailInboundContact(id=uuid4().hex, email="vk-mail-org@example.test", state="mapped",
+                                     target_kind="organization", organization="Test team")
+        session.add_all((account, contact))
+        await session.flush()
+        await VkTeamsAccounts(session, SETTINGS.bot_id).link_account(actor, login)
+        ticket = await TicketEventsRepo(session).create_ticket(
+            str(uuid4()), None, "Mail ticket", "Test", status="new", requester_id="email-intake",
+        )
+        session.add_all((
+            MailInboundContactMember(contact_id=contact.id, login=login),
+            MailInboundTicket(ticket_id=ticket.ticket_id, contact_id=contact.id,
+                              mailbox="helpdesk@example.test", authenticated=True),
+        ))
+
+    async def download(_file_id, path, *, limit):
+        assert limit >= len(content)
+        path.write_bytes(content)
+        return "reply.txt", len(content), sha256(content).hexdigest()
+
+    api = AsyncMock()
+    api.download_file.side_effect = download
+    async with sessions.begin() as session:
+        start = await conversation_reply(VkTeamsEvent(1, actor, text=f"/reply {ticket.ticket_code}"),
+                                         session, SETTINGS, None, [], api)
+        assert ticket.ticket_code in start.text
+    async with sessions.begin() as session:
+        sent = await conversation_reply(VkTeamsEvent(2, actor, text="Ответ", files=("test-file",)),
+                                        session, SETTINGS, None, [], api)
+        assert "Ответ отправлен" in sent.text
+        artifact = await session.scalar(select(Artifact).where(Artifact.ticket_id == ticket.ticket_id))
+        assert artifact.mail_requester_upload_login == login
+        assert artifact.mail_requester_upload_created_at == account.created_at
+        messages = await TicketEventsRepo(session).get_recent_timeline_events(ticket.ticket_id, chat_visibility="public")
+        assert messages[-1].payload["attachment_refs"] == [artifact.artifact_id]

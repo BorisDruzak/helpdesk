@@ -44,6 +44,10 @@ def enabled() -> bool:
     return os.getenv("KOORDINATA_MAIL_ENABLED") == "1"
 
 
+def inbound_enabled() -> bool:
+    return os.getenv("KOORDINATA_MAIL_INBOUND_ENABLED") == "1"
+
+
 def ticket_mail_enabled() -> bool:
     return enabled() and os.getenv("KOORDINATA_MAIL_TICKETS") == "1"
 

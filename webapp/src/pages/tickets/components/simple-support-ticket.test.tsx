@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { SupportTicketDetailPayload } from "../../../features/queues/api";
@@ -88,4 +89,115 @@ describe("simple support ticket", () => {
     expect(screen.queryByRole("button", { name: "Взять в работу" })).not.toBeInTheDocument();
     expect(screen.getByText(/Назначено другому/)).toBeInTheDocument();
   });
+});
+
+it("maps a sender to a directory result and classifies an email ticket", async () => {
+  const sender = { id: "aaaaaaaabbbbbbbbccccccccdddddddd", email: "sender@example.test", state: "pending", target_kind: null, display_name: null, person_id: null,
+    organization: null, department: null, updated_at: null, updated_by: null };
+  let contact = sender as object;
+  let canEditContact = true;
+  let offering: string | null = null;
+  const offerings = [{ offering_id: "print", label: "Не печатает", service_label: "Печать" }];
+  const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/web/support/mail-contacts/people" && url.searchParams.get("q") === "Ива") {
+      return Response.json({ status: "ok", data: { people: [{ person_id: "person-1", display_name: "Иванова Мария", department: "Канцелярия" }] } });
+    }
+    if (url.pathname === "/api/web/support/tickets/one/mail-contact") {
+      if (init?.method === "PUT") {
+        expect(JSON.parse(String(init.body))).toEqual({
+          state: "mapped", target_kind: "person", display_name: null, person_id: "person-1", organization: null, department: null,
+        });
+        canEditContact = false;
+        contact = { ...sender, state: "mapped", target_kind: "person", display_name: "Иванова Мария", person_id: "person-1", department: "Канцелярия" };
+      }
+      return Response.json({ status: "ok", data: { contact, requires_triage: !offering, sender_authenticated: false,
+        can_edit_contact: canEditContact, can_manage_contact_state: false } });
+    }
+    if (url.pathname === "/api/web/support/tickets/one/mail-classification") {
+      if (init?.method === "PUT") {
+        expect(JSON.parse(String(init.body))).toEqual({ offering_id: "print" });
+        offering = "print";
+      }
+      return Response.json({ status: "ok", data: { offerings, offering_id: offering } });
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", request);
+  try {
+    render(<QueryClientProvider client={new QueryClient()}>
+      <SimpleSupportTicket detail={{ ...detail, ticket: { ...detail.ticket, source: "email", requires_triage: true } }}
+        canWork canReadMail canManageMail canClassifyMail onStatus={vi.fn()} onResolve={vi.fn()} onAdvanced={vi.fn()} onQueue={vi.fn()} conversation={null} />
+    </QueryClientProvider>);
+    const mail = screen.getByRole("region", { name: "Почтовое обращение" });
+    expect(within(mail).getByText("Требует разбора")).toBeVisible();
+    expect(await within(mail).findByText("sender@example.test")).toBeVisible();
+    expect(within(mail).getByText("Подлинность отправителя не подтверждена")).toBeVisible();
+    fireEvent.click(within(mail).getByRole("button", { name: "Сопоставить отправителя" }));
+    const editor = within(mail).getByRole("form", { name: "Настройка почтового контакта" });
+    expect(within(editor).queryByLabelText("Состояние")).not.toBeInTheDocument();
+    expect(within(editor).getByText("Сопоставлен")).toBeVisible();
+    fireEvent.change(within(editor).getByLabelText("Тип контакта"), { target: { value: "person" } });
+    expect(within(editor).getByRole("button", { name: "Сохранить контакт" })).toBeDisabled();
+    fireEvent.change(within(editor).getByRole("searchbox", { name: "Найти сотрудника" }), { target: { value: "Ива" } });
+    fireEvent.click(await within(editor).findByRole("button", { name: /Иванова Мария/ }));
+    fireEvent.click(within(editor).getByRole("button", { name: "Сохранить контакт" }));
+    expect(await within(mail).findByText(/Иванова Мария.*Канцелярия/)).toBeVisible();
+    expect(within(mail).queryByRole("button", { name: "Изменить почтовый контакт" })).not.toBeInTheDocument();
+    fireEvent.click(within(mail).getByRole("button", { name: "Классифицировать обращение" }));
+    expect(await within(mail).findByRole("option", { name: "Печать · Не печатает" })).toBeVisible();
+    fireEvent.change(within(mail).getByLabelText("Вариант услуги"), { target: { value: "print" } });
+    fireEvent.click(within(mail).getByRole("button", { name: "Сохранить классификацию" }));
+    expect(await within(mail).findByText("Классификация сохранена.")).toBeVisible();
+    expect(within(mail).queryByText("Требует разбора")).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows origin and triage without requesting sender data for a role outside the contact API", () => {
+  const request = vi.fn(async () => Response.json({ status: "error", error: "forbidden" }, { status: 403 }));
+  vi.stubGlobal("fetch", request);
+  try {
+    render(<QueryClientProvider client={new QueryClient()}>
+      <SimpleSupportTicket detail={{ ...detail, ticket: { ...detail.ticket, source: "email", requires_triage: true } }}
+        canWork={false} onStatus={vi.fn()} onResolve={vi.fn()} onAdvanced={vi.fn()} onQueue={vi.fn()} conversation={null} />
+    </QueryClientProvider>);
+    const mail = screen.getByRole("region", { name: "Почтовое обращение" });
+    expect(within(mail).getByText("Требует разбора")).toBeVisible();
+    expect(within(mail).queryByRole("button", { name: "Классифицировать обращение" })).not.toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("allows an administrator to block the sender when the contact API grants state management", async () => {
+  const sender = {
+    id: "aaaaaaaabbbbbbbbccccccccdddddddd", email: "sender@example.test", state: "pending", target_kind: null,
+    display_name: null, person_id: null, organization: null, department: null, updated_at: null, updated_by: null,
+  };
+  vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PUT") expect(JSON.parse(String(init.body))).toMatchObject({ state: "blocked", target_kind: null });
+    return Response.json({ status: "ok", data: {
+      contact: init?.method === "PUT" ? { ...sender, state: "blocked" } : sender,
+      requires_triage: true, sender_authenticated: false, can_edit_contact: true, can_manage_contact_state: true,
+    } });
+  });
+  try {
+    render(<QueryClientProvider client={new QueryClient()}>
+      <SimpleSupportTicket detail={{ ...detail, ticket: { ...detail.ticket, source: "email", requires_triage: true } }}
+        isAdmin canWork canReadMail canManageMail onStatus={vi.fn()} onResolve={vi.fn()} onAdvanced={vi.fn()} onQueue={vi.fn()} conversation={null} />
+    </QueryClientProvider>);
+    const mail = screen.getByRole("region", { name: "Почтовое обращение" });
+    fireEvent.click(await within(mail).findByRole("button", { name: "Сопоставить отправителя" }));
+    const editor = within(mail).getByRole("form", { name: "Настройка почтового контакта" });
+    fireEvent.change(within(editor).getByLabelText("Состояние"), { target: { value: "blocked" } });
+    fireEvent.click(within(editor).getByRole("button", { name: "Сохранить контакт" }));
+    expect(await within(mail).findByText("Контакт сохранён.")).toBeVisible();
+    expect(within(mail).getByText("Заблокирован")).toBeVisible();
+    expect(within(mail).getByRole("button", { name: "Изменить почтовый контакт" })).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

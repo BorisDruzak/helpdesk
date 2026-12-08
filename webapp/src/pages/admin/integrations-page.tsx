@@ -5,6 +5,7 @@ import { ADMIN_INTEGRATIONS_PATH } from "../../app/navigation";
 import { fetchSessionCapabilities } from "../../features/auth/api";
 import { hasPermission } from "../../features/auth/permissions";
 import { useSession } from "../../features/auth/session-provider";
+import { AdminMailIntake } from "../../features/mail-intake/admin-mail-intake";
 import { cn } from "../../shared/ui/cn";
 
 const channels = [
@@ -44,6 +45,7 @@ export function AdminMailIntegrationPage() {
   return (
     <section className="space-y-4">
       <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-950">Почта</h1>
+      <AdminMailIntake />
       <section className="surface-panel space-y-3 p-4" aria-labelledby="mail-configuration">
         <h2 className="font-semibold" id="mail-configuration">Восстановление пароля по почте</h2>
         {capabilities.isPending ? <p role="status">Загружаем настройки канала…</p> : null}
