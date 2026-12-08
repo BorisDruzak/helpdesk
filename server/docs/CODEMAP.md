@@ -1411,7 +1411,9 @@ initial classified versions through Studio. See
   and [mail configuration and acceptance](../../docs/KOORDINATA_SMTP.md#входящие-заявки).
 - `mail_service/inbound_transport.py` and `inbound_parser.py` read a verified
   TLS IMAP connection, normalize MIME and evaluate a configured trusted
-  gateway. `inbound_worker.py` checkpoints only durably handled UIDs.
+  gateway. `RFC822.SIZE` is an advisory prefilter. Full `BODY.PEEK[]` responses
+  are checked against the UID, declared literal size and actual byte limits.
+  `inbound_worker.py` checkpoints only durably handled UIDs.
 - `mail_service/intake.py` stores a bounded message and its ticket side
   effects in one database transaction. Message receipts deduplicate delivery
   and match threads within the same mailbox and authenticated participant.

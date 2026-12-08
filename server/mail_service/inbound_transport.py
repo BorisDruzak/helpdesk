@@ -23,7 +23,7 @@ _MAX_DELIVERIES = 20
 _TIMEOUT_SECONDS = 8
 _SIZE_RESPONSE = re.compile(rb"\d+ \((UID \d{1,10}) (RFC822\.SIZE \d{1,10})\)", re.IGNORECASE)
 _SIZE_RESPONSE_REVERSED = re.compile(rb"\d+ \((RFC822\.SIZE \d{1,10}) (UID \d{1,10})\)", re.IGNORECASE)
-_BODY_LITERAL = re.compile(rb"\d+ \((?:UID (\d{1,10}) )?BODY\[\]<0> \{(\d{1,10})\}", re.IGNORECASE)
+_BODY_LITERAL = re.compile(rb"\d+ \((?:UID (\d{1,10}) )?BODY\[\] \{(\d{1,10})\}", re.IGNORECASE)
 _BODY_TRAILER = re.compile(rb"(?: UID (\d{1,10}))?\)", re.IGNORECASE)
 
 
@@ -58,10 +58,10 @@ class InboxUnavailable(RuntimeError):
 
 
 class _BoundedIMAP(imaplib.IMAP4_SSL):
-    _remaining_literal_bytes = _MAX_BATCH_BYTES + _MAX_DELIVERIES
+    _remaining_literal_bytes = _MAX_BATCH_BYTES
 
     def read(self, size):
-        if size > MAX_MESSAGE_BYTES + 1 or size > self._remaining_literal_bytes:
+        if size > MAX_MESSAGE_BYTES or size > self._remaining_literal_bytes:
             raise InboxUnavailable("literal_limit")
         self._remaining_literal_bytes -= size
         return super().read(size)
@@ -146,8 +146,8 @@ def _fetch_size(mailbox, uid: int) -> int:
     raise InboxUnavailable("size_unconfirmed")
 
 
-def _fetch_body(mailbox, uid: int, size: int) -> bytes:
-    status, data = mailbox.uid("FETCH", str(uid), f"(UID BODY.PEEK[]<0.{size + 1}>)")
+def _fetch_body(mailbox, uid: int) -> bytes:
+    status, data = mailbox.uid("FETCH", str(uid), "(UID BODY.PEEK[])")
     if status == "OK":
         literals = [(index, item) for index, item in enumerate(data) if isinstance(item, tuple)]
         if len(literals) == 1:
@@ -158,7 +158,7 @@ def _fetch_body(mailbox, uid: int, size: int) -> bytes:
             if prefix_match and suffix_match:
                 expected_uid = str(uid).encode("ascii")
                 positions = (prefix_match[1], suffix_match[1])
-                if positions in {(expected_uid, None), (None, expected_uid)} and int(prefix_match[2]) == len(raw) == size:
+                if positions in {(expected_uid, None), (None, expected_uid)} and int(prefix_match[2]) == len(raw) <= MAX_MESSAGE_BYTES:
                     return raw
     raise InboxUnavailable("body_unconfirmed")
 
@@ -201,9 +201,10 @@ def read_inbox(config: InboundConfig, *, uidvalidity: int | None, last_uid: int,
                 if size > MAX_MESSAGE_BYTES:
                     deliveries.append(InboxDelivery(uid, rejected_reason="message_too_large"))
                     continue
-                if size > remaining:
+                # RFC822.SIZE is advisory. Reserve capacity for a full literal.
+                if remaining < MAX_MESSAGE_BYTES:
                     break
-                raw = _fetch_body(mailbox, uid, size)
+                raw = _fetch_body(mailbox, uid)
                 deliveries.append(InboxDelivery(uid, raw=raw))
                 remaining -= len(raw)
             return InboxBatch(current_validity, deliveries=tuple(deliveries))

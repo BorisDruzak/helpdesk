@@ -8,12 +8,13 @@ pytestmark = pytest.mark.no_db
 
 
 class Mailbox:
-    def __init__(self, *, uidvalidity=b"9", uidnext=b"24", search=b"", sizes=None, bodies=None):
+    def __init__(self, *, uidvalidity=b"9", uidnext=b"24", search=b"", sizes=None, bodies=None, body_responses=None):
         self.commands = []
         self.responses = {"UIDVALIDITY": [uidvalidity], "UIDNEXT": [uidnext]}
         self.search = search
         self.sizes = sizes or {}
         self.bodies = bodies or {}
+        self.body_responses = body_responses or {}
 
     def __enter__(self):
         return self
@@ -39,10 +40,12 @@ class Mailbox:
         uid = int(uid)
         if query == "(UID RFC822.SIZE)":
             return "OK", [f"2 (UID {uid} RFC822.SIZE {self.sizes[uid]})".encode()]
+        if uid in self.body_responses:
+            return "OK", self.body_responses[uid]
         if uid not in self.bodies:
             return "OK", [None]
         literal = self.bodies[uid]
-        return "OK", [(f"2 (BODY[]<0> {{{len(literal)}}}".encode(), literal), f" UID {uid})".encode()]
+        return "OK", [(f"2 (BODY[] {{{len(literal)}}}".encode(), literal), f" UID {uid})".encode()]
 
 
 def _read(monkeypatch, mailbox, *, uidvalidity, last_uid=0, limit=20):
@@ -167,14 +170,53 @@ def test_exhausted_uid_range_never_searches_from_a_future_uid(monkeypatch):
     assert mailbox.commands == [("EXAMINE", '"INBOX"')]
 
 
-def test_poll_fetches_in_uid_order_with_bounded_read_only_partial_fetch(monkeypatch):
+def test_poll_fetches_in_uid_order_with_read_only_full_body_fetch(monkeypatch):
     mailbox = Mailbox(search=b"23 17 21 24", sizes={21: 3, 23: 3}, bodies={21: b"one", 23: b"two"})
     batch = _read(monkeypatch, mailbox, uidvalidity=9, last_uid=17, limit=1)
     assert [(item.uid, item.raw, item.rejected_reason) for item in batch.deliveries] == [(21, b"one", None)]
     assert mailbox.commands == [
         ("EXAMINE", '"INBOX"'), ("SEARCH", None, "UID", "18:23"),
-        ("FETCH", "21", "(UID RFC822.SIZE)"), ("FETCH", "21", "(UID BODY.PEEK[]<0.4>)"),
+        ("FETCH", "21", "(UID RFC822.SIZE)"), ("FETCH", "21", "(UID BODY.PEEK[])"),
     ]
+
+
+def test_poll_accepts_the_provider_literal_when_rfc822_size_differs(monkeypatch):
+    class ProviderMailbox(Mailbox):
+        def uid(self, command, *args):
+            if command == "FETCH" and args == ("52", "(UID RFC822.SIZE)"):
+                self.commands.append((command, *args))
+                return "OK", [b"1 (UID 52 RFC822.SIZE 4341)"]
+            if command == "FETCH" and args[0] == "52" and args[1].startswith("(UID BODY.PEEK[]"):
+                self.commands.append((command, *args))
+                field = b"BODY[]" if args[1] == "(UID BODY.PEEK[])" else b"BODY[]<0>"
+                return "OK", [(b"1 (UID 52 " + field + b" {4199}", b"x" * 4199), b")"]
+            return super().uid(command, *args)
+
+    mailbox = ProviderMailbox(uidnext=b"53", search=b"52")
+    batch = _read(monkeypatch, mailbox, uidvalidity=9, last_uid=51)
+    assert [(item.uid, item.raw, item.rejected_reason) for item in batch.deliveries] == [(52, b"x" * 4199, None)]
+    assert mailbox.commands[-1] == ("FETCH", "52", "(UID BODY.PEEK[])")
+
+
+def test_poll_reserves_capacity_for_a_full_download(monkeypatch):
+    from mail_service import inbound_transport as inbound
+
+    monkeypatch.setattr(inbound, "MAX_MESSAGE_BYTES", 8)
+    monkeypatch.setattr(inbound, "_MAX_BATCH_BYTES", 12)
+    mailbox = Mailbox(search=b"20 21", sizes={20: 3, 21: 2}, bodies={20: b"123456", 21: b"1234567"})
+    batch = _read(monkeypatch, mailbox, uidvalidity=9, last_uid=19)
+    assert [(item.uid, item.raw) for item in batch.deliveries] == [(20, b"123456")]
+    assert ("FETCH", "21", "(UID BODY.PEEK[])") not in mailbox.commands
+
+
+def test_transport_rejects_oversized_literal_before_reading_it(monkeypatch):
+    from mail_service import inbound_transport as inbound
+
+    monkeypatch.setattr(inbound, "MAX_MESSAGE_BYTES", 8)
+    mailbox = object.__new__(inbound._BoundedIMAP)
+    monkeypatch.setattr(imaplib.IMAP4_SSL, "read", lambda *_: pytest.fail("oversized literal was read"))
+    with pytest.raises(inbound.InboxUnavailable, match="^literal_limit$"):
+        mailbox.read(9)
 
 
 def test_poll_does_not_fetch_oversized_body(monkeypatch):
@@ -186,10 +228,18 @@ def test_poll_does_not_fetch_oversized_body(monkeypatch):
     assert mailbox.commands[-1] == ("FETCH", "20", "(UID RFC822.SIZE)")
 
 
-def test_poll_never_continues_after_an_unconfirmed_fetch(monkeypatch):
+@pytest.mark.parametrize("metadata", [
+    b"2 (UID 20 BODY[] {4}",
+    b"2 (BODY[] {3}",
+    b"2 (UID 22 BODY[] {3}",
+    b"2 (UID 20 BODY[]<0> {3}",
+])
+def test_poll_never_continues_after_an_unconfirmed_fetch(monkeypatch, metadata):
     from mail_service.inbound_transport import InboxUnavailable
 
-    mailbox = Mailbox(search=b"20 21", sizes={20: 4, 21: 3}, bodies={20: b"one", 21: b"two"})
+    mailbox = Mailbox(
+        search=b"20 21", sizes={20: 3, 21: 3}, bodies={21: b"two"}, body_responses={20: [(metadata, b"one"), b")"]},
+    )
     with pytest.raises(InboxUnavailable, match="body_unconfirmed"):
         _read(monkeypatch, mailbox, uidvalidity=9, last_uid=19)
     assert ("FETCH", "21", "(UID RFC822.SIZE)") not in mailbox.commands
@@ -310,4 +360,4 @@ def test_empty_message_is_rejected_without_blocking_next_uid(monkeypatch):
     assert [(item.uid, item.raw, item.rejected_reason) for item in batch.deliveries] == [
         (20, None, "invalid_message"), (21, b"one", None),
     ]
-    assert ("FETCH", "20", "(UID BODY.PEEK[]<0.1>)") not in mailbox.commands
+    assert ("FETCH", "20", "(UID BODY.PEEK[])") not in mailbox.commands
