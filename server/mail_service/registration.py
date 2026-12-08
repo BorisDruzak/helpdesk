@@ -6,6 +6,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from auth.password_service import hash_password, verify_password
+from mail_service.inbound_identity import claim_verified_mailbox, lock_inbound_address
 from mail_service.models import MailAddress, MailRegistrationCode
 from mail_service.queue import digest, enqueue, utcnow
 
@@ -65,6 +66,7 @@ async def check_code(session, request_id: str, email: str, code: str | None) -> 
 
 
 async def confirm_registration_address(session, challenge, login: str, notifications: bool) -> bool:
+    await lock_inbound_address(session, challenge.email)
     now = utcnow()
     inserted = await session.scalar(insert(MailAddress).values(
         login=login, email=challenge.email, version=uuid4().hex,
@@ -73,4 +75,5 @@ async def confirm_registration_address(session, challenge, login: str, notificat
     if inserted is None:
         return False
     challenge.consumed_at = now
+    await claim_verified_mailbox(session, challenge.email)
     return True

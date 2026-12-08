@@ -134,6 +134,12 @@ CHANGE_KEEP_TABLES = {
 EXPLICIT_CLEAR_TABLES = {
     "mail_addresses",
     "mail_deliveries",
+    "mail_inbound_receipts",
+    "mail_inbound_tickets",
+    "mail_inbound_contact_audit",
+    "mail_inbound_contact_members",
+    "mail_inbound_contacts",
+    "mail_inbound_mailboxes",
     "mail_links",
     "mail_registration_codes",
     "vk_teams_browser_sessions",

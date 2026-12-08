@@ -14,7 +14,7 @@ export function TicketRequestContext({ detail, serviceContext }: { detail: Suppo
         <h3>Контекст</h3>
         {serviceContext ? <div className="simple-ticket-context__service"><p className="simple-eyebrow">Услуга обращения</p><h4>{serviceContext.service}</h4>
           <dl className="simple-facts">{[
-            ["Тип обращения", serviceContext.ticketType], ["Категория", serviceContext.category], ["Владелец услуги", serviceContext.serviceOwner],
+            ["Вариант услуги", serviceContext.offering ?? ""], ["Тип обращения", serviceContext.ticketType], ["Категория", serviceContext.category], ["Владелец услуги", serviceContext.serviceOwner],
             ["Источник услуги", serviceContext.serviceSourceLabel], ["Группа обработки", raw.queue.name ?? raw.queue.code], ["Похожие тикеты", String(serviceContext.similarTicketsCount)],
           ].filter(([, value]) => value && !/^не указан[ао]?$/i.test(value)).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         </div> : null}

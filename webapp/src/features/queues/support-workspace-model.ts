@@ -203,6 +203,7 @@ export type SupportWorkspaceContext = {
     ticketType: string;
     category: string;
     service: string;
+    offering?: string;
     serviceOwner: string;
     serviceSourceLabel: string;
     source: string;

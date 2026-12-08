@@ -98,3 +98,16 @@ describe("simple support queue", () => {
     expect(screen.getByText("Принтер")).toBeInTheDocument();
   });
 });
+
+it("marks email tickets that need triage and delegates the server source filter", () => {
+  const changeSource = vi.fn();
+  const emailQueue = { ...queue, tickets: [{ ...queue.tickets[0], source: "email", requires_triage: true }, queue.tickets[1]] };
+  render(<SimpleSupportQueue queue={emailQueue} canWork filter="open" search="" onFilterChange={vi.fn()}
+    onSearchChange={vi.fn()} onOpenTicket={vi.fn()} onTakeTicket={vi.fn()} mailFilter="" onMailFilterChange={changeSource} />);
+  const mailRow = screen.getByRole("row", { name: /T-001/ });
+  expect(within(mailRow).getByText("Почта")).toBeVisible();
+  expect(within(mailRow).getByText("Требует разбора")).toBeVisible();
+  expect(within(screen.getByRole("row", { name: /T-002/ })).queryByText("Требует разбора")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("combobox", { name: "Источник обращения" }), { target: { value: "triage" } });
+  expect(changeSource).toHaveBeenCalledWith("triage");
+});

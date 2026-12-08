@@ -132,6 +132,7 @@ from web_api.dto.support import (
     SupportCountItem,
     SupportDiagnosticPolicyPayload,
     SupportFilterOption,
+    SupportMailClassificationSummary,
     SupportMessageActionResult,
     SupportObserverCapabilities,
     SupportQueueMassActionItem,
@@ -318,6 +319,29 @@ def _ticket_custom_fields(ticket_or_data: object) -> dict[str, Any]:
     else:
         raw = getattr(ticket_or_data, "custom_fields", None)
     return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _support_intake_fields(ticket_or_data: object) -> dict[str, Any]:
+    custom_fields = _ticket_custom_fields(ticket_or_data)
+    source = custom_fields.get("intake_source")
+    return {
+        "source": source if isinstance(source, str) and source else None,
+        "requires_triage": custom_fields.get("requires_manual_triage") is True,
+    }
+
+
+def _support_mail_classification(custom_fields: dict[str, Any]) -> SupportMailClassificationSummary | None:
+    if custom_fields.get("intake_source") != "email":
+        return None
+    template = custom_fields.get("request_template")
+    catalog = template.get("service_catalog") if isinstance(template, dict) else None
+    if not isinstance(catalog, dict):
+        return None
+    service_label = catalog.get("service_title")
+    offering_label = catalog.get("offering_title")
+    if not isinstance(service_label, str) or not isinstance(offering_label, str):
+        return None
+    return SupportMailClassificationSummary(service_label=service_label, offering_label=offering_label)
 
 
 def _support_workspace_visibility(ticket_or_data: object) -> dict[str, Any]:
@@ -690,6 +714,7 @@ def _build_ticket_item(
     return SupportQueueTicketItem(
         ticket_id=str(ticket_data.get("ticket_id") or ""),
         ticket_code=ticket_data.get("ticket_code"),
+        **_support_intake_fields(ticket_data),
         title=str(ticket_data.get("title") or "Без названия"),
         status=str(ticket_data.get("status") or "unknown"),
         status_label=str(ticket_data.get("status_label") or status_label_ru(ticket_data.get("status"))),
@@ -1018,8 +1043,14 @@ async def _load_support_queue_state(
     limit: int,
     include_hidden: bool = False,
     include_archived: bool = False,
+    intake_source: str | None = None,
+    requires_triage: bool | None = None,
 ) -> SupportQueueState:
     filters: dict[str, object] = {"exclude_archived": not include_archived}
+    if intake_source:
+        filters["intake_source"] = intake_source
+    if requires_triage is not None:
+        filters["requires_triage"] = requires_triage
     if auth_context.actor_role == "support":
         filters["support_actor_id"] = auth_context.actor_id
     elif auth_context.actor_role == "manager":
@@ -3384,6 +3415,8 @@ async def _build_support_detail_payload(
         ticket=SupportTicketDetail(
             ticket_id=str(ticket_data.get("ticket_id") or ""),
             ticket_code=ticket_data.get("ticket_code"),
+            **_support_intake_fields(ticket),
+            mail_classification=_support_mail_classification(custom_fields),
             title=str(ticket_data.get("title") or "Без названия"),
             description=ticket_data.get("description"),
             status=str(ticket_data.get("status") or "unknown"),
@@ -4397,6 +4430,14 @@ async def handle_web_support_queue(request: web.Request):
         return _support_json_error("Параметр limit должен быть целым числом", status=400, error_code="VALIDATION_ERROR")
     include_hidden = _parse_bool_query(request.query.get("include_hidden"))
     include_archived = _parse_bool_query(request.query.get("include_archived"))
+    intake_source = str(request.query.get("source") or "").strip().lower() or None
+    triage_query = request.query.get("requires_triage")
+    requires_triage = None
+    if triage_query is not None:
+        value = triage_query.strip().lower()
+        if value not in {"true", "false", "1", "0", "yes", "no", "on", "off"}:
+            return _support_json_error("Параметр requires_triage должен быть логическим", status=400, error_code="VALIDATION_ERROR")
+        requires_triage = _parse_bool_query(value)
 
     try:
         async with get_session() as session:
@@ -4406,6 +4447,8 @@ async def handle_web_support_queue(request: web.Request):
                 limit=limit,
                 include_hidden=include_hidden,
                 include_archived=include_archived,
+                intake_source=intake_source,
+                requires_triage=requires_triage,
             )
             smart_view = normalize_smart_view_id(
                 requested_smart_view,

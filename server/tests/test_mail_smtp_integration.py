@@ -249,3 +249,87 @@ async def test_rollback_of_ticket_event_rolls_back_mail_and_replayed_event_enque
         await repo.add_event(ticket_id, None, None, "status_changed", event, event_id=event_id)
         await repo.add_event(ticket_id, None, None, "status_changed", event, event_id=event_id)
         assert len((await session.scalars(select(MailDelivery.id).where(MailDelivery.ticket_id == ticket_id))).all()) == 1
+
+@pytest.mark.asyncio
+async def test_email_only_ticket_replies_round_trip_over_smtp_tls(test_engine, smtp_receiver, monkeypatch, tmp_path):
+    from app.repos.artifacts_repo import ArtifactsRepo
+    from app.repos.ticket_events_repo import TicketEventsRepo
+    from mail_service import inbound_outbound
+    from mail_service.config import load_config
+    from mail_service.inbound_transport import parse_inbound
+    from mail_service.intake import ingest_message
+    from mail_service.models import MailDelivery, MailInboundContact, MailInboundTicket
+    from mail_service.worker import MailWorker
+
+    monkeypatch.setenv("KOORDINATA_MAIL_INBOUND_ENABLED", "1")
+    monkeypatch.setattr(inbound_outbound, "UPLOAD_DIR", tmp_path)
+    received, _ = smtp_receiver
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    worker = MailWorker(load_config(), sessions)
+    mailbox = "helpdesk@example.test"
+
+    def inbound(message_id, body, parent=None):
+        headers = (
+            "From: External User <contact@example.test>\r\n"
+            f"To: {mailbox}\r\nSubject: Helpdesk mail smoke\r\n"
+            f"Message-ID: {message_id}\r\n"
+        )
+        if parent:
+            headers += f"In-Reply-To: {parent}\r\n"
+        return parse_inbound(f"{headers}\r\n{body}\r\n".encode(), trusted_authserv_id="gateway.example.test")
+
+    async with sessions.begin() as session:
+        result = await ingest_message(session, mailbox, 12, 1, inbound("<first@example.test>", "Original private body"))
+        link = await session.get(MailInboundTicket, result.ticket_id)
+        contact = await session.get(MailInboundContact, link.contact_id)
+        assert not link.authenticated
+        assert not (await session.scalars(select(MailDelivery).where(MailDelivery.ticket_id == result.ticket_id))).all()
+        contact.state, contact.target_kind = "mapped", "external"
+        await inbound_outbound.queue_mapped_contact_acknowledgment(session, link, contact)
+    monkeypatch.setenv("KOORDINATA_MAIL_INBOUND_ENABLED", "0")
+    assert not await worker.process_one()
+    monkeypatch.setenv("KOORDINATA_MAIL_INBOUND_ENABLED", "1")
+    assert await worker.process_one()
+    assert len(received) == 1
+    acknowledgment = received[0]
+    assert acknowledgment["Reply-To"] == mailbox
+    assert acknowledgment["Auto-Submitted"] == "auto-replied"
+    assert acknowledgment["In-Reply-To"] == "<first@example.test>"
+    assert "Original private body" not in acknowledgment.get_body().get_content()
+
+    identifier = str(uuid4())
+    filename = "instructions.txt"
+    (tmp_path / filename).write_bytes(b"fixture")
+    async with sessions.begin() as session:
+        await ArtifactsRepo(session).create(
+            identifier, filename, filename, "text/plain", 7, "0" * 64, None, ticket_id=result.ticket_id,
+        )
+        await TicketEventsRepo(session).add_event(
+            ticket_id=result.ticket_id, device_id=None, agent_seq=None, event_type="chat_message",
+            payload={
+                "sender_actor_id": "operator", "sender_role": "support", "visibility": "public",
+                "text": "", "attachment_refs": [identifier],
+            },
+        )
+    assert await worker.process_one()
+    assert len(received) == 2
+    public_reply = received[1]
+    assert public_reply["In-Reply-To"] == "<first@example.test>"
+    attachment, = public_reply.iter_attachments()
+    assert attachment.get_filename() == filename
+    assert attachment.get_payload(decode=True) == b"fixture"
+
+    async with sessions.begin() as session:
+        delivery = await session.scalar(select(MailDelivery).where(
+            MailDelivery.ticket_id == result.ticket_id, MailDelivery.kind == "intake_reply",
+        ))
+        delivery.status = "uncertain"
+        delivery.expires_at = datetime.now(timezone.utc) - timedelta(days=40)
+    await worker.prune()
+
+    async with sessions.begin() as session:
+        reply = await ingest_message(session, mailbox, 12, 2, inbound(
+            "<new-reply@example.test>", "New requester message", str(public_reply["Message-ID"]),
+        ))
+    assert reply.status == "reply"
+    assert reply.ticket_id == result.ticket_id

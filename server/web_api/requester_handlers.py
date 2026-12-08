@@ -15,10 +15,11 @@ from auth.context import AuthContext
 
 from app.api.serializers import ticket_to_dict
 from app.db import get_session
-from app.db.models import RegistryPerson, Ticket
+from app.db.models import Artifact, RegistryPerson, Ticket
 from app.repos import ArtifactsRepo
 from app.repos.ticket_form_packs_repo import TicketFormPacksRepo
 from app.repos.ticket_events_repo import TicketEventsRepo
+from app.services.artifact_service import ArtifactService
 from auth.middleware import ensure_server_request_id, require_auth
 from auth.rate_limit import check_rate_limit, client_ip
 from consent.service import ConsentAccessError, UserConsentService, serialize_user_consent
@@ -33,6 +34,7 @@ from domain_ports import (
     RegistryReadActor,
     RequesterRef,
 )
+from mail_service.models import MailInboundTicket
 from observer.web_event_writer import write_web_cabinet_observer_event
 from quality.feedback_service import TicketFeedbackService
 from quality.reopen_service import TicketReopenService
@@ -1359,6 +1361,14 @@ async def _store_requester_ticket_message(request, session, ticket_id, message: 
 
     attachments: list[dict[str, Any]] = []
     if message.attachment_refs:
+        if await session.get(MailInboundTicket, ticket.ticket_id) is not None:
+            artifact_service = ArtifactService(session)
+            for artifact_id in message.attachment_refs:
+                artifact = await session.get(Artifact, artifact_id)
+                if artifact is None or not await artifact_service.requester_can_use_mail_attachment(
+                    ticket.ticket_id, artifact, auth_context.actor_id,
+                ):
+                    return _validation_error({"attachment_refs": ["Вложение недоступно."]})
         try:
             attachments = await _resolve_attachment_descriptors(
                 ArtifactsRepo(session),

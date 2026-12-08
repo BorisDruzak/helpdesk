@@ -214,6 +214,17 @@ async def on_startup(app: web.Application):
                     app[MAIL_CONFIG_KEY] = mail_config
             except Exception:
                 logger.error("Koordinata mail could not start")
+            from mail_service.inbound_transport import load_inbound_config
+            try:
+                inbound_config = load_inbound_config()
+            except ValueError:
+                logger.error("Koordinata inbound mail configuration is invalid")
+            else:
+                if inbound_config is not None:
+                    from mail_service.inbound_worker import InboundMailWorker
+                    inbound_worker = InboundMailWorker(inbound_config, get_session_maker(), state=app["state"])
+                    app["inbound_mail_worker"] = inbound_worker
+                    inbound_worker.start()
             from app.db.engine import get_engine
             from vk_teams.config import SETTINGS_KEY, load_settings
             from vk_teams.runner import RUNNER_KEY, VkTeamsRunner
@@ -363,6 +374,8 @@ async def on_cleanup(app: web.Application):
             await refresh_task
         except asyncio.CancelledError:
             pass
+    if "inbound_mail_worker" in app:
+        await app["inbound_mail_worker"].stop()
     if "mail_worker" in app:
         await app["mail_worker"].stop()
     if "web_push_dispatcher" in app:

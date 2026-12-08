@@ -1,3 +1,11 @@
+# 2026-12-08 — Helpdesk email intake
+
+- [Implementation plan](docs/superpowers/plans/2026-12-08-helpdesk-email-intake.md)
+- The branch `codex/helpdesk-email-intake` includes the active production baseline `87a5145ea`. The mail feature is disabled by default.
+- Inbound transport, ticket and correspondence workflow, contact mapping, admin and operator UI, verified history and shared membership are implemented. Mail draft access preserves requester ownership.
+- Production uses schema `171_endpoint_tool_delivery`. The configured support mailbox passed a verified read-only IMAP login using its existing protected SMTP credential. The staging SSH privilege and a dedicated IMAP acceptance folder are ready. The approved staging root extension left 3.4 GiB available. The corporate control message reached the mailbox without a gateway verdict.
+- Local acceptance covered PostgreSQL, TLS SMTP, migration and browser workflows. Re-run the exact candidate after final review changes, run DEV-SCANNER and the release gate, then test the incoming flow on stage before activating production.
+
 # 2026-12-03 — Helpdesk administration and management
 
 - The admin homepage shows host measurements and dependency state. Support

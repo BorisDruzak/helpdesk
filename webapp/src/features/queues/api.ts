@@ -90,6 +90,8 @@ export type SupportQueuePayload = {
     archive_reason?: string | null;
     requires_operator_action: boolean;
     unread_user_messages: number;
+    source?: string | null;
+    requires_triage?: boolean;
   }>;
 };
 
@@ -244,6 +246,9 @@ export type SupportTicketDetailPayload = {
     ticket_context?: Record<string, unknown> | null;
     requester_account_warning?: string | null;
     device_id: string | null;
+    source?: string | null;
+    requires_triage?: boolean;
+    mail_classification?: { service_label: string; offering_label: string } | null;
     ticket_type?: string | null;
     category_id?: number | null;
     service_id?: number | null;
@@ -1197,6 +1202,8 @@ export async function fetchSupportBootstrap(): Promise<SupportBootstrapPayload> 
 }
 
 type SupportQueueParams = {
+  source?: "email";
+  requiresTriage?: boolean;
   scope: SupportQueueScope;
   statusFilter: string;
   smartView?: string;
@@ -1222,6 +1229,12 @@ function buildSupportQueueUrl(params: SupportQueueParams): string {
   }
   if (params.includeHidden) {
     searchParams.set("include_hidden", "1");
+  }
+  if (params.source) {
+    searchParams.set("source", params.source);
+  }
+  if (params.requiresTriage) {
+    searchParams.set("requires_triage", "true");
   }
   return `/api/web/support/queue?${searchParams.toString()}`;
 }

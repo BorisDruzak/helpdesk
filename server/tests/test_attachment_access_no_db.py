@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import FormData, web
@@ -40,6 +41,7 @@ def attachment_store(monkeypatch, tmp_path):
     store = SimpleNamespace(
         ticket=ticket, artifact=artifact, artifacts=[], failure=None, duplicate=None,
         queue_members={"queue-support"}, contains_artifact=True,
+        db=SimpleNamespace(get=AsyncMock(return_value=None)),
     )
     (tmp_path / artifact.storage_path).write_bytes(b"existing")
     monkeypatch.setattr(handlers, "UPLOAD_DIR", tmp_path)
@@ -60,7 +62,7 @@ def attachment_store(monkeypatch, tmp_path):
             if store.failure == "committed-cancel":
                 raise asyncio.CancelledError()
 
-        yield SimpleNamespace(pending=pending, commit=commit)
+        yield SimpleNamespace(pending=pending, commit=commit, get=store.db.get)
         await commit()
         if store.failure == "close":
             raise RuntimeError("session close failed")
@@ -125,7 +127,7 @@ def ui_actor(actor_id="outside-support", role="support"):
     ],
 )
 async def test_download_obeys_ticket_queue_and_owner_scope(attachment_store, actor_id, role, allowed):
-    artifact, reason = await ArtifactService(None).get_artifact_for_download(
+    artifact, reason = await ArtifactService(attachment_store.db).get_artifact_for_download(
         "artifact-a", ui_actor(actor_id, role),
     )
 
@@ -253,7 +255,7 @@ async def test_download_requester_uses_resolved_identity(attachment_store):
     attachment_store.ticket.requester_id = "person:resolved-requester-a"
     attachment_store.ticket.device_id = None
     attachment_store.artifact.device_id = None
-    artifact, reason = await ArtifactService(None).get_artifact_for_download(
+    artifact, reason = await ArtifactService(attachment_store.db).get_artifact_for_download(
         "artifact-a", ui_actor("requester-a", "user"),
     )
     assert artifact is attachment_store.artifact

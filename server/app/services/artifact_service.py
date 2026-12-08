@@ -8,18 +8,26 @@ from datetime import datetime, timezone
 from typing import Optional, Tuple
 
 from loguru import logger
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth.context import AuthContext, AuthType
-from app.db.models import Artifact
+from app.db.models import Artifact, UiUser
 from app.repos.artifacts_repo import ArtifactsRepo
 from app.repos.ticket_events_repo import TicketEventsRepo
+from mail_service.models import MailInboundTicket
 
 
 # Коды причины недоступности артефакта (для выбора 404/410/403)
 NOT_FOUND = "not_found"
 EXPIRED = "expired"
 FORBIDDEN = "forbidden"
+
+
+async def active_requester_account_created_at(session: AsyncSession, login: str) -> datetime | None:
+    return await session.scalar(select(UiUser.created_at).where(
+        UiUser.user_login == login, UiUser.is_active.is_(True), UiUser.actor_role == "user",
+    ))
 
 
 class ArtifactService:
@@ -36,6 +44,19 @@ class ArtifactService:
         self.session = session
         self._artifacts_repo = ArtifactsRepo(session)
         self._ticket_repo = TicketEventsRepo(session)
+
+    async def requester_can_use_mail_attachment(self, ticket_id: str, artifact: Artifact, login: str) -> bool:
+        """Check attachment provenance after the requester ticket access check."""
+        if artifact.ticket_id not in (None, ticket_id):
+            return False
+        if (
+            artifact.ticket_id == ticket_id
+            and artifact.mail_requester_upload_login == login
+            and artifact.mail_requester_upload_created_at is not None
+            and artifact.mail_requester_upload_created_at == await active_requester_account_created_at(self.session, login)
+        ):
+            return True
+        return await self._ticket_repo.has_requester_chat_artifact(ticket_id, artifact.artifact_id)
 
     async def get_artifact_for_download(
         self,
@@ -129,6 +150,11 @@ class ArtifactService:
                     actor_id=auth_context.actor_id, ticket_id=target_ticket_id,
                 )
                 if owned_ticket is not None:
+                    if (
+                        await self.session.get(MailInboundTicket, target_ticket_id) is not None
+                        and not await self.requester_can_use_mail_attachment(target_ticket_id, artifact, auth_context.actor_id)
+                    ):
+                        return None, FORBIDDEN
                     return (None, EXPIRED) if expired else (artifact, None)
             logger.warning(
                 f"[ArtifactService] FORBIDDEN: actor_role={auth_context.actor_role} cannot download artifact {artifact_id}"

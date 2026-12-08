@@ -32,6 +32,7 @@ from app.db.models import (
 )
 from domain_ports.registry import RequesterRef, RequesterSnapshot, requester_persistence_values
 from tickets.management_visibility import MANAGEMENT_VISIBLE_TICKET, report_ticket_source
+from tickets.requester_timeline import is_requester_visible_timeline_event
 from tickets.statuses import ACTIVE_OPERATOR_STATUSES, TERMINAL_STATUSES
 from tickets.timer_projection import pending_sla_breaches
 from tickets.ticket_context import requester_legacy_scope_clause, requester_neutral_scope_clause
@@ -294,6 +295,11 @@ class TicketEventsRepo:
                         ticket = await self.get_ticket(ticket_id)
                         kind = "ticket_status" if event_type == "status_changed" else "ticket_reply"
                         await enqueue_ticket_mail(self.session, ticket, kind, str(event_id_result), payload)
+            if event_type == "chat_message":
+                from mail_service.config import inbound_enabled
+                if inbound_enabled():
+                    from mail_service.inbound_outbound import queue_intake_operator_reply
+                    await queue_intake_operator_reply(self.session, ticket_id, event_id_result, payload)
             return (event_id_result, created_at_result)
         
         except IntegrityError as e:
@@ -1064,6 +1070,21 @@ class TicketEventsRepo:
         result = await self.session.execute(stmt, {"ticket_id": ticket_id, "artifact_id": artifact_id, "chat_only": chat_only})
         row = result.scalar_one()
         return bool(row)
+
+    async def has_requester_chat_artifact(self, ticket_id: str, artifact_id: str) -> bool:
+        """Use the same visibility policy as the requester conversation."""
+        event_type = "chat_message"
+        payloads = await self.session.scalars(
+            select(TicketEvent.payload).where(
+                TicketEvent.ticket_id == ticket_id,
+                TicketEvent.event_type == event_type,
+                or_(
+                    TicketEvent.payload.contains({"attachments": [{"artifact_id": artifact_id}]}),
+                    TicketEvent.payload.contains({"attachment_refs": [artifact_id]}),
+                ),
+            )
+        )
+        return any(is_requester_visible_timeline_event(event_type, payload) for payload in payloads)
     
     async def update_ticket_status(
         self,
@@ -1363,6 +1384,15 @@ class TicketEventsRepo:
                 stmt = stmt.where(Ticket.assignee_id == filters["assignee_id"])
             if "requester_id" in filters:
                 stmt = stmt.where(Ticket.requester_id == filters["requester_id"])
+            intake_fields = {}
+            if filters.get("intake_source"):
+                intake_fields["intake_source"] = filters["intake_source"]
+            if filters.get("requires_triage") is True:
+                intake_fields["requires_manual_triage"] = True
+            if intake_fields:
+                stmt = stmt.where(Ticket.custom_fields.contains(intake_fields))
+            if filters.get("requires_triage") is False:
+                stmt = stmt.where(~Ticket.custom_fields.contains({"requires_manual_triage": True}))
             if "device_binding_access" in filters:
                 binding = filters["device_binding_access"] or {}
                 person_id = str(binding.get("person_id") or "")
